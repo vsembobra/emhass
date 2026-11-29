@@ -561,6 +561,14 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 threading.Thread(target=run_backfill, daemon=True).start()
                 self._json(202, {"started": True})
+        elif path.endswith("/api/config/validate"):
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                errors = pipeline.validate_options(body.get("options") or {}, lang=body.get("lang") or "ru")
+                self._json(200, {"errors": errors})
+            except Exception:
+                self._json(500, {"error": traceback.format_exc(limit=3)})
         elif path.endswith("/api/config"):
             try:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -572,7 +580,7 @@ class Handler(BaseHTTPRequestHandler):
                     ),
                 )
             except ValueError as error:
-                self._json(400, {"error": str(error)})
+                self._json(400, {"error": str(error), "errors": getattr(error, "errors", {})})
             except Exception:
                 self._json(500, {"error": traceback.format_exc(limit=3)})
         else:

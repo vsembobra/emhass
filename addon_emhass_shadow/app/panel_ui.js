@@ -172,6 +172,7 @@ function restoreEdits(edits, selector) {
 }
 function updateSavebar() {
   document.getElementById('savebar').hidden = !document.querySelector('.optinput.changed,.entinput.changed');
+  if (!savingSettings) document.getElementById('save-settings').disabled = !!document.querySelector('.invalid');
 }
 function filterSettings() {
   const query = document.getElementById('settings-search').value.trim().toLocaleLowerCase();
@@ -200,6 +201,47 @@ function cancelSettings() {
   document.querySelectorAll('.optinput.changed,.entinput.changed').forEach(el=>el.classList.remove('changed'));
   renderEntities(lastSetup.checks); renderOptions(lastSetup.groups); updateSavebar();
 }
+// Field checks run on the server (the same rules as the save) while typing:
+// each changed field shows its own error and Save waits until all are fixed.
+let fieldErrors = {}, validateTimer = null, validateSeq = 0, savingSettings = false;
+function changedSettings() {
+  const options = {};
+  document.querySelectorAll('.optinput.changed,.entinput.changed').forEach(el=>{
+    options[el.dataset.key] = el.classList.contains('entinput') ? el.value.trim() : optionValue(el);
+  });
+  return options;
+}
+function showFieldErrors(errors) {
+  fieldErrors = errors || {};
+  document.querySelectorAll('.optinput,.entinput').forEach(el=>{
+    const message = el.classList.contains('changed') ? fieldErrors[el.dataset.key] || '' : '';
+    el.classList.toggle('invalid', !!message);
+    el.setAttribute('aria-invalid', String(!!message));
+    let note = document.getElementById('err-'+el.dataset.key);
+    if (!note && message) {
+      note = document.createElement('div');
+      note.className = 'field-error'; note.id = 'err-'+el.dataset.key; note.setAttribute('role','alert');
+      el.parentElement.appendChild(note); el.setAttribute('aria-describedby',note.id);
+    }
+    if (note) { note.textContent = message; note.hidden = !message; }
+    if (message) el.closest('details.card')?.setAttribute('open','');
+  });
+  updateSavebar();
+}
+function scheduleValidation() {
+  showFieldErrors(fieldErrors);
+  clearTimeout(validateTimer);
+  validateTimer = setTimeout(validateSettings, 350);
+}
+async function validateSettings() {
+  const options = changedSettings(), seq = ++validateSeq;
+  if (!Object.keys(options).length) { showFieldErrors({}); return; }
+  try {
+    const response = await fetch('api/config/validate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({options,lang:LANG})});
+    const result = await response.json();
+    if (seq === validateSeq && response.ok) showFieldErrors(result.errors || {});
+  } catch (e) { /* the save validates again on the server */ }
+}
 async function saveSettings() {
   const inputs = [...document.querySelectorAll('.optinput.changed,.entinput.changed')];
   if (!inputs.length) return;
@@ -209,10 +251,11 @@ async function saveSettings() {
     snapshots.set(el.dataset.key,el.classList.contains('entinput') ? el.value.trim() : optionSnapshot(el));
   });
   const button = document.getElementById('save-settings'), cancel = document.getElementById('cancel-settings');
-  button.disabled = cancel.disabled = true; button.textContent = t('btn_saving');
+  button.disabled = cancel.disabled = true; button.textContent = t('btn_saving'); savingSettings = true;
   try {
     const response = await fetch('api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({options,lang:LANG})});
     const result = await response.json();
+    if (!response.ok && result.errors && Object.keys(result.errors).length) { savingSettings = false; showFieldErrors(result.errors); return; }
     if (!response.ok || result.error) throw new Error(result.error || response.status);
     if (result.rejected?.length) alert(t('saved_rejected')+result.rejected.join(', '));
     inputs.forEach(el=>{
@@ -224,7 +267,7 @@ async function saveSettings() {
     });
     await loadSetup(); await load();
   } catch (e) { alert(t('save_failed')+e.message); }
-  finally { button.disabled = cancel.disabled = false; button.textContent=t('btn_save'); onEntityInput(); onOptionInput(); }
+  finally { savingSettings = false; button.disabled = cancel.disabled = false; button.textContent=t('btn_save'); onEntityInput(); onOptionInput(); }
 }
 function initPanelNavigation() {
   document.querySelector('.tabs').addEventListener('keydown',event=>{

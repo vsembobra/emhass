@@ -98,6 +98,22 @@ for (const entity of [true,false]) {
     assert.equal(dirty,false); assert.equal(input.dataset.original,'');
   });
 }
+test('a save rejected for invalid fields marks them instead of an alert', async () => {
+  const input = {value:'night',dataset:{key:'tariff_cheap_windows',original:'23:00-07:00'},
+    classList:{contains:()=>false,remove:()=>assert.fail('an invalid field must stay changed')}};
+  const button = {disabled:false,textContent:''};
+  const marked = [];
+  const errors = {tariff_cheap_windows:'Cheap windows: «night» — HH:MM-HH:MM required'};
+  const context = {
+    document:{querySelectorAll:()=>[input],getElementById:()=>button}, LANG:'en',t:key=>key,
+    optionValue:el=>el.value,optionSnapshot:el=>el.value,showFieldErrors:value=>marked.push(value),
+    alert:message=>assert.fail(message), loadSetup:async()=>assert.fail('nothing was saved'), load:async()=>{},
+    onEntityInput(){},onOptionInput(){},
+    fetch:async()=>({ok:false,json:async()=>({error:errors.tariff_cheap_windows,errors})})
+  };
+  await vm.runInNewContext(saveFunction+'\nsaveSettings()',context);
+  assert.deepEqual(marked,[errors]); assert.equal(button.disabled,false);
+});
 test('last-report write failures remain visible after switching to advisory mode', () => {
   const r = report(); r.advisory.apply_errors = ['zone 2'];
   const s = summary(r,{...status(),apply_mode:false},now);

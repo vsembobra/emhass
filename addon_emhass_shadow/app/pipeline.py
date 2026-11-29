@@ -1981,6 +1981,40 @@ def _post_options(opts: dict) -> None:
         json.load(response)
 
 
+class OptionErrors(ValueError):
+    """Every invalid edit of one save, keyed by option, so the panel can mark each field."""
+
+    def __init__(self, errors: dict[str, str]):
+        super().__init__("; ".join(errors.values()))
+        self.errors = errors
+
+
+def _check_changes(changes: dict, lang: str) -> tuple[dict, list[str], list[str], dict[str, str]]:
+    """Coerce panel edits: (saved values, cleared keys, unknown keys, errors by key)."""
+    filtered: dict = {}
+    cleared: list[str] = []
+    rejected: list[str] = []
+    errors: dict[str, str] = {}
+    for key, value in changes.items():
+        try:
+            if key in discovery.AUTO_KEYS and not str(value if value is not None else "").strip():
+                cleared.append(key)
+            elif key in ENTITY_OPTION_KEYS:
+                filtered[key] = options_meta.coerce_entity(key, value, lang)
+            elif key in options_meta.OPTION_META and not options_meta.OPTION_META[key].get("entity"):
+                filtered[key] = options_meta.coerce_option(key, value, lang)
+            else:
+                rejected.append(key)
+        except ValueError as error:
+            errors[key] = str(error)
+    return filtered, cleared, rejected, errors
+
+
+def validate_options(changes: dict, lang: str = "ru") -> dict[str, str]:
+    """Errors the panel shows next to each field while typing; nothing is saved."""
+    return _check_changes(changes, lang)[3]
+
+
 def update_options(changes: dict, lang: str = "ru") -> dict:
     """Write option edits from the panel through the Supervisor self-options API.
 
@@ -1993,18 +2027,9 @@ def update_options(changes: dict, lang: str = "ru") -> dict:
     restart and would silently undo edits made in the add-on settings —
     and the local file is updated at once, so the next run uses them.
     """
-    filtered: dict = {}
-    cleared: list[str] = []
-    rejected: list[str] = []
-    for key, value in changes.items():
-        if key in discovery.AUTO_KEYS and not str(value if value is not None else "").strip():
-            cleared.append(key)
-        elif key in ENTITY_OPTION_KEYS:
-            filtered[key] = str(value).strip()
-        elif key in options_meta.OPTION_META and not options_meta.OPTION_META[key].get("entity"):
-            filtered[key] = options_meta.coerce_option(key, value, lang)
-        else:
-            rejected.append(key)
+    filtered, cleared, rejected, errors = _check_changes(changes, lang)
+    if errors:
+        raise OptionErrors(errors)
     if not filtered and not cleared:
         return {"saved": {}, "rejected": rejected}
     # Serialize saves with refreshes: a late sync must not overwrite a new

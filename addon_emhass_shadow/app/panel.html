@@ -81,6 +81,8 @@
   }
 
   [hidden] { display: none !important; }
+  .invalid { border-color: var(--bad) !important; box-shadow: 0 0 0 1px var(--bad); }
+  .field-error { color: var(--bad); font-size: 12px; margin-top: 4px; }
   body { padding-bottom: 90px; }
   .card h3 { text-transform: none; letter-spacing: 0; font-size: 14px; }
   .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin-bottom: 18px; }
@@ -832,6 +834,7 @@ function onEntityInput() {
   });
   document.getElementById("entsave").style.display = "none";
   updateSavebar();
+  scheduleValidation();
 }
 
 async function saveEntities() { return saveSettings(); }
@@ -978,6 +981,7 @@ function onOptionInput() {
   });
   document.getElementById("optssave").style.display = "none";
   updateSavebar();
+  scheduleValidation();
 }
 
 async function saveOptions() { return saveSettings(); }

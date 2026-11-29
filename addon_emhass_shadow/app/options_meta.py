@@ -10,7 +10,10 @@ Supervisor schema check.
 Structured flexible loads use the same save path as scalar settings.
 """
 
+import math
 import re
+from datetime import date
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import settings_lists
 
@@ -629,7 +632,97 @@ def coerce_option(key: str, value, lang: str = "ru"):
                 raise ValueError(f"{label}: «{text}» — HH:MM required")
             raise ValueError(f"{label}: «{text}» — нужен формат ЧЧ:ММ")
         return text
-    return str(value).strip()
+    text = str(value).strip()
+    check = _TEXT_CHECKS.get(key)
+    return check(text, label, lang) if check and text else text
+
+
+def _fail(label: str, text: str, ru: str, en: str, lang: str):
+    raise ValueError(f"{label}: «{text}» — " + (en if lang == "en" else ru))
+
+
+_WINDOW_RE = re.compile(r"^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$")
+_ENTITY_RE = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z0-9_]+$")
+
+
+def _time_zone(text: str, label: str, lang: str) -> str:
+    try:
+        ZoneInfo(text)
+    except (ZoneInfoNotFoundError, ValueError):
+        _fail(label, text, "неизвестный часовой пояс, пример: Europe/Istanbul",
+              "unknown time zone, e.g. Europe/Istanbul", lang)
+    return text
+
+
+def _cheap_windows(text: str, label: str, lang: str) -> str:
+    """HH:MM-HH:MM windows, comma-separated; returned normalized."""
+    windows = []
+    for chunk in (c.strip() for c in text.split(",")):
+        if not chunk:
+            continue
+        match = _WINDOW_RE.match(chunk)
+        bh, bm, eh, em = (int(x) for x in match.groups()) if match else (99, 0, 0, 0)
+        if bh > 23 or eh > 23 or bm > 59 or em > 59:
+            _fail(label, chunk, "нужен формат ЧЧ:ММ-ЧЧ:ММ, например 23:00-07:00",
+                  "HH:MM-HH:MM required, e.g. 23:00-07:00", lang)
+        if (bh, bm) == (eh, em):
+            _fail(label, chunk, "начало и конец окна совпадают", "window start equals its end", lang)
+        windows.append(f"{bh:02d}:{bm:02d}-{eh:02d}:{em:02d}")
+    return ", ".join(windows)
+
+
+def _zone_template(text: str, label: str, lang: str) -> str:
+    if text.lower() == "none":
+        return "none"
+    if "{n}" not in text:
+        _fail(label, text, "в шаблоне нужен {n} — номер зоны", "the template needs {n} for the zone number", lang)
+    if not _ENTITY_RE.match(text.replace("{n}", "1")):
+        _fail(label, text, "ожидается сущность вида number.inverter_program_{n}_soc",
+              "expected an entity like number.inverter_program_{n}_soc", lang)
+    return text
+
+
+def _holidays(text: str, label: str, lang: str) -> str:
+    """Recurring MM-DD dates, comma-separated; returned normalized."""
+    days = []
+    for chunk in (c.strip() for c in text.split(",")):
+        if not chunk:
+            continue
+        try:
+            month, day = (int(part) for part in chunk.split("-"))
+            date(2024, month, day)  # a leap year: 02-29 is a valid recurring date
+        except ValueError:
+            _fail(label, chunk, "нужен формат ММ-ДД, например 01-07", "MM-DD required, e.g. 01-07", lang)
+        days.append(f"{month:02d}-{day:02d}")
+    return ",".join(days)
+
+
+_TEXT_CHECKS = {
+    "time_zone": _time_zone,
+    "tariff_cheap_windows": _cheap_windows,
+    "tou_soc_entity_template": _zone_template,
+    "tou_time_entity_template": _zone_template,
+    "tou_grid_charge_entity_template": _zone_template,
+    "load_holidays": _holidays,
+}
+
+
+def coerce_entity(key: str, value, lang: str = "ru") -> str:
+    """An entity binding: empty, none, a plain number or a domain.object_id entity id."""
+    text = str(value if value is not None else "").strip()
+    if not text or text.lower() == "none":
+        return text.lower()
+    try:
+        if math.isfinite(float(text)):
+            return text
+    except ValueError:
+        pass
+    if not _ENTITY_RE.match(text):
+        meta = OPTION_META.get(key, {})
+        label = meta.get("label_en" if lang == "en" else "label", key)
+        _fail(label, text, "ожидается сущность вида sensor.inverter_load_power или число",
+              "expected an entity like sensor.inverter_load_power or a number", lang)
+    return text
 
 
 def options_view(opts: dict, sources: dict | None = None) -> list[dict]:
