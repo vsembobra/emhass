@@ -142,8 +142,8 @@
   <div class="card full" id="daycard" style="display:none">
     <h3 data-i18n="day_title" data-hint="hint_day">Солнце и батарея по часам</h3>
     <div class="chart-range" role="group" aria-label="Chart period">
-      <button class="secondary" id="range-today" aria-pressed="true" onclick="setChartDays(1)" data-i18n="range_today">Сегодня</button>
-      <button class="secondary" id="range-both" aria-pressed="false" onclick="setChartDays(2)" data-i18n="range_both">Сегодня и завтра</button>
+      <button class="secondary" id="range-today" aria-pressed="false" onclick="setChartDays(1)" data-i18n="range_today">Сегодня</button>
+      <button class="secondary" id="range-both" aria-pressed="true" onclick="setChartDays(2)" data-i18n="range_both">Сегодня и завтра</button>
     </div>
     <div class="sub daylegend">
       <span><i class="hatch"></i><span data-i18n="day_hatch_legend">штриховка — урезано: батарея была полной, панели могли больше</span></span>
@@ -154,10 +154,17 @@
     <div class="sub" id="daynote"></div>
     <div class="dayhead" id="dayhead0"></div>
     <div class="echart" id="daychart0" style="height:385px"></div>
-    <div id="tomorrow-chart" hidden><div class="dayhead" id="dayhead1"></div>
+    <div id="tomorrow-chart"><div class="dayhead" id="dayhead1"></div>
     <div class="echart" id="daychart1" style="height:385px"></div></div>
   </div>
 
+  <div class="card full">
+    <h3 data-i18n="zones_title" data-hint="hint_zones">Зоны TOU инвертора</h3>
+    <table>
+      <thead><tr><th data-i18n="th_zone">Зона</th><th data-i18n="th_start">Старт</th><th data-i18n="th_cur_soc" data-hint="hint_cur_soc">Текущий SOC</th><th data-i18n="th_floor_heur" data-hint="hint_floor_heur">Пол (эвристика)</th><th data-i18n="th_optimizer" data-hint="hint_optimizer">Оптимизатор</th></tr></thead>
+      <tbody id="zones"></tbody>
+    </table>
+  </div>
 
   <details class="plan-details" id="plan-details"><summary data-i18n="plan_details">Подробности плана</summary>
   <section class="notice" id="notice" style="display:none;white-space:normal;margin-top:14px">
@@ -178,14 +185,6 @@
     <h3 data-i18n="opt_title" data-hint="hint_opt">Оптимальный план (MILP-оптимизатор)</h3>
     <div class="sub" id="optnote" style="margin-bottom:8px"></div>
     <div class="echart" id="optchart" style="height:210px"></div>
-  </div>
-
-  <div class="card full">
-    <h3 data-i18n="zones_title" data-hint="hint_zones">Зоны TOU инвертора</h3>
-    <table>
-      <thead><tr><th data-i18n="th_zone">Зона</th><th data-i18n="th_start">Старт</th><th data-i18n="th_cur_soc" data-hint="hint_cur_soc">Текущий SOC</th><th data-i18n="th_floor_heur" data-hint="hint_floor_heur">Пол (эвристика)</th><th data-i18n="th_optimizer" data-hint="hint_optimizer">Оптимизатор</th></tr></thead>
-      <tbody id="zones"></tbody>
-    </table>
   </div>
 
   </details>
@@ -1431,6 +1430,7 @@ function renderDayCharts(data) {
   const anyHour = flag => data.days.slice(0, 2).some(d => d.hours.some(h => h[flag]));
   document.getElementById("legendcheap").style.display = anyHour("cheap") ? "" : "none";
   document.getElementById("legendoutage").style.display = anyHour("outage") ? "" : "none";
+  document.getElementById("dayhead1").innerHTML = "";
   data.days.slice(0, 2).forEach((day, i) => {
     let head = "<b>" + esc(pick(day, "label")) + ", " + day.date + "</b> · " +
       t("day_forecast", {v: day.forecast_kwh == null ? "—" : day.forecast_kwh});

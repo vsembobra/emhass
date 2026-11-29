@@ -71,7 +71,7 @@ const PANEL_I18N = {
     th_curtailment_loss:'Solar clipping, estimate',
   }
 };
-let lastReport = null, lastStatus = {}, panelOnline = true, chartDays = 1;
+let lastReport = null, lastStatus = {}, panelOnline = true, chartDays = 2;
 let lastSetup = {checks: [], groups: []};
 let setupError = false;
 const basicSettings = new Set(['open_meteo_model','latitude','longitude','time_zone',
@@ -145,7 +145,7 @@ function selectTab(name, focus=false) {
 }
 function setChartDays(days) {
   chartDays = days;
-  document.getElementById('tomorrow-chart').hidden = days === 1;
+  document.getElementById('tomorrow-chart').hidden = days === 1 || !document.getElementById('dayhead1').innerHTML;
   document.getElementById('range-today').setAttribute('aria-pressed',String(days === 1));
   document.getElementById('range-both').setAttribute('aria-pressed',String(days === 2));
   resizeCharts();
