@@ -244,6 +244,11 @@
 <section id="view-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
   <div class="settings-tools"><label class="settings-search"><span data-i18n="settings_search">Поиск настроек</span><input id="settings-search" type="search" oninput="filterSettings()"></label><label><input type="checkbox" id="settings-advanced" onchange="filterSettings()"> <span data-i18n="settings_advanced">Расширенные</span></label></div>
   <p class="muted" data-i18n="settings_shared">Изменения сохраняются в общую конфигурацию аддона.</p>
+  <div class="card full" id="addoncard" style="margin-bottom:14px" hidden>
+    <h3 data-i18n="addon_title">Аддон в Home Assistant</h3>
+    <label><input type="checkbox" id="sidebar-link" onchange="setSidebarLink(this)"> <span data-i18n="sidebar_link">Ссылка в боковом меню Home Assistant</span></label>
+    <div class="sub" id="addon-instance"></div>
+  </div>
   <div id="settings-no-results" class="notice" hidden data-i18n="settings_no_results">Настройки не найдены. Измените запрос.</div>
 <details class="card full" id="entscard" style="display:none;margin-bottom:14px">
   <summary style="cursor:pointer;list-style:none">
@@ -648,6 +653,7 @@ function switchLang() {
   renderOverview();
   renderEntities(lastSetup.checks);
   renderOptions(lastSetup.groups);
+  loadAddonInfo();
   load();
   loadSetup();
 }
@@ -1487,6 +1493,29 @@ function applyHints() {
   window.addEventListener("scroll", hide, {passive: true});
 }
 
+async function loadAddonInfo() {
+  try {
+    const info = await fetch("api/addon").then(r => r.ok ? r.json() : {});
+    document.getElementById("addoncard").hidden = !info.slug;
+    if (!info.slug) return;
+    document.getElementById("sidebar-link").checked = !!info.ingress_panel;
+    document.getElementById("sidebar-link").disabled = !info.ingress;
+    document.getElementById("addon-instance").textContent =
+      t("addon_instance", {name: info.name || "", slug: info.slug, version: info.version || ""});
+  } catch (e) { console.error(e); }
+}
+
+async function setSidebarLink(box) {
+  box.disabled = true;
+  try {
+    const response = await fetch("api/addon/sidebar", {method: "POST",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({enabled: box.checked})});
+    const result = await response.json();
+    if (!response.ok || result.error) throw new Error(result.error || response.status);
+  } catch (e) { alert(t("save_failed") + e.message); }
+  await loadAddonInfo();
+}
+
 async function loadSetup() {
   try {
     const readSetup = async url => {
@@ -1528,6 +1557,7 @@ applyHints();
 initPanelNavigation();
 load();
 loadSetup();
+loadAddonInfo();
 setInterval(load, 60000);
 </script>
 </body>

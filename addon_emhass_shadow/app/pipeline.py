@@ -17,6 +17,7 @@ import os
 import ssl
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import UTC, datetime, timedelta
@@ -1897,17 +1898,53 @@ def supervisor_options() -> dict | None:
     to the running add-on until a restart: the panel kept showing the old
     min SOC after a save. The Supervisor's stored options are the truth.
     """
+    data = _self_info()
+    stored = data.get("options") if data else None
+    return dict(stored) if isinstance(stored, dict) else None
+
+
+def _self_info() -> dict | None:
+    """The Supervisor's /addons/self/info data; None when it cannot say."""
     try:
         request = urllib.request.Request(
             SUPERVISOR_BASE + "/addons/self/info",
             headers={"Authorization": f"Bearer {_token()}"},
         )
         with urllib.request.urlopen(request, timeout=10) as response:
-            data = json.load(response).get("data") or {}
+            return json.load(response).get("data") or {}
     except Exception:
         return None
-    stored = data.get("options")
-    return dict(stored) if isinstance(stored, dict) else None
+
+
+def addon_info() -> dict | None:
+    """Which add-on the Supervisor runs this as, and its sidebar link state.
+
+    Shown in the panel so the owner can see which installed copy the settings
+    are saved to, and can switch the sidebar link from the panel itself.
+    """
+    data = _self_info()
+    if not data:
+        return None
+    return {key: data.get(key) for key in ("slug", "name", "version", "ingress", "ingress_panel")}
+
+
+def set_sidebar_link(enabled: bool) -> dict | None:
+    """Show or hide the add-on's Home Assistant sidebar link (Supervisor ingress_panel)."""
+    request = urllib.request.Request(
+        SUPERVISOR_BASE + "/addons/self/options",
+        data=json.dumps({"ingress_panel": bool(enabled)}).encode(),
+        headers={"Authorization": f"Bearer {_token()}", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            json.load(response)
+    except urllib.error.HTTPError as error:
+        try:
+            message = json.load(error).get("message") or str(error)
+        except Exception:
+            message = str(error)
+        raise RuntimeError(f"Supervisor: {message}") from None
+    return addon_info()
 
 
 def _write_options(opts: dict) -> None:

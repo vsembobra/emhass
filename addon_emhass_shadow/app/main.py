@@ -477,6 +477,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             except Exception:
                 self._json(500, {"error": traceback.format_exc(limit=3)})
+        elif path.endswith("/api/addon"):
+            self._json(200, pipeline.addon_info() or {})
         elif path.endswith("/api/entity_ids") or path == "/api/entity_ids":
             try:
                 states = pipeline.ha_get("/api/states", timeout=30)
@@ -531,6 +533,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(error)})
             except Exception:
                 self._json(500, {"error": traceback.format_exc(limit=3)})
+        elif path.endswith("/api/addon/sidebar"):
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                self._json(200, pipeline.set_sidebar_link(body.get("enabled") is True) or {})
+            except Exception as error:
+                self._json(500, {"error": str(error)})
         elif path.endswith("/api/discovery"):
             started = SEARCH.start()
             self._json(202 if started else 409, {"started": started})
