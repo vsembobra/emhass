@@ -31,6 +31,18 @@
   .daylegend i { display: inline-block; width: 14px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
   .daylegend i.hatch { background: repeating-linear-gradient(45deg, #199e70 0 3px, transparent 3px 6px); }
   .echart { width: 100%; }
+  .chart-tools { display: flex; justify-content: flex-end; margin: 6px 0; }
+  .chart-tools button { padding: 5px 10px; font-size: 13px; }
+  body.chart-open { overflow: hidden; }
+  .chart-dialog { position: fixed; inset: 0; width: 100vw; max-width: none;
+    height: 100vh; height: 100dvh; max-height: none; margin: 0; padding: 16px;
+    border: 0; background: var(--card); color: var(--text); }
+  .chart-dialog[open] { display: flex; flex-direction: column; }
+  .chart-dialog::backdrop { background: var(--bg); }
+  .chart-dialog-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .chart-dialog-head h2 { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; }
+  .chart-dialog-head button { flex-shrink: 0; }
+  .chart-dialog .echart { flex: 1; min-height: 0; height: 0 !important; }
   .dayhead { font-size: 14px; margin: 12px 0 4px; }
   .dayhead b { font-weight: 600; }
   .period b { color: var(--text); font-weight: 600; }
@@ -155,8 +167,10 @@
     </div>
     <div class="sub" id="daynote"></div>
     <div class="dayhead" id="dayhead0"></div>
+    <div class="chart-tools"><button type="button" class="secondary" data-expand-chart="daychart0" aria-haspopup="dialog" data-i18n="chart_expand">Развернуть</button></div>
     <div class="echart" id="daychart0" style="height:385px"></div>
     <div id="tomorrow-chart"><div class="dayhead" id="dayhead1"></div>
+    <div class="chart-tools"><button type="button" class="secondary" data-expand-chart="daychart1" aria-haspopup="dialog" data-i18n="chart_expand">Развернуть</button></div>
     <div class="echart" id="daychart1" style="height:385px"></div></div>
   </div>
 
@@ -180,12 +194,14 @@
   <div class="card full">
     <h3 data-i18n="floor_title" data-hint="hint_floor">Пол SOC по часам (плавающий)</h3>
     <div class="sub" id="floornote" style="margin-bottom:8px"></div>
+    <div class="chart-tools"><button type="button" class="secondary" data-expand-chart="floorchart" aria-haspopup="dialog" data-i18n="chart_expand">Развернуть</button></div>
     <div class="echart" id="floorchart" style="height:190px"></div>
   </div>
 
   <div class="card full" id="optcard" style="display:none">
     <h3 data-i18n="opt_title" data-hint="hint_opt">Оптимальный план (MILP-оптимизатор)</h3>
     <div class="sub" id="optnote" style="margin-bottom:8px"></div>
+    <div class="chart-tools"><button type="button" class="secondary" data-expand-chart="optchart" aria-haspopup="dialog" data-i18n="chart_expand">Развернуть</button></div>
     <div class="echart" id="optchart" style="height:210px"></div>
   </div>
 
@@ -285,6 +301,9 @@
 
 </section>
 </main>
+<dialog id="chart-dialog" class="chart-dialog" aria-labelledby="chart-dialog-title">
+  <div class="chart-dialog-head"><h2 id="chart-dialog-title"></h2><button type="button" id="chart-close" class="secondary" autofocus data-i18n="chart_close">Закрыть ✕</button></div>
+</dialog>
 <div id="savebar" class="savebar" hidden role="status"><span data-i18n="settings_unsaved">Есть несохранённые изменения</span><button id="save-settings" onclick="saveSettings()" data-i18n="btn_save">Сохранить</button><button id="cancel-settings" class="secondary" onclick="cancelSettings()" data-i18n="btn_cancel">Отменить</button></div>
 
 <script src="vendor/echarts.min.js"></script>
@@ -1174,7 +1193,7 @@ function renderOptimizer(opt, profile, r) {
     {timeZone: tz, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}));
   const floor = opt.soc_opt.map((_, i) => profile[i] ? Math.round(profile[i].floor_soc * 100) : null);
   chartOf("optchart").setOption({
-    animationDurationUpdate: 600,
+    animationDurationUpdate: document.getElementById('optchart').closest('#chart-dialog') ? 0 : 600,
     grid: {left: 44, right: 16, top: 30, bottom: 28},
     legend: legendStyle([t("ser_charge_plan"), t("ser_floor")]),
     tooltip: Object.assign({trigger: "axis"}, TOOLTIP, {valueFormatter: v => v == null ? "—" : v + "%"}),
@@ -1197,7 +1216,7 @@ function renderFloorProfile(profile, risk) {
   const el = document.getElementById("floorchart");
   if (!profile.length) { el.innerHTML = '<span class="muted">' + t("no_data") + "</span>"; return; }
   chartOf("floorchart").setOption({
-    animationDurationUpdate: 600,
+    animationDurationUpdate: el.closest('#chart-dialog') ? 0 : 600,
     grid: {left: 44, right: 16, top: 16, bottom: 28},
     tooltip: Object.assign({trigger: "axis"}, TOOLTIP, {valueFormatter: v => v + "%"}),
     xAxis: Object.assign(axisX(profile.map(s => s.start_local.slice(0, 5))),
@@ -1285,10 +1304,7 @@ function chartOf(id) {
   const el = document.getElementById(id);
   return echarts.getInstanceByDom(el) || echarts.init(el, null, {renderer: "canvas"});
 }
-window.addEventListener("resize", () => document.querySelectorAll(".echart").forEach(el => {
-  const chart = echarts.getInstanceByDom(el);
-  if (chart) chart.resize();
-}));
+window.addEventListener("resize", resizeCharts);
 
 function legendStyle(names) {
   // One row always: on a phone it scrolls instead of wrapping over the plot.
@@ -1347,7 +1363,7 @@ function hourBands(hours, flag) {
   return data;
 }
 
-function dayOption(day, nowFraction, narrow) {
+function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
   const labels = day.hours.map(h => h.label + ":00");
   const now = day.hours.findIndex(h => h.current);
   const f = day.hours.map((h, i) => h.forecast ? [i, h.forecast.p10, h.forecast.p90, h.forecast.p50] : null)
@@ -1371,7 +1387,7 @@ function dayOption(day, nowFraction, narrow) {
     t("ser_soc_actual"), t("ser_soc_plan"), t("ser_floor_plan"),
     t("ser_load_actual"), t("ser_load_forecast")];
   return {
-    animationDurationUpdate: 600,
+    animationDurationUpdate: expanded ? 0 : 600,
     axisPointer: {link: [{xAxisIndex: "all"}], lineStyle: {color: "rgba(230,232,238,.35)"}},
     legend: legendStyle(legend),
     tooltip: Object.assign({trigger: "axis", axisPointer: {type: "shadow",
@@ -1382,21 +1398,21 @@ function dayOption(day, nowFraction, narrow) {
         const next = String((parseInt(h.label, 10) + 1) % 24).padStart(2, "0");
         return esc(hourHint(h, next)).replace(/ · /g, "<br>");
       }}),
-    grid: [{left: 44, right: 16, top: narrow ? 100 : 72, height: 150}, {left: 44, right: 16, top: 288, height: 62}],
+    grid: dayChartGrid(height, narrow, expanded),
     xAxis: [xAxis(0, false), xAxis(1, true)],
     yAxis: [Object.assign(axisY(0, undefined, t("unit_kw")), {gridIndex: 0}),
             Object.assign(axisY(0, 100, "%"), {gridIndex: 1, interval: 50})],
-    dataZoom: [{type: "inside", xAxisIndex: [0, 1], zoomOnMouseWheel: "ctrl",
+    dataZoom: [{type: "inside", xAxisIndex: [0, 1], filterMode: "none", zoomOnMouseWheel: "ctrl",
       moveOnMouseWheel: false, preventDefaultMouseMove: false, minValueSpan: 4}],
     series: [
-      {name: t("ser_band"), type: "custom", xAxisIndex: 0, yAxisIndex: 0,
+      {name: t("ser_band"), type: "custom", clip: true, xAxisIndex: 0, yAxisIndex: 0,
        itemStyle: {color: EC.band}, encode: {x: 0, y: [1, 2]}, data: f,
        renderItem: columnBar(.8, () => ({fill: EC.band})), markArea: bandArea},
       // P50 half the corridor width: the P10–P90 band stays visible as a halo.
-      {name: t("ser_forecast"), type: "custom", xAxisIndex: 0, yAxisIndex: 0, itemStyle: {color: EC.forecast},
-       encode: {x: 0, y: 3}, data: f.map(v => [v[0], 0, v[3]]),
+      {name: t("ser_forecast"), type: "custom", clip: true, xAxisIndex: 0, yAxisIndex: 0, itemStyle: {color: EC.forecast},
+       encode: {x: 0, y: 2}, data: f.map(v => [v[0], 0, v[3]]),
        renderItem: columnBar(.38, () => ({fill: EC.forecast})), markLine: nowLine},
-      {name: t("ser_actual"), type: "custom", xAxisIndex: 0, yAxisIndex: 0, itemStyle: {color: EC.actual},
+      {name: t("ser_actual"), type: "custom", clip: true, xAxisIndex: 0, yAxisIndex: 0, itemStyle: {color: EC.actual},
        encode: {x: 0, y: 2}, data: actual, z: 3,
        renderItem: columnBar(.38, i => ({fill: actual[i][3] ? hatch() : EC.actual,
          stroke: EC.surface, lineWidth: 2, opacity: actual[i][4] ? .75 : 1}))},
@@ -1448,7 +1464,8 @@ function renderDayCharts(data) {
       t("day_ahead", {v: day.ahead_kwh});
     document.getElementById("dayhead" + i).innerHTML = head;
     const el = document.getElementById("daychart" + i);
-    chartOf("daychart" + i).setOption(dayOption(day, data.now_fraction || 0, el.offsetWidth < 520));
+    chartOf("daychart" + i).setOption(dayOption(day, data.now_fraction || 0,
+      el.offsetWidth < 520, !!el.closest('#chart-dialog'), el.clientHeight));
   });
   setChartDays(chartDays);
 }

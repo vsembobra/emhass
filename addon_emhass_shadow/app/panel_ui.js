@@ -8,6 +8,7 @@ const PANEL_I18N = {
     autonomy_load:'При критической нагрузке {v} кВт', autonomy_unknown:'Недостаточно данных для оценки',
     available_energy:'Доступно до нижнего SOC: ≈{v} кВт·ч', snapshot_at:'Снимок при расчёте: {v}',
     plan_details:'Подробности плана', range_today:'Сегодня', range_both:'Сегодня и завтра',
+    chart_expand:'Развернуть', chart_close:'Закрыть ✕',
     settings_search:'Поиск настроек', settings_advanced:'Расширенные',
     settings_shared:'Изменения сохраняются в общую конфигурацию аддона.',
     addon_title:'Аддон в Home Assistant', sidebar_link:'Ссылка в боковом меню Home Assistant',
@@ -45,6 +46,7 @@ const PANEL_I18N = {
     autonomy_load:'At a critical load of {v} kW', autonomy_unknown:'Not enough data to estimate',
     available_energy:'Available down to minimum SOC: ≈{v} kWh', snapshot_at:'Snapshot at calculation: {v}',
     plan_details:'Plan details', range_today:'Today', range_both:'Today and tomorrow',
+    chart_expand:'Expand', chart_close:'Close ✕',
     settings_search:'Search settings', settings_advanced:'Advanced',
     addon_title:'Add-on in Home Assistant', sidebar_link:'Link in the Home Assistant sidebar',
     addon_instance:'Settings are saved to the add-on “{name}” (slug {slug}, version {version}).',
@@ -132,10 +134,57 @@ function renderOverview() {
   document.getElementById('decision').innerHTML = s.hasReport
     ? `<h2>${esc(t('decision_title'))}</h2><p>${esc(parts.join(' '))}</p>` : '';
 }
+function dayChartGrid(height, narrow, expanded) {
+  const top = narrow ? 100 : 72;
+  if (!expanded) return [{left:44, right:16, top, height:150},
+    {left:44, right:16, top:288, height:62}];
+  const available = Math.max(0, height - top - 35 - 36);
+  return [{left:44, right:16, top, height:available * .72},
+    {left:44, right:16, top:top + available * .72 + 36, height:available * .28}];
+}
 function resizeCharts() {
   document.querySelectorAll('.echart').forEach(el => {
-    if (el.getClientRects().length) echarts.getInstanceByDom(el)?.resize();
+    if (!el.getClientRects().length) return;
+    const chart = echarts.getInstanceByDom(el);
+    if (!chart) return;
+    if (el.id === 'daychart0' || el.id === 'daychart1') {
+      const expanded = !!el.closest('#chart-dialog');
+      const grid = dayChartGrid(el.clientHeight, el.clientWidth < 520, expanded);
+      const previous = chart.getOption().grid;
+      // Do not re-render unchanged custom series immediately after a data refresh.
+      if (grid.some((area,i)=>area.top !== previous[i].top || area.height !== previous[i].height)) {
+        chart.setOption({grid, animationDurationUpdate:expanded ? 0 : 600}, {silent:true});
+      }
+    }
+    chart.resize();
   });
+}
+let expandedChart = null;
+function expandChart(button) {
+  const dialog = document.getElementById('chart-dialog');
+  if (dialog.open) return;
+  const el = document.getElementById(button.dataset.expandChart);
+  const heading = el.id.startsWith('daychart')
+    ? document.getElementById('dayhead'+el.id.slice(-1))
+    : el.closest('.card').querySelector('h3');
+  document.getElementById('chart-dialog-title').textContent = heading.textContent;
+  const placeholder = document.createComment('expanded chart');
+  el.before(placeholder);
+  expandedChart = {el, placeholder, button};
+  // Move the existing canvas so zoom, legend selection and live updates survive.
+  dialog.append(el);
+  document.body.classList.add('chart-open');
+  dialog.showModal();
+  resizeCharts();
+}
+function restoreChart() {
+  if (!expandedChart) return;
+  const {el, placeholder, button} = expandedChart;
+  placeholder.replaceWith(el);
+  expandedChart = null;
+  document.body.classList.remove('chart-open');
+  resizeCharts();
+  button.focus({preventScroll:true});
 }
 function selectTab(name, focus=false) {
   for (const key of ['now','history','settings']) {
@@ -270,6 +319,12 @@ async function saveSettings() {
   finally { savingSettings = false; button.disabled = cancel.disabled = false; button.textContent=t('btn_save'); onEntityInput(); onOptionInput(); }
 }
 function initPanelNavigation() {
+  document.querySelectorAll('[data-expand-chart]').forEach(button=>{
+    button.addEventListener('click',()=>expandChart(button));
+  });
+  const dialog = document.getElementById('chart-dialog');
+  document.getElementById('chart-close').addEventListener('click',()=>dialog.close());
+  dialog.addEventListener('close',restoreChart);
   document.querySelector('.tabs').addEventListener('keydown',event=>{
     if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
     event.preventDefault();
