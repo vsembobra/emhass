@@ -1427,8 +1427,19 @@ def outage_now_line(info: dict) -> str:
     )
 
 
-def compact_zones(targets: list[tuple[int, int]]) -> str:
-    """[(1, 20), (2, 10), (3, 10)] -> "зона 1 → 20%, зоны 2–3 → 10%"."""
+def _ru(value: float) -> str:
+    """One decimal with a Russian decimal comma: 2.5 -> "2,5", 2.0 -> "2"."""
+    text = f"{value:.1f}".replace(".", ",")
+    return text[:-2] if text.endswith(",0") else text
+
+
+def compact_zones(targets: list[tuple[int, int]], starts: dict[int, str] | None = None) -> str:
+    """[(1, 20), (2, 10), (3, 10)] -> "зона 1 → 20%, зоны 2–3 → 10%".
+
+    With starts ({zone: "HH:MM"} for every zone) neighbours are named by
+    their time window instead: "22:00–06:00 → 20%"; a zone runs until the
+    next zone starts and the last one until the first.
+    """
     targets = sorted(targets)
     parts = []
     i = 0
@@ -1441,7 +1452,11 @@ def compact_zones(targets: list[tuple[int, int]]) -> str:
         ):
             j += 1
         first, last, value = targets[i][0], targets[j][0], targets[i][1]
-        parts.append(f"зона {first} → {value}%" if first == last else f"зоны {first}–{last} → {value}%")
+        if starts and first in starts and last in starts:
+            end = starts.get(last + 1, starts[min(starts)])
+            parts.append(f"{starts[first][:5]}–{end[:5]} → {value}%")
+        else:
+            parts.append(f"зона {first} → {value}%" if first == last else f"зоны {first}–{last} → {value}%")
         i = j + 1
     return ", ".join(parts)
 
@@ -1463,15 +1478,33 @@ def calendar_day_totals(starts_utc: pd.DatetimeIndex, tz, load_kw, pv_kw) -> dic
     return out
 
 
-def forecast_line(totals: dict) -> str:
-    def day(item: dict) -> str:
-        pv = "—" if item["pv"] is None else f"{item['pv']}"
-        return f"нагрузка {item['load']}, солнце {pv}"
+def forecast_lines(totals: dict) -> list[str]:
+    """Two plain lines: the rest of today and tomorrow, with the solar balance."""
+    def day(label: str, item: dict) -> str:
+        line = f"• {label}: дом ≈{_ru(item['load'])} кВт·ч"
+        if item["pv"] is None:
+            return line + ", прогноза солнца нет"
+        line += f", солнце ≈{_ru(item['pv'])} кВт·ч"
+        gap = item["load"] - item["pv"]
+        if gap >= 0.5:
+            line += f" — не хватит ≈{_ru(gap)} кВт·ч, возьмём из батареи и сети"
+        elif gap <= -0.5:
+            line += f" — излишек солнца ≈{_ru(-gap)} кВт·ч"
+        return line
 
-    return (
-        f"• Прогноз, кВт·ч: сегодня до полуночи {day(totals['today'])} · "
-        f"завтра {day(totals['tomorrow'])}"
-    )
+    return [
+        day("Сегодня до полуночи", totals["today"]),
+        day("Завтра", totals["tomorrow"]),
+    ]
+
+
+def savings_line(savings: float, tariff_enabled: bool) -> str:
+    """The optimizer's day-1 saving against the same day with the battery off."""
+    if savings < 0.05:
+        return "• Батарея за ближайшие 24 ч почти ничего не сэкономит"
+    if tariff_enabled:
+        return f"• Батарея сэкономит за 24 ч ≈{_ru(savings)} (в ценах вашего тарифа)"
+    return f"• Батарея сэкономит за 24 ч ≈{_ru(savings)} кВт·ч покупки из сети"
 
 
 def _deferrable_line(item: dict) -> str:
@@ -2702,6 +2735,7 @@ def run(notify: str = "always") -> dict:
             item["target_state"] = adapter.flag_state(item, opts)
     applied: list[str] = []
     applied_zones: list[tuple[int, int]] = []  # confirmed zone SOC writes, for the summary
+    applied_flags: list[tuple[int, str]] = []  # confirmed grid-charge writes, for the summary
     apply_errors: list[str] = []
     # Writes waiting for read-back: (label, entity, expected, ok message);
     # expected is a float for SOC values and "on"/"off" for switches.
@@ -2774,6 +2808,8 @@ def run(notify: str = "always") -> dict:
                     applied.append(ok_msg)
                     if label.startswith("зона "):
                         applied_zones.append((int(label.split()[1]), round(float(expected))))
+                    else:
+                        applied_flags.append((int(label.rsplit(" ", 1)[1]), str(expected)))
                 else:
                     apply_errors.append(f"{label} (запись не подтверждена)")
 
@@ -2970,19 +3006,35 @@ def run(notify: str = "always") -> dict:
     # Short summary for the notification and the top of the plan details:
     # the decision, what changed, the forecast, and warnings only when present.
     # The full list above stays in the report ("notification") for the panel.
-    summary = [head.rstrip(":"), *([outage_now_line(outage_now)] if outage_now else [])]
-    summary.append(
-        f"• Пол SOC {recommended_floor:.0%} (инвертор держит {current_floor:.0%}), батарея {battery_now}%"
-        + (f", автономия ~{autonomy_hours:.0f} ч" if autonomy_hours is not None else "")
-    )
+    zone_starts = {p["n"]: str(p["from"]) for p in programs}
     if apply_mode:
-        written = [m for m in applied if not m.startswith("зона ")]
+        title = f"План батареи на {issue.astimezone(tz):%d.%m}" + (
+            " — записан в инвертор" if not apply_errors else " — записан частично, есть ошибки"
+        )
+    else:
+        title = f"Теневой план на {issue.astimezone(tz):%d.%m} — в инвертор ничего не записано"
+    summary = [title, *([outage_now_line(outage_now)] if outage_now else [])]
+    battery_line = f"• Батарея сейчас {battery_now}%"
+    if autonomy_hours is not None:
+        battery_line += f", при отключении сети хватит ≈{autonomy_hours:.0f} ч"
+    summary.append(battery_line)
+    if round(recommended_floor * 100) == round(current_floor * 100):
+        summary.append(f"• Минимум заряда {recommended_floor:.0%} — как сейчас в инверторе")
+    else:
+        summary.append(
+            f"• Минимум заряда по плану {recommended_floor:.0%} (в инверторе сейчас {current_floor:.0%})"
+        )
+    if apply_mode:
+        written = []
         if applied_zones:
-            written.insert(0, compact_zones(applied_zones))
+            written.append(f"зоны {compact_zones(applied_zones, zone_starts)}")
+        for n, state in applied_flags:
+            word = {"on": "включён", "off": "выключен"}.get(str(state), str(state))
+            written.append(f"заряд из сети в зоне {n} {word}")
         if written:
-            summary.append(f"• Записано: {'; '.join(written)}")
+            summary.append(f"• Записал: {'; '.join(written)}")
         if apply_errors:
-            summary.append(f"• ⚠️ Ошибка записи: {', '.join(apply_errors)}")
+            summary.append(f"• ⚠️ Не удалось записать: {', '.join(apply_errors)}")
     else:
         if optimizer_plan is not None and not optimizer_plan["floor_relaxed"]:
             changes = [
@@ -2994,15 +3046,15 @@ def run(notify: str = "always") -> dict:
         else:
             changes = [(p["n"], round(p["recommended_soc_pct"])) for p in would_raise]
         if changes:
-            summary.append(f"• Поменял бы зоны: {compact_zones(changes)}")
-    summary.append(
-        forecast_line(
-            calendar_day_totals(
-                starts_plan,
-                tz,
-                load_prediction["load_p50_kw"].to_numpy()[:PLAN_HOURS],
-                pv_p50[:PLAN_HOURS] if pv_day is not None else None,
-            )
+            summary.append(f"• Предлагаю зоны: {compact_zones(changes, zone_starts)}")
+        else:
+            summary.append("• Зоны в инверторе менять не нужно")
+    summary += forecast_lines(
+        calendar_day_totals(
+            starts_plan,
+            tz,
+            load_prediction["load_p50_kw"].to_numpy()[:PLAN_HOURS],
+            pv_p50[:PLAN_HOURS] if pv_day is not None else None,
         )
     )
     if optimizer_plan is not None:
@@ -3010,23 +3062,32 @@ def run(notify: str = "always") -> dict:
         if savings is None:
             savings = optimizer_plan.get("savings")
         if savings is not None:
-            summary.append(f"• Экономия батареи за сутки: {savings:.1f}")
+            summary.append(savings_line(savings, bool(optimizer_plan.get("tariff_enabled"))))
         if optimizer_plan["grid_charge_kwh_cheap"] >= 0.3:
-            summary.append(f"• Ночной заряд из сети: {optimizer_plan['grid_charge_kwh_cheap']:.1f} кВт·ч")
+            summary.append(
+                "• Ночью зарядит из сети по дешёвому тарифу "
+                f"≈{_ru(optimizer_plan['grid_charge_kwh_cheap'])} кВт·ч"
+            )
         if optimizer_plan["floor_relaxed"]:
-            summary.append("• ⚠️ Плавающий пол недостижим по прогнозу — план с плоским минимумом SOC")
+            summary.append(
+                "• ⚠️ Почасовой запас заряда по прогнозу не выдержать — "
+                "план с одним минимумом на все часы"
+            )
     elif opts.get("optimizer_enabled", True):
-        summary.append("• ⚠️ Оптимизатор не сработал — действует эвристика пола SOC")
+        summary.append("• ⚠️ Оптимизатор не нашёл решения — зоны посчитаны по простому правилу")
     if reserve_shortfall_kwh > 0.05:
-        summary.append(f"• ⚠️ Резерв на отключение не помещается в батарею: нехватка {reserve_shortfall_kwh:.1f} кВт·ч")
+        summary.append(
+            "• ⚠️ Запас на отключение сети не помещается в батарею: "
+            f"не хватает ≈{_ru(reserve_shortfall_kwh)} кВт·ч"
+        )
     if floor_warning:
         summary.append(f"• ⚠️ {floor_warning[0].upper()}{floor_warning[1:]}")
     if entity_note is not None:
         summary.append(entity_note)
     if weather_stale and weather_name is not None:
-        summary.append("• ⚠️ Погода: интернет недоступен, взят архивный прогноз")
+        summary.append("• ⚠️ Нет интернета — погода взята из последнего сохранённого прогноза")
     if calib.get("window_local"):
-        summary.append(f"• Калибровка BMS: заряд до 100% в {calib['window_local']}")
+        summary.append(f"• Калибровка батареи: зарядит до 100% в {calib['window_local']}")
     summary += [_deferrable_line(item) for item in flexible if item.get("start_local")]
 
     report = {

@@ -582,10 +582,11 @@ def test_notification_is_the_short_summary_and_the_full_report_stays(fake_site):
     fake_site["setup"](apply_mode=True, tariff_enabled=True)
     report = pipeline.run()
     summary = report["summary"].splitlines()
-    assert summary[0].startswith("План батареи на") and not summary[0].endswith(":")
-    assert any(line.startswith("• Прогноз, кВт·ч: сегодня до полуночи") and "завтра нагрузка" in line
-               for line in summary)
-    assert any(line.startswith("• Записано: ") for line in summary)
+    assert summary[0].startswith("План батареи на") and "записан в инвертор" in summary[0]
+    assert any(line.startswith("• Сегодня до полуночи: дом ≈") for line in summary)
+    assert any(line.startswith("• Завтра: дом ≈") for line in summary)
+    assert any(line.startswith("• Батарея сейчас ") for line in summary)
+    assert any(line.startswith("• Записал: ") for line in summary)
     assert len(summary) < len(report["notification"].splitlines())
     # Detail lines live only in the full report.
     assert "P90" in report["notification"] and "P90" not in report["summary"]
@@ -599,6 +600,27 @@ def test_compact_zones_groups_neighbours_with_one_target():
         "зона 1 → 20%, зоны 2–3 → 10%, зоны 5–6 → 10%"
     )
     assert pipeline.compact_zones([]) == ""
+    starts = {1: "00:00", 2: "06:00:00", 3: "10:00", 4: "16:00", 5: "20:00", 6: "22:00"}
+    assert pipeline.compact_zones([(6, 30), (1, 30), (2, 10), (3, 10)], starts) == (
+        "00:00–06:00 → 30%, 06:00–16:00 → 10%, 22:00–00:00 → 30%"
+    )
+
+
+def test_summary_lines_say_what_they_mean():
+    lines = pipeline.forecast_lines({"today": {"load": 2.5, "pv": 0.0},
+                                     "tomorrow": {"load": 14.5, "pv": 2.0}})
+    assert lines == [
+        "• Сегодня до полуночи: дом ≈2,5 кВт·ч, солнце ≈0 кВт·ч — не хватит ≈2,5 кВт·ч, возьмём из батареи и сети",
+        "• Завтра: дом ≈14,5 кВт·ч, солнце ≈2 кВт·ч — не хватит ≈12,5 кВт·ч, возьмём из батареи и сети",
+    ]
+    assert pipeline.forecast_lines({"today": {"load": 3.0, "pv": 9.0},
+                                    "tomorrow": {"load": 1.0, "pv": None}}) == [
+        "• Сегодня до полуночи: дом ≈3 кВт·ч, солнце ≈9 кВт·ч — излишек солнца ≈6 кВт·ч",
+        "• Завтра: дом ≈1 кВт·ч, прогноза солнца нет",
+    ]
+    assert pipeline.savings_line(17.5, True) == "• Батарея сэкономит за 24 ч ≈17,5 (в ценах вашего тарифа)"
+    assert pipeline.savings_line(4.2, False) == "• Батарея сэкономит за 24 ч ≈4,2 кВт·ч покупки из сети"
+    assert pipeline.savings_line(-0.3, True) == "• Батарея за ближайшие 24 ч почти ничего не сэкономит"
 
 
 def test_calendar_day_totals_follow_local_days_across_dst():
