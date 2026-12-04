@@ -658,3 +658,53 @@ def test_fallback_pv_optimistic_scenario_never_below_the_median():
     p10, p50, p90 = pipeline._fallback_pv_forecast(starts, opts, weather)
     assert max(p50) > 5
     assert all(a <= b <= c for a, b, c in zip(p10, p50, p90, strict=True))
+
+
+def _zone_writes(fake_site):
+    return [s for s in fake_site["services"] if s[1] == "set_value"]
+
+
+def _reset_zones(fake_site, value):
+    for n in range(1, len(ZONE_TIMES) + 1):
+        fake_site["states"][f"number.inverter_program_{n}_soc"] = value
+    fake_site["services"].clear()
+
+
+def test_inverter_is_written_at_most_once_per_interval(fake_site):
+    fake_site["setup"](apply_mode=True)
+    pipeline.run()
+    assert _zone_writes(fake_site)
+    first = pipeline._last_apply_utc()
+    assert first is not None
+    _reset_zones(fake_site, "30")  # the plan wants the same changes again
+    report = pipeline.run()
+    assert not _zone_writes(fake_site)
+    assert report["apply_deferred"]["count"] > 0
+    assert report["apply_deferred"]["interval_hours"] == 12
+    assert report["summary"].splitlines()[0].endswith("изменения ждут следующей записи")
+    assert "следующая запись не раньше" in report["summary"]
+    assert pipeline._last_apply_utc() == first
+
+
+def test_zero_interval_writes_every_run(fake_site):
+    fake_site["setup"](apply_mode=True, apply_min_interval_hours=0)
+    pipeline.run()
+    _reset_zones(fake_site, "30")
+    report = pipeline.run()
+    assert _zone_writes(fake_site)
+    assert report["apply_deferred"]["count"] == 0
+
+
+def test_outage_reserve_is_lifted_between_writes(fake_site):
+    fake_site["setup"](apply_mode=True)
+    pipeline.run()  # quiet period: the full write, no reserve
+    first = pipeline._last_apply_utc()
+    _write_outages(fake_site["data"], [9, 6, 3, 1], hours=4.0)
+    fake_site["setup"](apply_mode=True, priority_mode="resilience")
+    _reset_zones(fake_site, "10")  # every zone at min SOC, below the new reserve
+    report = pipeline.run()
+    writes = _zone_writes(fake_site)
+    assert writes, report["notification"]
+    assert all(float(s[2]["value"]) > 10 for s in writes)
+    # Only the reserve went in early: the next full write keeps its time.
+    assert pipeline._last_apply_utc() == first

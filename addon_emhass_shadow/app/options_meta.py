@@ -51,6 +51,7 @@ DEFAULTS = {
     "run_time": "06:47",
     "notifications": True,
     "apply_mode": False,
+    "apply_min_interval_hours": 12,
     "retrain_enabled": True,
     "retrain_interval_days": 7,
     "optimizer_enabled": True,
@@ -241,6 +242,13 @@ OPTION_META = {
         "label_en": "Apply plan to inverter",
         "hint": "ВЫКЛ (рекомендуется на первые 1–2 недели): только советы, в инвертор ничего не пишется. ВКЛ: после расчёта аддон записывает целевые SOC в зоны TOU инвертора (и флаги заряда из сети, если задан их шаблон). Сущность текущего порога SOC только читается. Записываются только изменения от 5 п.п.",
         "hint_en": "OFF (recommended for the first 1–2 weeks): advisory only, nothing is written. ON: after each run the add-on writes target SOCs to the inverter's TOU zones (and the grid-charge flags when their template is set). The current SOC floor entity is only read. Only changes of 5 pp or more are written.",
+    },
+    "apply_min_interval_hours": {
+        "type": "int", "min": 0, "max": 24, "unit": "ч",
+        "label": "Запись в инвертор не чаще, чем раз в",
+        "label_en": "Write to the inverter at most once per",
+        "hint": "Бережёт память инвертора: между записями проходит не меньше этого числа часов (0–24, по умолчанию 12 — не больше двух раз в сутки). Расчёты между записями только показывают план. Исключение — подъём зоны до резерва на отключение: он записывается сразу. 0 = без ограничения.",
+        "hint_en": "Spares the inverter's memory: at least this many hours pass between writes (0–24, default 12 — at most twice a day). Runs in between only show the plan. Exception: lifting a zone to the outage reserve is written at once. 0 = no limit.",
     },
     "notifications": {
         "type": "bool",
@@ -526,7 +534,7 @@ OPTION_GROUPS = [
         "calibration_charge_enabled", "calibration_interval_days",
     ]},
     {"title": "Управление инвертором", "title_en": "Inverter control", "keys": [
-        "apply_mode",
+        "apply_mode", "apply_min_interval_hours",
         "tou_zones", "tou_soc_step_pct",
         "tou_soc_entity_template", "tou_time_entity_template",
         "tou_grid_charge_entity_template",

@@ -1518,6 +1518,15 @@ def forecast_lines(totals: dict) -> list[str]:
     ]
 
 
+def deferred_line(count: int, next_utc: datetime | None, tz, interval_h: int) -> str:
+    """Changes held back by the write interval (inverter memory)."""
+    when = f" не раньше {next_utc.astimezone(tz):%H:%M}" if next_utc is not None else ""
+    return (
+        f"• Изменений ждут записи: {count}; следующая запись{when} "
+        f"(в инвертор пишу не чаще раза в {interval_h} ч)"
+    )
+
+
 def savings_line(savings: float, tariff_enabled: bool) -> str:
     """The optimizer's day-1 saving against the same day with the battery off."""
     if savings < 0.05:
@@ -2327,6 +2336,23 @@ def autotune_overrides() -> dict:
     }
 
 
+APPLY_STATE = "apply_state.json"
+
+
+def _last_apply_utc() -> datetime | None:
+    try:
+        stored = json.loads((DATA / APPLY_STATE).read_text(encoding="utf-8"))
+        return datetime.fromisoformat(stored["last_apply_utc"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _save_last_apply(at: datetime) -> None:
+    tmp = DATA / (APPLY_STATE + ".tmp")
+    tmp.write_text(json.dumps({"last_apply_utc": at.isoformat()}), encoding="utf-8")
+    tmp.replace(DATA / APPLY_STATE)
+
+
 def _apply_mode_still_on() -> bool:
     """apply_mode as saved right now (the run's copy is read at its start)."""
     try:
@@ -2789,6 +2815,18 @@ def run(notify: str = "always") -> dict:
         # Switched off while this run was computing: the off switch acts now,
         # and the report says "shadow" like any run with apply mode off.
         opts = {**opts, "apply_mode": False}
+    # Inverter memory: a full write at most once per apply_min_interval_hours.
+    # In between only a lift to the outage reserve (and the grid-charge flag
+    # that restores it) is written; every other change waits.
+    write_now = datetime.now(UTC)
+    interval_h = max(0, int(opts.get("apply_min_interval_hours", 12) or 0))
+    last_apply = _last_apply_utc()
+    throttled = bool(
+        opts.get("apply_mode", False) and interval_h and last_apply is not None
+        and write_now - last_apply < timedelta(hours=interval_h)
+    )
+    next_apply_utc = last_apply + timedelta(hours=interval_h) if throttled else None
+    deferred = 0
     if opts.get("apply_mode", False):
         for item in grid_charge:
             wanted = item["target_state"]
@@ -2798,6 +2836,9 @@ def run(notify: str = "always") -> dict:
                 )
                 continue
             if item["current"] == wanted:
+                continue
+            if throttled and not (item.get("for_reserve") and item["desired"]):
+                deferred += 1
                 continue
             try:
                 ha_service(*adapter.flag_service(item["entity"], wanted))
@@ -2821,6 +2862,15 @@ def run(notify: str = "always") -> dict:
                     zone_pct[p["n"]] = p["recommended_soc_pct"]
         min_pct = int(round(_soc_bounds(opts)[0] * 100))
         max_pct = int(round(_soc_bounds(opts)[1] * 100))
+        zone_reserve = {}
+        if throttled:
+            windows = optimize.zone_windows(programs, starts, tz)
+            for p in programs:
+                if windows.get(p["n"]) is not None:
+                    zone_reserve[p["n"]] = optimize.reserve_floor_pct(
+                        reserve_floors_plan[:HORIZON_HOURS], windows[p["n"]].window,
+                        caps.soc_step_pct,
+                    )
         for p in programs:
             target = zone_pct.get(p["n"])
             if target is None:
@@ -2828,6 +2878,13 @@ def run(notify: str = "always") -> dict:
             target = min(max(int(round(target)), min_pct), max_pct)
             if abs(target - p["soc_pct"]) < caps.soc_step_pct:
                 continue
+            if throttled:
+                # Only the outage reserve is written early, and only up to it.
+                reserve = min(zone_reserve.get(p["n"], 0), max_pct)
+                if reserve - p["soc_pct"] < caps.soc_step_pct:
+                    deferred += 1
+                    continue
+                target = reserve
             try:
                 ha_service(
                     "number",
@@ -2850,6 +2907,8 @@ def run(notify: str = "always") -> dict:
         # moves by at least one step, so a device that ignored it is still a
         # full step away — the tolerance must stay below half a step, or an
         # unchanged zone would pass as applied.
+        if pending and not throttled:
+            _save_last_apply(write_now)  # reserve lifts do not move the next full write
         if pending:
             time.sleep(3)
             for label, entity, expected, ok_msg in pending:
@@ -2888,8 +2947,9 @@ def run(notify: str = "always") -> dict:
     if apply_mode:
         head = f"План батареи на {issue.astimezone(tz):%d.%m}"
         head += (
-            " — применён в инвертор:" if not apply_errors
-            else " — применён частично (есть ошибки записи):"
+            " — применён частично (есть ошибки записи):" if apply_errors
+            else " — изменения ждут следующей записи:" if deferred and not applied
+            else " — применён в инвертор:"
         )
     else:
         head = f"Теневой план на {issue.astimezone(tz):%d.%m} (без записи в инвертор):"
@@ -3006,8 +3066,10 @@ def run(notify: str = "always") -> dict:
     if apply_mode:
         if applied:
             lines.append(f"• Записано в инвертор: {', '.join(applied)}")
-        else:
+        elif not deferred:
             lines.append("• Инвертор: все целевые SOC совпадают с текущими — записей не было")
+        if deferred:
+            lines.append(deferred_line(deferred, next_apply_utc, tz, interval_h))
         if apply_errors:
             lines.append(f"• Ошибка записи: {', '.join(apply_errors)}")
     if models_learning:
@@ -3058,7 +3120,9 @@ def run(notify: str = "always") -> dict:
     zone_starts = {p["n"]: str(p["from"]) for p in programs}
     if apply_mode:
         title = f"План батареи на {issue.astimezone(tz):%d.%m}" + (
-            " — записан в инвертор" if not apply_errors else " — записан частично, есть ошибки"
+            " — записан частично, есть ошибки" if apply_errors
+            else " — изменения ждут следующей записи" if deferred and not applied
+            else " — записан в инвертор"
         )
     else:
         title = f"Теневой план на {issue.astimezone(tz):%d.%m} — в инвертор ничего не записано"
@@ -3082,6 +3146,8 @@ def run(notify: str = "always") -> dict:
             written.append(f"заряд из сети в зоне {n} {word}")
         if written:
             summary.append(f"• Записал: {'; '.join(written)}")
+        if deferred:
+            summary.append(deferred_line(deferred, next_apply_utc, tz, interval_h))
         if apply_errors:
             summary.append(f"• ⚠️ Не удалось записать: {', '.join(apply_errors)}")
     else:
@@ -3143,6 +3209,11 @@ def run(notify: str = "always") -> dict:
         "issue_utc": issue.isoformat(),
         "site": site,
         "apply_mode": apply_mode,
+        "apply_deferred": {
+            "count": deferred,
+            "next_utc": next_apply_utc.isoformat() if next_apply_utc else None,
+            "interval_hours": interval_h,
+        },
         "data": {
             "audit_rows_appended": appended,
             "audit_through": audit.index[-1].isoformat(),

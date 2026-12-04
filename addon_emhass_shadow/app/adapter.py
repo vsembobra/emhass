@@ -173,8 +173,10 @@ def grid_charge_plan(
         # the flag (a write, a notification, a day-price top-up) on every
         # replan. Grid charge for the reserve only when it sits above min SOC
         # and the battery is clearly below it.
+        for_reserve = False
         if reserve_pct > min_pct and reserve_pct - entry_soc * 100.0 > RESERVE_SLACK_PP:
             desired = True
+            for_reserve = True
             reason = f"резерв {reserve_pct}% выше плана на входе"
             reason_en = f"reserve {reserve_pct}% above the entry plan"
         elif cheap is not None:
@@ -192,6 +194,7 @@ def grid_charge_plan(
             reason = "цена одинаковая — заряд только от солнца"
             reason_en = "flat price — solar charging only"
         plan.append(
-            {"n": program["n"], "desired": desired, "reason": reason, "reason_en": reason_en}
+            {"n": program["n"], "desired": desired, "reason": reason, "reason_en": reason_en,
+             "for_reserve": for_reserve}
         )
     return plan

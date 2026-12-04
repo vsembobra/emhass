@@ -9,7 +9,7 @@ description: >-
   хуже, определяет ёмкость батареи и ориентацию панелей. По умолчанию
   только советует; с «Применять план к инвертору» пишет цели в инвертор.
 
-version: "0.20.9"
+version: "0.21.0"
 slug: emhass_shadow
 init: false
 arch:
@@ -42,6 +42,7 @@ options:
   deferrable_loads: []
 schema:
   apply_mode: bool
+  apply_min_interval_hours: int(0,24)?
   notifications: bool
   publish_sensors: bool
   min_soc_pct: float(0,50)
@@ -192,6 +193,9 @@ translations:
       notifications:
         name: Уведомления
         description: Показывать итог расчёта уведомлением в Home Assistant. Уведомления об ошибках (протухшая погода, сбой расчёта или переобучения, битые сущности) приходят всегда и снимаются сами при восстановлении.
+      apply_min_interval_hours:
+        name: Запись в инвертор не чаще, чем раз в (ч)
+        description: "Бережёт память инвертора: между записями проходит не меньше этого числа часов (0–24, по умолчанию 12 — не больше двух раз в сутки). Расчёты между записями только показывают план. Исключение — подъём зоны до резерва на отключение: он записывается сразу. 0 = без ограничения."
       apply_mode:
         name: Применять план к инвертору
         description: "ВЫКЛ (рекомендуется на первые 1–2 недели): только советы, в инвертор ничего не пишется. ВКЛ: после расчёта аддон записывает целевые SOC в зоны TOU инвертора (и флаги заряда из сети, если задан их шаблон). Сущность текущего порога SOC только читается. Записываются только изменения от 5 п.п."
@@ -365,6 +369,9 @@ translations:
       notifications:
         name: Notifications
         description: Show the plan summary as a Home Assistant notification. Error alerts (stale weather, failed run or retrain, broken entities) are always sent and clear themselves on recovery.
+      apply_min_interval_hours:
+        name: Write to the inverter at most once per (h)
+        description: "Spares the inverter's memory: at least this many hours pass between writes (0-24, default 12 — at most twice a day). Runs in between only show the plan. Exception: lifting a zone to the outage reserve is written at once. 0 = no limit."
       apply_mode:
         name: Apply plan to inverter
         description: "OFF (recommended for the first 1-2 weeks): advisory only, nothing is written. ON: after each run the add-on writes target SOCs to the inverter's TOU zones (and the grid-charge flags when their template is set). The current SOC floor entity is only read. Only changes of 5 pp or more are written."
