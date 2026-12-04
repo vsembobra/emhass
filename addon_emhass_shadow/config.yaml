@@ -9,7 +9,7 @@ description: >-
   хуже, определяет ёмкость батареи и ориентацию панелей. По умолчанию
   только советует; с «Применять план к инвертору» пишет цели в инвертор.
 
-version: "0.20.4"
+version: "0.20.5"
 slug: emhass_shadow
 init: false
 arch:
@@ -149,7 +149,7 @@ translations:
         description: "Ограничение инвертора на разряд АКБ. Например 5. Кнопка «Автоматический поиск» предлагает значение из настроек инвертора — максимальный ток разряда АКБ × напряжение, не больше номинала инвертора."
       floor_input_entity:
         name: Сущность текущего порога SOC
-        description: input_number или number, где хранится нижний порог SOC инвертора в процентах, например input_number.deye_soc_backup или number.inverter_battery_low_soc.
+        description: input_number или number, где хранится нижний порог SOC инвертора в процентах, например input_number.deye_soc_backup или number.inverter_battery_low_soc. Только чтение — аддон никогда его не меняет.
       entity_load_power:
         name: Сущность — мощность нагрузки
         description: "Что: мощность всех потребителей дома. Единицы: ватты. Пример: sensor.inverter_load_power. Основной ряд для прогноза нагрузки. Поиск — только по кнопке «Автоматический поиск». Пустое поле не назначает сущность; none — отключить."
@@ -194,7 +194,7 @@ translations:
         description: Показывать итог расчёта уведомлением в Home Assistant. Уведомления об ошибках (протухшая погода, сбой расчёта или переобучения, битые сущности) приходят всегда и снимаются сами при восстановлении.
       apply_mode:
         name: Применять план к инвертору
-        description: "ВЫКЛ (рекомендуется на первые 1–2 недели): только советы, в инвертор ничего не пишется. ВКЛ: после расчёта аддон записывает целевые SOC в зоны TOU инвертора и порог SOC в input_number. Записываются только изменения от 5 п.п."
+        description: "ВЫКЛ (рекомендуется на первые 1–2 недели): только советы, в инвертор ничего не пишется. ВКЛ: после расчёта аддон записывает целевые SOC в зоны TOU инвертора (и флаги заряда из сети, если задан их шаблон). Сущность текущего порога SOC только читается. Записываются только изменения от 5 п.п."
       retrain_enabled:
         name: Автоматическое переобучение
         description: Модели прогноза дообучаются на данных объекта с заданным интервалом. Кнопка переобучения в панели работает независимо от этого переключателя.
@@ -322,7 +322,7 @@ translations:
         description: "Inverter discharge limit for the battery, e.g. 5. Automatic search can suggest it from the inverter settings — battery max discharging current × voltage, capped by the inverter rating."
       floor_input_entity:
         name: Current floor SOC entity
-        description: input_number or number holding the inverter's lower SOC threshold in percent, e.g. input_number.deye_soc_backup or number.inverter_battery_low_soc.
+        description: input_number or number holding the inverter's lower SOC threshold in percent, e.g. input_number.deye_soc_backup or number.inverter_battery_low_soc. Read only — the add-on never changes it.
       entity_load_power:
         name: Entity — load power
         description: "What: total house consumption power. Units: watts. Example: sensor.inverter_load_power. The main series for the load forecast. Use Automatic search or configure manually. An empty field assigns no entity; none disables it."
@@ -367,7 +367,7 @@ translations:
         description: Show the plan summary as a Home Assistant notification. Error alerts (stale weather, failed run or retrain, broken entities) are always sent and clear themselves on recovery.
       apply_mode:
         name: Apply plan to inverter
-        description: "OFF (recommended for the first 1-2 weeks): advisory only, nothing is written. ON: after each run the add-on writes target SOCs to the inverter's TOU zones and the floor SOC to the input_number. Only changes of 5 pp or more are written."
+        description: "OFF (recommended for the first 1-2 weeks): advisory only, nothing is written. ON: after each run the add-on writes target SOCs to the inverter's TOU zones (and the grid-charge flags when their template is set). The current SOC floor entity is only read. Only changes of 5 pp or more are written."
       retrain_enabled:
         name: Automatic retraining
         description: Forecast models retrain on site data at the configured interval. The panel retrain button works regardless.

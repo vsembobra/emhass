@@ -147,6 +147,11 @@ def test_apply_mode_writes_zone_targets(fake_site):
     writes = [s for s in fake_site["services"] if s[1] == "set_value"]
     assert writes, report["notification"]
     assert not report["advisory"]["apply_errors"]
+    # The inverter's SOC floor entity is read only, even when the
+    # recommendation differs from it by more than one SOC step.
+    floor = report["advisory"]["recommended_floor_soc"]
+    assert abs(floor - report["advisory"]["current_floor_soc"]) >= 0.05
+    assert not [s for s in fake_site["services"] if s[2].get("entity_id") == "input_number.deye_soc_backup"]
 
 
 def test_shared_full_report_can_restore_the_panel_plan(fake_site, monkeypatch):

@@ -239,8 +239,8 @@ OPTION_META = {
         "type": "bool",
         "label": "Применять план к инвертору",
         "label_en": "Apply plan to inverter",
-        "hint": "ВЫКЛ (рекомендуется на первые 1–2 недели): только советы, в инвертор ничего не пишется. ВКЛ: после расчёта аддон записывает целевые SOC в зоны TOU инвертора и порог SOC в input_number. Записываются только изменения от 5 п.п.",
-        "hint_en": "OFF (recommended for the first 1–2 weeks): advisory only, nothing is written. ON: after each run the add-on writes target SOCs to the inverter's TOU zones and the floor SOC to the input_number. Only changes of 5 pp or more are written.",
+        "hint": "ВЫКЛ (рекомендуется на первые 1–2 недели): только советы, в инвертор ничего не пишется. ВКЛ: после расчёта аддон записывает целевые SOC в зоны TOU инвертора (и флаги заряда из сети, если задан их шаблон). Сущность текущего порога SOC только читается. Записываются только изменения от 5 п.п.",
+        "hint_en": "OFF (recommended for the first 1–2 weeks): advisory only, nothing is written. ON: after each run the add-on writes target SOCs to the inverter's TOU zones (and the grid-charge flags when their template is set). The current SOC floor entity is only read. Only changes of 5 pp or more are written.",
     },
     "notifications": {
         "type": "bool",
@@ -426,8 +426,8 @@ OPTION_META = {
         "type": "str", "entity": True,
         "label": "Сущность текущего порога SOC",
         "label_en": "Current floor SOC entity",
-        "hint": "input_number или number, где хранится нижний порог SOC инвертора в процентах: input_number.deye_soc_backup или number.inverter_battery_low_soc.",
-        "hint_en": "input_number or number holding the inverter's lower SOC threshold in percent: input_number.deye_soc_backup or number.inverter_battery_low_soc.",
+        "hint": "input_number или number, где хранится нижний порог SOC инвертора в процентах: input_number.deye_soc_backup или number.inverter_battery_low_soc. Только чтение: аддон показывает значение рядом с рекомендацией и никогда его не меняет.",
+        "hint_en": "input_number or number holding the inverter's lower SOC threshold in percent: input_number.deye_soc_backup or number.inverter_battery_low_soc. Read only: the add-on shows it next to the recommendation and never changes it.",
     },
     "entity_load_power": {
         "type": "str", "entity": True,

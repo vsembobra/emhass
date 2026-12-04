@@ -149,7 +149,7 @@ Assistant подробную историю recorder (`history_backfill_days`, �
 | `tou_soc_entity_template` | SOC зон TOU, `{n}` = номер зоны | % | `number.inverter_program_{n}_soc` |
 | `tou_time_entity_template` | Время старта зон | ЧЧ:ММ | `time.inverter_program_{n}_time` |
 | `tou_grid_charge_entity_template` | Флаг заряда из сети в зоне (необязательно): `switch`, `input_boolean` или `select` | — | `select.inverter_program_{n}_charging` |
-| `floor_input_entity` | Ваш помощник с текущим нижним порогом SOC | % | `input_number.deye_soc_backup` |
+| `floor_input_entity` | Ваш помощник с текущим нижним порогом SOC — только чтение, аддон его не меняет | % | `input_number.deye_soc_backup` |
 
 Блок «Проверка и настройка сущностей» в панели показывает живое значение
 каждой сущности и ошибки привязки; там же можно поправить имя с автоподбором.
@@ -159,8 +159,9 @@ Assistant подробную историю recorder (`history_backfill_days`, �
 | Куда | Чем | Когда |
 | --- | --- | --- |
 | SOC зон TOU | `number.set_value` | изменение не меньше шага SOC инвертора |
-| Нижний порог SOC | `input_number.set_value` / `number.set_value` | то же |
 | Флаг заряда из сети в зоне | `select.select_option`, `switch.turn_on/off`, `input_boolean.turn_on/off` | только если задан шаблон |
+
+Нижний порог SOC (`floor_input_entity`) аддон только читает и никогда не меняет.
 
 Каждая запись **читается обратно** через 3 секунды: значение SOC должно
 совпасть с точностью до половины шага, переключатель — встать в нужное

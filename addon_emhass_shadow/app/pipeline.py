@@ -2712,24 +2712,8 @@ def run(notify: str = "always") -> dict:
                 float(target),
                 f"зона {p['n']} ({p['from'][:5]}) {p['soc_pct']:.0f}→{target}%",
             ))
-        floor_target = min(max(int(round(recommended_floor * 100)), min_pct), max_pct)
-        if floor_entity and abs(floor_target - round(current_floor * 100)) >= caps.soc_step_pct:
-            try:
-                # Domain follows the entity id: number.* and input_number.*
-                # share the set_value service name but live in own domains.
-                ha_service(
-                    ent["floor_input"].split(".", 1)[0],
-                    "set_value",
-                    {"entity_id": ent["floor_input"], "value": floor_target},
-                )
-                pending.append((
-                    "порог SOC",
-                    ent["floor_input"],
-                    float(floor_target),
-                    f"порог SOC {round(current_floor * 100)}→{floor_target}%",
-                ))
-            except Exception:
-                apply_errors.append("порог SOC")
+        # floor_input_entity is read only (the inverter's current SOC floor,
+        # shown next to the recommendation); the add-on never writes it.
         # Read back after the inverter had a moment to propagate: HTTP 200
         # only means HA accepted the call. A write happens only when the value
         # moves by at least one step, so a device that ignored it is still a
