@@ -342,11 +342,25 @@ def scheduler() -> None:
             if due and not STATE["running"]:
                 threading.Thread(target=run_pipeline, daemon=True).start()
             # Event-driven recalculations between the scheduled daily runs.
+            rescheduled = False
             while datetime.now(tz) < target:
                 remaining = (target - datetime.now(tz)).total_seconds()
                 time.sleep(max(5, min(TICK_SECONDS, remaining)))
                 if datetime.now(tz) >= target:
                     break
+                # Saved settings apply from the next tick: a new run time or
+                # time zone recomputes the target, a new replan interval is
+                # simply read from the fresh options below.
+                try:
+                    fresh = pipeline.options()
+                except Exception:
+                    fresh = opts
+                if (fresh.get("run_time"), fresh.get("time_zone")) != (
+                    opts.get("run_time"), opts.get("time_zone")
+                ):
+                    rescheduled = True
+                    break
+                opts = fresh
                 publish_current_hour()
                 if not STATE["running"]:
                     reason = _trigger_reason(opts)
@@ -361,7 +375,8 @@ def scheduler() -> None:
                         threading.Thread(
                             target=run_pipeline, kwargs={"notify": notify}, daemon=True
                         ).start()
-            threading.Thread(target=run_pipeline, daemon=True).start()
+            if not rescheduled:
+                threading.Thread(target=run_pipeline, daemon=True).start()
         except Exception:
             STATE["last_error"] = traceback.format_exc(limit=5)
             time.sleep(300)
@@ -472,7 +487,9 @@ class Handler(BaseHTTPRequestHandler):
                     200,
                     {
                         "groups": options_meta.options_view(
-                            pipeline.options(), pipeline.option_sources()
+                            pipeline.options(),
+                            pipeline.option_sources(),
+                            pipeline.autotune_overrides(),
                         )
                     },
                 )
@@ -656,8 +673,15 @@ def on_grid_change(old, new) -> bool:
     STATE["grid_state"] = new  # the 10-minute poll must not fire for it again
     STATE["grid_observed_utc"] = datetime.now(UTC).isoformat()
     STATE["grid_event_reason"] = f"сеть {old} -> {new}"
+    with _GRID_EVENT_LOCK:
+        if STATE.get("grid_event_pending"):
+            return True  # one replan is already queued: it will see the latest state
+        STATE["grid_event_pending"] = True
     threading.Timer(GRID_EVENT_DELAY_S, _run_for_grid_event).start()
     return True
+
+
+_GRID_EVENT_LOCK = threading.Lock()
 
 
 def _run_for_grid_event() -> None:
@@ -667,6 +691,8 @@ def _run_for_grid_event() -> None:
     ):
         threading.Timer(30.0, _run_for_grid_event).start()  # coalesce, try again
         return
+    with _GRID_EVENT_LOCK:
+        STATE["grid_event_pending"] = False  # a change from now on queues the next run
     now = datetime.now(UTC).isoformat()
     STATE["last_grid_run"] = now
     STATE["last_trigger"] = {"reason": STATE.get("grid_event_reason") or "сеть", "at": now}

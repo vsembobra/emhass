@@ -123,3 +123,18 @@ def test_numeric_samples_sorted():
     ]
     samples = pipeline.numeric_samples(states_list, 1.0)
     assert samples == [(T0, 1.0), (T0 + timedelta(hours=1), 2.0)]
+
+
+def test_unavailable_sensor_stops_the_carried_value():
+    # 2 kW until the sensor drops out at 00:30: the rest of the hour and the
+    # following hours have no data instead of a constant 2 kW.
+    samples = pipeline.gauge_samples(states((-30, "2.0"), (30, "unavailable")), 1.0)
+    assert pipeline.hourly_mean(samples, T0) == 2.0  # only the covered half
+    assert pipeline.hourly_mean(samples, T0 + timedelta(hours=1)) is None
+    assert pipeline.hourly_min(samples, T0 + timedelta(hours=1)) is None
+    back = pipeline.gauge_samples(
+        states((-30, "2.0"), (30, "unknown"), (90, "nan"), (150, "3.0")), 1.0
+    )
+    assert pipeline.hourly_mean(back, T0 + timedelta(hours=1)) is None
+    assert pipeline.hourly_mean(back, T0 + timedelta(hours=2)) == 3.0  # 02:30–03:00
+    assert pipeline.hourly_mean(back, T0 + timedelta(hours=3)) == 3.0  # recovered: carried again

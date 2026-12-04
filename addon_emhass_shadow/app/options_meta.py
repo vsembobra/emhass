@@ -368,7 +368,7 @@ OPTION_META = {
         "type": "str",
         "label": "Шаблон флага «заряд из сети»",
         "label_en": "Zone grid-charge flag template",
-        "hint": "Сущность switch или input_boolean, включающая заряд из сети в зоне, с {n} вместо номера. Задано + применение плана = аддон разрешает заряд из сети только там, где он нужен. Пусто = Program N Charging из ha-solarman, если он есть; none = флаги не трогать.",
+        "hint": "Сущность switch или input_boolean, включающая заряд из сети в зоне, с {n} вместо номера. Задано + применение плана = аддон разрешает заряд из сети только там, где он нужен. Пустое поле или none = флаги не трогать; «Автоматический поиск» может предложить сущность.",
         "hint_en": "switch or input_boolean entity that enables grid charging in a zone, with {n} for the zone number. Set + apply mode on = the add-on allows grid charging only where it is needed. Automatic search can suggest it. Empty or none leaves the flags alone.",
     },
     "tou_grid_charge_on_option": {
@@ -606,7 +606,15 @@ def coerce_option(key: str, value, lang: str = "ru"):
             if lang == "en":
                 raise ValueError(f"{label}: «{value}» is not a number") from None
             raise ValueError(f"{label}: «{value}» — не число") from None
+        if not math.isfinite(number):
+            if lang == "en":
+                raise ValueError(f"{label}: «{value}» is not a finite number")
+            raise ValueError(f"{label}: «{value}» — нужно обычное число")
         if kind == "int":
+            if not number.is_integer():
+                if lang == "en":
+                    raise ValueError(f"{label}: «{value}» — a whole number is required")
+                raise ValueError(f"{label}: «{value}» — нужно целое число")
             number = int(number)
         lo, hi = meta.get("min"), meta.get("max")
         if lo is not None and number < lo or hi is not None and number > hi:
@@ -725,8 +733,14 @@ def coerce_entity(key: str, value, lang: str = "ru") -> str:
     return text
 
 
-def options_view(opts: dict, sources: dict | None = None) -> list[dict]:
-    """Settings card payload: groups of inputs with current values and their source."""
+def options_view(
+    opts: dict, sources: dict | None = None, effective: dict | None = None
+) -> list[dict]:
+    """Settings card payload: groups of inputs with current values and their source.
+
+    effective maps a key to the value the runs actually use when autotune
+    replaces the saved one; the panel shows it next to the field.
+    """
     groups = []
     for group in OPTION_GROUPS:
         items = []
@@ -742,6 +756,8 @@ def options_view(opts: dict, sources: dict | None = None) -> list[dict]:
                 "value": opts.get(key),
                 "source": (sources or {}).get(key),
             }
+            if key in (effective or {}):
+                item["effective"] = effective[key]
             for extra in ("unit", "min", "max", "step", "choices"):
                 if extra in meta:
                     item[extra] = meta[extra]

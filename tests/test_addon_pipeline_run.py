@@ -154,6 +154,21 @@ def test_apply_mode_writes_zone_targets(fake_site):
     assert not [s for s in fake_site["services"] if s[2].get("entity_id") == "input_number.deye_soc_backup"]
 
 
+def test_apply_mode_switched_off_mid_run_stops_the_writes(fake_site, monkeypatch):
+    fake_site["setup"](apply_mode=True)
+    weather = pipeline.archive_weather
+
+    def owner_switches_off(site):
+        fake_site["setup"](apply_mode=False)  # saved while the run computes
+        return weather(site)
+
+    monkeypatch.setattr(pipeline, "archive_weather", owner_switches_off)
+    report = pipeline.run()
+    assert not [s for s in fake_site["services"] if s[1] in ("set_value", "turn_on", "turn_off")]
+    assert report["apply_mode"] is False
+    assert report["summary"].startswith("Теневой план")
+
+
 def test_shared_full_report_can_restore_the_panel_plan(fake_site, monkeypatch):
     import main
     import storage_migration
@@ -632,3 +647,14 @@ def test_calendar_day_totals_follow_local_days_across_dst():
     starts = pd.date_range("2026-10-24T20:00:00Z", periods=48, freq="h")
     totals = pipeline.calendar_day_totals(starts, tz, [1.0] * 48, None)
     assert totals == {"today": {"load": 2.0, "pv": None}, "tomorrow": {"load": 25.0, "pv": None}}
+
+
+def test_fallback_pv_optimistic_scenario_never_below_the_median():
+    starts = pd.date_range("2026-06-21T06:00:00Z", periods=12, freq="h")
+    opts = {"latitude": 52.5, "longitude": 13.4, "panel_tilt_deg": 30,
+            "panel_azimuth_deg": 180, "panel_kwp": 10}
+    weather = pd.DataFrame({"cloud_cover": [0.0] * 14},
+                           index=pd.date_range(starts[0], periods=14, freq="h"))
+    p10, p50, p90 = pipeline._fallback_pv_forecast(starts, opts, weather)
+    assert max(p50) > 5
+    assert all(a <= b <= c for a, b, c in zip(p10, p50, p90, strict=True))

@@ -101,11 +101,39 @@ def test_grid_transitions_schedule_a_replan(monkeypatch):
             pass
 
     monkeypatch.setattr(main.threading, "Timer", FakeTimer)
+    monkeypatch.setitem(main.STATE, "grid_event_pending", False)
     assert main.on_grid_change("on", "off")
     assert main.STATE["grid_state"] == "off"
     assert timers and timers[0][0] == main.GRID_EVENT_DELAY_S
     assert not main.on_grid_change("off", "off")
     assert not main.on_grid_change("unavailable", "on")
+    assert len(timers) == 1
+
+
+def test_flapping_grid_queues_one_replan(monkeypatch):
+    timers, runs = [], []
+
+    class FakeTimer:
+        def __init__(self, delay, fn):
+            timers.append(fn)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(main.threading, "Timer", FakeTimer)
+    monkeypatch.setattr(main, "run_pipeline", lambda **kw: runs.append(kw))
+    monkeypatch.setitem(main.STATE, "grid_event_pending", False)
+    monkeypatch.setitem(main.STATE, "running", False)
+    monkeypatch.setitem(main.STATE, "last_grid_run", None)
+    monkeypatch.setitem(main.STATE, "last_trigger", None)
+    for i in range(10):
+        assert main.on_grid_change(*(("on", "off") if i % 2 == 0 else ("off", "on")))
+    assert len(timers) == 1  # ten flips, one queued replan
+    assert main.STATE["grid_event_reason"] == "сеть off -> on"  # the latest flip
+    timers.pop()()
+    assert len(runs) == 1
+    # A flip after that run started queues the next one (it waits out the gap).
+    assert main.on_grid_change("on", "off")
     assert len(timers) == 1
 
 

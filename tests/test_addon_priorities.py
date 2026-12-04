@@ -91,7 +91,42 @@ def test_flexible_load_lands_on_curtailed_hours():
     )
     assert (rec["start_local"], rec["end_local"]) == ("12:00", "14:00")
     assert rec["free_solar_kwh"] == 4.0 and rec["sunny"]
-    assert rec["slug"] == "load"  # cyrillic-only names fall back to a safe slug
+    assert rec["slug"] == "boyler"  # cyrillic is transliterated into the entity id
+
+
+def test_flexible_loads_get_distinct_sensor_ids():
+    zeros = np.zeros(24)
+    recs = deferrable.recommend(
+        [{"name": n, "power_kw": 1.0, "hours": 1} for n in ("Бойлер", "Стиралка", "Бойлер", "!!!")],
+        STARTS, UTC, zeros, zeros,
+    )
+    assert [r["slug"] for r in recs] == ["boyler", "stiralka", "boyler_2", "load"]
+
+
+def test_flexible_load_must_finish_inside_its_window():
+    zeros = np.zeros(24)
+    (rec,) = deferrable.recommend(
+        [{"name": "Washer", "power_kw": 1.0, "hours": 1.5, "window": "09:00-10:15"}],
+        STARTS, UTC, zeros, zeros,
+    )
+    assert rec["start_local"] is None  # 09:00–10:30 would overrun the window
+    (rec,) = deferrable.recommend(
+        [{"name": "Washer", "power_kw": 1.0, "hours": 1.5, "window": "22:00-00:30"}],
+        STARTS, UTC, zeros, zeros,
+    )
+    assert rec["start_local"] == "22:00"  # 22:00–23:30 fits a window ending after midnight
+
+
+def test_curtailed_sun_is_not_counted_twice():
+    surplus = np.zeros(24)
+    curtail = np.zeros(24)
+    surplus[12], curtail[12] = 2.0, 2.0  # all of the 2 kW surplus would be curtailed
+    (rec,) = deferrable.recommend(
+        [{"name": "Heater", "power_kw": 4.0, "hours": 1}], STARTS, UTC, curtail, surplus
+    )
+    assert rec["start_local"] == "12:00"
+    assert rec["free_solar_kwh"] == 2.0 and rec["surplus_solar_kwh"] == 0.0
+    assert rec["solar_share"] == 0.5
 
 
 def test_flexible_load_respects_its_window_and_partial_hours():

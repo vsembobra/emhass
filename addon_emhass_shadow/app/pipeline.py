@@ -262,6 +262,21 @@ def numeric_samples(states: list[dict], scale: float) -> list[tuple[datetime, fl
     return samples
 
 
+def gauge_samples(states: list[dict], scale: float) -> list[tuple[datetime, float | None]]:
+    """Like numeric_samples, but a non-numeric state ("unavailable",
+    "unknown", NaN) is kept as None: the sensor stopped reporting there, so
+    its last number must not be carried into the following hours."""
+    samples = []
+    for state in states:
+        try:
+            number = float(_state_value(state))
+        except (TypeError, ValueError):
+            number = math.nan
+        samples.append((_state_at(state), number * scale if math.isfinite(number) else None))
+    samples.sort(key=lambda item: item[0])
+    return samples
+
+
 def _carried(samples: list[tuple], hour: datetime):
     """Last sample value before the hour, as stored (numeric or status str)."""
     before = [value for at, value in samples if at < hour]
@@ -293,6 +308,7 @@ def hourly_mean(samples, hour):
             seg_start, seg_value = at, value
     if seg_value is not None and seg_start is not None:
         segments.append((seg_start, end, seg_value))
+    segments = [seg for seg in segments if seg[2] is not None]  # sensor unavailable
     if not segments:
         return None
     weighted = sum((b - a).total_seconds() * v for a, b, v in segments)
@@ -301,8 +317,11 @@ def hourly_mean(samples, hour):
 
 
 def hourly_min(samples, hour):
-    values = [v for at, v in samples if hour <= at < hour + timedelta(hours=1)]
-    return float(min(values)) if values else _carried(samples, hour)
+    inside = [v for at, v in samples if hour <= at < hour + timedelta(hours=1)]
+    values = [v for v in inside if v is not None]
+    if values:
+        return float(min(values))
+    return None if inside else _carried(samples, hour)  # only "unavailable" inside: no data
 
 
 def counter_delta(states, hour):
@@ -437,10 +456,10 @@ def build_audit_rows(history, hours, latitude, longitude, ent, max_charge_kw=Non
         if manual is not None:
             constants[field] = manual * scale
         else:
-            means[field] = numeric_samples(history.get(entity, []), scale)
-    soc = numeric_samples(history.get(ent["soc"], []), 0.01)
+            means[field] = gauge_samples(history.get(entity, []), scale)
+    soc = gauge_samples(history.get(ent["soc"], []), 0.01)
     voltages = {
-        field: numeric_samples(history.get(entity, []), 1.0)
+        field: gauge_samples(history.get(entity, []), 1.0)
         for field, entity in ent["voltages"].items()
     }
     grid_series = grid_status_series(history.get(ent["grid_binary"], []))
@@ -452,8 +471,9 @@ def build_audit_rows(history, hours, latitude, longitude, ent, max_charge_kw=Non
         for field, samples in means.items():
             row[field] = hourly_mean(samples, hour)
         row.update(constants)
-        soc_hour = [v for at, v in soc if hour <= at < hour + timedelta(hours=1)]
-        carried_soc = _carried(soc, hour)
+        soc_inside = [v for at, v in soc if hour <= at < hour + timedelta(hours=1)]
+        soc_hour = [v for v in soc_inside if v is not None]
+        carried_soc = None if soc_inside else _carried(soc, hour)
         row["soc_mean"] = float(np.mean(soc_hour)) if soc_hour else carried_soc
         row["soc_max"] = float(max(soc_hour)) if soc_hour else carried_soc
         row["export_kwh"] = counter_delta(history.get(ent["export_counter"], []), hour)
@@ -1912,7 +1932,10 @@ def _fallback_pv_forecast(
         factor = np.full(len(starts), 0.5)
     p50 = clearsky * factor
     p10 = p50 * 0.3
-    p90 = clearsky * 0.85
+    # Never below the median: under a clear sky the median is the full
+    # clear-sky value, and an optimistic scenario under it would make the
+    # economy priority size the night charge for less sun than balanced.
+    p90 = np.maximum(clearsky * 0.85, p50)
     return list(p10), list(p50), list(p90)
 
 
@@ -2288,6 +2311,28 @@ def recommend_zone_socs(
             round(floors[start] * 100),
             optimize.reserve_floor_pct(reserve_floors, zone.window, step_pct),
         )
+
+
+def autotune_overrides() -> dict:
+    """{option: value the next run uses} where autotune replaces a saved setting."""
+    try:
+        configured = options()
+        effective, _, _ = hardware.effective_options(configured, hardware.load(DATA))
+    except Exception:
+        return {}
+    return {
+        key: value
+        for key, value in effective.items()
+        if not key.startswith("_") and key in configured and value != configured[key]
+    }
+
+
+def _apply_mode_still_on() -> bool:
+    """apply_mode as saved right now (the run's copy is read at its start)."""
+    try:
+        return bool(options().get("apply_mode", False))
+    except Exception:
+        return False  # cannot confirm the owner still wants writes
 
 
 def run(notify: str = "always") -> dict:
@@ -2740,6 +2785,10 @@ def run(notify: str = "always") -> dict:
     # Writes waiting for read-back: (label, entity, expected, ok message);
     # expected is a float for SOC values and "on"/"off" for switches.
     pending: list[tuple[str, str, float | str, str]] = []
+    if opts.get("apply_mode", False) and not _apply_mode_still_on():
+        # Switched off while this run was computing: the off switch acts now,
+        # and the report says "shadow" like any run with apply mode off.
+        opts = {**opts, "apply_mode": False}
     if opts.get("apply_mode", False):
         for item in grid_charge:
             wanted = item["target_state"]

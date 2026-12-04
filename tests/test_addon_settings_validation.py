@@ -49,6 +49,25 @@ def test_invalid_text_settings_are_rejected(key, value, message):
         options_meta.coerce_option(key, value)
 
 
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    [
+        ("capacity_kwh", "nan", "нужно обычное число"),
+        ("capacity_kwh", "inf", "нужно обычное число"),
+        ("replan_minutes", "NaN", "нужно обычное число"),
+        ("replan_minutes", "15.9", "нужно целое число"),
+    ],
+)
+def test_numbers_must_be_finite_and_whole_where_required(key, value, message):
+    with pytest.raises(ValueError, match=message):
+        options_meta.coerce_option(key, value)
+
+
+def test_whole_numbers_written_with_a_decimal_point_are_accepted():
+    assert options_meta.coerce_option("replan_minutes", "15.0") == 15
+    assert options_meta.coerce_option("capacity_kwh", "30,8") == 30.8
+
+
 def test_entity_bindings_accept_ids_numbers_and_none():
     assert options_meta.coerce_entity("entity_load_power", " sensor.inverter_load ") == "sensor.inverter_load"
     assert options_meta.coerce_entity("entity_outdoor_temperature", "20") == "20"

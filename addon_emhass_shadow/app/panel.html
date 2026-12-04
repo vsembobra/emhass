@@ -1002,7 +1002,11 @@ function renderOptions(groups) {
           "' data-original='" + esc(item.value ?? "") + "' oninput='onOptionInput()'" +
           (item.type === "time" ? " placeholder='" + t("time_placeholder") + "'" : "") + ">";
       }
-      const unitHtml = (item.unit ? " <span class='muted'>" + esc(unit(item.unit)) + "</span>" : "") + autoTag(item.source);
+      const unitHtml = (item.unit ? " <span class='muted'>" + esc(unit(item.unit)) + "</span>" : "") + autoTag(item.source) +
+        (item.effective != null ? "<div class='muted opteffective'>" + esc(t("opt_effective", {
+          v: (typeof item.effective === "number"
+            ? item.effective.toLocaleString(LANG === "en" ? "en-US" : "ru-RU", {maximumFractionDigits: 3})
+            : String(item.effective)) + (item.unit ? " " + unit(item.unit) : "")})) + "</div>" : "");
       const label = item.type === "loads"
         ? "<div class='optlabel' id='label-opt-" + item.key + "'>" + esc(pick(item, "label")) + "</div>"
         : "<label class='optlabel' for='opt-" + item.key + "'>" + esc(pick(item, "label")) + "</label>";

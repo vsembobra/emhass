@@ -330,3 +330,19 @@ def test_parallel_sync_cannot_overwrite_a_panel_sensor_save(monkeypatch, tmp_pat
         writer.join(2)
     assert not sync.is_alive() and not writer.is_alive()
     assert pipeline.stored_options()["entity_pv_power"] == "sensor.new_pv"
+
+
+def test_settings_show_the_value_autotune_uses(monkeypatch):
+    saved = dict(options_meta.DEFAULTS, autotune=True, capacity_kwh=32.0)
+    monkeypatch.setattr(pipeline, "options", lambda: dict(saved))
+    monkeypatch.setattr(pipeline.hardware, "load", lambda data: {
+        "battery": {"status": "ok", "capacity_kwh": 30.8, "eta_one_way": None},
+    })
+    overrides = pipeline.autotune_overrides()
+    assert overrides == {"capacity_kwh": 30.8}
+    groups = options_meta.options_view(saved, None, overrides)
+    items = {i["key"]: i for g in groups for i in g["items"]}
+    assert items["capacity_kwh"]["value"] == 32.0 and items["capacity_kwh"]["effective"] == 30.8
+    assert "effective" not in items["max_charge_kw"]
+    saved["autotune"] = False
+    assert pipeline.autotune_overrides() == {}
