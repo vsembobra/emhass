@@ -186,6 +186,8 @@
   <section class="notice" id="notice" style="display:none;white-space:normal;margin-top:14px">
     <h3 data-i18n="shadow_plan_title">Теневой план батареи</h3>
     <div id="noticetext" style="white-space:pre-line;margin-top:8px"></div>
+    <details id="noticefull" class="setting-help" style="margin-top:8px" hidden><summary data-i18n="plan_full">Полный отчёт</summary>
+      <div id="noticefulltext" style="white-space:pre-line;margin-top:6px"></div></details>
   </section>
   <div class="grid" style="margin-top:14px">
     <div class="card"><h3 data-i18n="card_rec">Рекомендуемый пол SOC</h3><div class="big"><span id="rec">—</span><span class="chip" id="delta"></span></div><div class="sub" id="curfloor"></div></div>
@@ -1043,7 +1045,10 @@ function render(r) {
   renderOverview();
   const n = document.getElementById("notice");
   n.style.display = "block";
-  document.getElementById("noticetext").textContent = r.notification;
+  // Older reports have no short summary: show their full text as before.
+  document.getElementById("noticetext").textContent = r.summary || r.notification;
+  document.getElementById("noticefull").hidden = !r.summary;
+  document.getElementById("noticefulltext").textContent = r.summary ? r.notification : "";
   const a = r.advisory;
   document.getElementById("period").innerHTML = periodLine(r);
   document.getElementById("rec").textContent = pct(a.recommended_floor_soc);

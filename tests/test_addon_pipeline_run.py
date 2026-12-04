@@ -576,3 +576,37 @@ def test_outage_in_progress_is_reported(fake_site, monkeypatch):
     assert outage["elapsed_h"] == pytest.approx(1.0, abs=0.05)
     assert outage["remaining_typical_h"] == pytest.approx(2.0, abs=0.05)
     assert "Сеть отключена 1.0 ч" in report["notification"]
+
+
+def test_notification_is_the_short_summary_and_the_full_report_stays(fake_site):
+    fake_site["setup"](apply_mode=True, tariff_enabled=True)
+    report = pipeline.run()
+    summary = report["summary"].splitlines()
+    assert summary[0].startswith("План батареи на") and not summary[0].endswith(":")
+    assert any(line.startswith("• Прогноз, кВт·ч: сегодня до полуночи") and "завтра нагрузка" in line
+               for line in summary)
+    assert any(line.startswith("• Записано: ") for line in summary)
+    assert len(summary) < len(report["notification"].splitlines())
+    # Detail lines live only in the full report.
+    assert "P90" in report["notification"] and "P90" not in report["summary"]
+    sent = [s[2] for s in fake_site["services"] if s[:2] == ("persistent_notification", "create")
+            and s[2]["notification_id"] == "emhass_shadow_plan"]
+    assert [s["message"] for s in sent] == [report["summary"]]
+
+
+def test_compact_zones_groups_neighbours_with_one_target():
+    assert pipeline.compact_zones([(3, 10), (1, 20), (2, 10), (5, 10), (6, 10)]) == (
+        "зона 1 → 20%, зоны 2–3 → 10%, зоны 5–6 → 10%"
+    )
+    assert pipeline.compact_zones([]) == ""
+
+
+def test_calendar_day_totals_follow_local_days_across_dst():
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo("Europe/Berlin")
+    # 22:00 local on the day before the autumn change: today has 2 hours left,
+    # tomorrow (2026-10-25) has 25 hours.
+    starts = pd.date_range("2026-10-24T20:00:00Z", periods=48, freq="h")
+    totals = pipeline.calendar_day_totals(starts, tz, [1.0] * 48, None)
+    assert totals == {"today": {"load": 2.0, "pv": None}, "tomorrow": {"load": 25.0, "pv": None}}

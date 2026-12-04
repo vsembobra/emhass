@@ -1427,6 +1427,53 @@ def outage_now_line(info: dict) -> str:
     )
 
 
+def compact_zones(targets: list[tuple[int, int]]) -> str:
+    """[(1, 20), (2, 10), (3, 10)] -> "зона 1 → 20%, зоны 2–3 → 10%"."""
+    targets = sorted(targets)
+    parts = []
+    i = 0
+    while i < len(targets):
+        j = i
+        while (
+            j + 1 < len(targets)
+            and targets[j + 1][0] == targets[j][0] + 1
+            and targets[j + 1][1] == targets[i][1]
+        ):
+            j += 1
+        first, last, value = targets[i][0], targets[j][0], targets[i][1]
+        parts.append(f"зона {first} → {value}%" if first == last else f"зоны {first}–{last} → {value}%")
+        i = j + 1
+    return ", ".join(parts)
+
+
+def calendar_day_totals(starts_utc: pd.DatetimeIndex, tz, load_kw, pv_kw) -> dict:
+    """kWh per local calendar day: what is left of today and the whole of tomorrow.
+
+    Hours are picked by the local date of each UTC instant, so a DST day keeps
+    its 23 or 25 hours. pv_kw is None when there is no solar forecast.
+    """
+    dates = starts_utc.tz_convert(tz).date
+    out = {}
+    for name, day in (("today", dates[0]), ("tomorrow", dates[0] + timedelta(days=1))):
+        mask = dates == day
+        out[name] = {
+            "load": round(float(np.sum(np.asarray(load_kw)[mask])), 1),
+            "pv": None if pv_kw is None else round(float(np.sum(np.asarray(pv_kw)[mask])), 1),
+        }
+    return out
+
+
+def forecast_line(totals: dict) -> str:
+    def day(item: dict) -> str:
+        pv = "—" if item["pv"] is None else f"{item['pv']}"
+        return f"нагрузка {item['load']}, солнце {pv}"
+
+    return (
+        f"• Прогноз, кВт·ч: сегодня до полуночи {day(totals['today'])} · "
+        f"завтра {day(totals['tomorrow'])}"
+    )
+
+
 def _deferrable_line(item: dict) -> str:
     if not item.get("start_local"):
         return f"• {item['name']}: {item.get('reason', 'нет окна')}"
@@ -2654,6 +2701,7 @@ def run(notify: str = "always") -> dict:
                 item["current"] = None
             item["target_state"] = adapter.flag_state(item, opts)
     applied: list[str] = []
+    applied_zones: list[tuple[int, int]] = []  # confirmed zone SOC writes, for the summary
     apply_errors: list[str] = []
     # Writes waiting for read-back: (label, entity, expected, ok message);
     # expected is a float for SOC values and "on"/"off" for switches.
@@ -2724,6 +2772,8 @@ def run(notify: str = "always") -> dict:
             for label, entity, expected, ok_msg in pending:
                 if readback_ok(entity, expected, caps.soc_step_pct):
                     applied.append(ok_msg)
+                    if label.startswith("зона "):
+                        applied_zones.append((int(label.split()[1]), round(float(expected))))
                 else:
                     apply_errors.append(f"{label} (запись не подтверждена)")
 
@@ -2917,6 +2967,68 @@ def run(notify: str = "always") -> dict:
     if pvf_note is not None:
         lines.append(pvf_note)
 
+    # Short summary for the notification and the top of the plan details:
+    # the decision, what changed, the forecast, and warnings only when present.
+    # The full list above stays in the report ("notification") for the panel.
+    summary = [head.rstrip(":"), *([outage_now_line(outage_now)] if outage_now else [])]
+    summary.append(
+        f"• Пол SOC {recommended_floor:.0%} (инвертор держит {current_floor:.0%}), батарея {battery_now}%"
+        + (f", автономия ~{autonomy_hours:.0f} ч" if autonomy_hours is not None else "")
+    )
+    if apply_mode:
+        written = [m for m in applied if not m.startswith("зона ")]
+        if applied_zones:
+            written.insert(0, compact_zones(applied_zones))
+        if written:
+            summary.append(f"• Записано: {'; '.join(written)}")
+        if apply_errors:
+            summary.append(f"• ⚠️ Ошибка записи: {', '.join(apply_errors)}")
+    else:
+        if optimizer_plan is not None and not optimizer_plan["floor_relaxed"]:
+            changes = [
+                (t["n"], round(t["optimal_soc_pct"]))
+                for t in optimizer_plan["zone_targets"]
+                if t.get("optimal_soc_pct") is not None
+                and abs(t["optimal_soc_pct"] - t["soc_pct"]) >= caps.soc_step_pct
+            ]
+        else:
+            changes = [(p["n"], round(p["recommended_soc_pct"])) for p in would_raise]
+        if changes:
+            summary.append(f"• Поменял бы зоны: {compact_zones(changes)}")
+    summary.append(
+        forecast_line(
+            calendar_day_totals(
+                starts_plan,
+                tz,
+                load_prediction["load_p50_kw"].to_numpy()[:PLAN_HOURS],
+                pv_p50[:PLAN_HOURS] if pv_day is not None else None,
+            )
+        )
+    )
+    if optimizer_plan is not None:
+        savings = optimizer_plan.get("savings_day1")
+        if savings is None:
+            savings = optimizer_plan.get("savings")
+        if savings is not None:
+            summary.append(f"• Экономия батареи за сутки: {savings:.1f}")
+        if optimizer_plan["grid_charge_kwh_cheap"] >= 0.3:
+            summary.append(f"• Ночной заряд из сети: {optimizer_plan['grid_charge_kwh_cheap']:.1f} кВт·ч")
+        if optimizer_plan["floor_relaxed"]:
+            summary.append("• ⚠️ Плавающий пол недостижим по прогнозу — план с плоским минимумом SOC")
+    elif opts.get("optimizer_enabled", True):
+        summary.append("• ⚠️ Оптимизатор не сработал — действует эвристика пола SOC")
+    if reserve_shortfall_kwh > 0.05:
+        summary.append(f"• ⚠️ Резерв на отключение не помещается в батарею: нехватка {reserve_shortfall_kwh:.1f} кВт·ч")
+    if floor_warning:
+        summary.append(f"• ⚠️ {floor_warning[0].upper()}{floor_warning[1:]}")
+    if entity_note is not None:
+        summary.append(entity_note)
+    if weather_stale and weather_name is not None:
+        summary.append("• ⚠️ Погода: интернет недоступен, взят архивный прогноз")
+    if calib.get("window_local"):
+        summary.append(f"• Калибровка BMS: заряд до 100% в {calib['window_local']}")
+    summary += [_deferrable_line(item) for item in flexible if item.get("start_local")]
+
     report = {
         "issue_utc": issue.isoformat(),
         "site": site,
@@ -3025,6 +3137,7 @@ def run(notify: str = "always") -> dict:
         ),
         "battery_now_pct": battery_now,
         "notification": "\n".join(lines),
+        "summary": "\n".join(summary),
     }
     out_dir = DATA / "shadow_reports"
     out_dir.mkdir(exist_ok=True)
@@ -3044,7 +3157,7 @@ def run(notify: str = "always") -> dict:
             "create",
             {
                 "title": f"Solar Reserve — план батареи, {issue.astimezone(tz):%d.%m}",
-                "message": report["notification"],
+                "message": report["summary"],
                 "notification_id": "emhass_shadow_plan",
             },
         )
