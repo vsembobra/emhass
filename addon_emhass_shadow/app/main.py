@@ -18,6 +18,7 @@ import options_meta
 import pipeline
 import retrain
 import storage_migration
+import ui_prefs
 from discovery_search import DiscoverySearch
 
 DATA = Path("/data")
@@ -477,6 +478,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             except Exception:
                 self._json(500, {"error": traceback.format_exc(limit=3)})
+        elif path.endswith("/api/ui_prefs"):
+            self._json(200, ui_prefs.load(DATA, ui_prefs.user_key(self.headers.get("X-Remote-User-Id"))))
         elif path.endswith("/api/addon"):
             self._json(200, pipeline.addon_info() or {})
         elif path.endswith("/api/entity_ids") or path == "/api/entity_ids":
@@ -531,6 +534,19 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, pipeline.apply_discovery(candidate, body.get("lang") or "ru"))
             except ValueError as error:
                 self._json(400, {"error": str(error)})
+            except Exception:
+                self._json(500, {"error": traceback.format_exc(limit=3)})
+        elif path.endswith("/api/ui_prefs"):
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                if length > 16384:
+                    self._json(413, {"error": "too large"})
+                    return
+                body = json.loads(self.rfile.read(length) or b"{}")
+                user = ui_prefs.user_key(self.headers.get("X-Remote-User-Id"))
+                self._json(200, ui_prefs.save(DATA, user, body))
+            except ValueError:
+                self._json(400, {"error": "invalid JSON"})
             except Exception:
                 self._json(500, {"error": traceback.format_exc(limit=3)})
         elif path.endswith("/api/addon/sidebar"):

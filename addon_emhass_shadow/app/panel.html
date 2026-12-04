@@ -669,9 +669,30 @@ function applyStatic() {
   refreshHints();
 }
 
-function switchLang() {
-  LANG = LANG === "ru" ? "en" : "ru";
+// Language and hidden chart lines are kept by the add-on for each Home
+// Assistant user (api/ui_prefs): browser storage is per address (local,
+// remote, the apps) and the Home Assistant apps may wipe it. The browser copy
+// above only picks the first language before the add-on answers.
+let HIDDEN = {};
+function savePrefs(fields) {
+  fetch("api/ui_prefs", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(fields)}).catch(() => {});
+}
+async function loadPrefs() {
+  let prefs;
+  try { prefs = await fetch("api/ui_prefs").then(r => r.ok ? r.json() : {}); } catch (e) { return; }
+  HIDDEN = prefs.hidden || {};
+  if (prefs.lang && prefs.lang !== LANG) { setLang(prefs.lang, false); return; }
+  if (!prefs.lang && langRead()) savePrefs({lang: LANG});  // carry over a choice made before
+  if (Object.keys(HIDDEN).length) load();  // redraw the charts with the saved lines
+}
+
+function switchLang() { setLang(LANG === "ru" ? "en" : "ru"); }
+
+function setLang(value, save = true) {
+  LANG = value;
   langWrite(LANG);
+  if (save) savePrefs({lang: LANG});
   applyStatic();
   renderOverview();
   renderEntities(lastSetup.checks);
@@ -1200,7 +1221,7 @@ function renderOptimizer(opt, profile, r) {
   chartOf("optchart").setOption({
     animationDurationUpdate: document.getElementById('optchart').closest('#chart-dialog') ? 0 : 600,
     grid: {left: 44, right: 16, top: 30, bottom: 28},
-    legend: legendStyle([t("ser_charge_plan"), t("ser_floor")]),
+    legend: legendStyle([t("ser_charge_plan"), t("ser_floor")], "optchart"),
     tooltip: Object.assign({trigger: "axis"}, TOOLTIP, {valueFormatter: v => v == null ? "—" : v + "%"}),
     xAxis: Object.assign(axisX(labels), {axisLabel: {color: EC.ink, interval: 5,
       formatter: v => v.slice(-5)}}),
@@ -1307,13 +1328,48 @@ const TOOLTIP = {backgroundColor: "#2a2f3a", borderColor: "#3a404c", confine: tr
 
 function chartOf(id) {
   const el = document.getElementById(id);
-  return echarts.getInstanceByDom(el) || echarts.init(el, null, {renderer: "canvas"});
+  let chart = echarts.getInstanceByDom(el);
+  if (!chart) {
+    chart = echarts.init(el, null, {renderer: "canvas"});
+    chart.on("legendselectchanged", event => legendChanged(id, event));
+  }
+  return chart;
+}
+
+// Saved per chart kind under a language-independent series key ("ser_x" → "x").
+const chartKind = id => id.startsWith("daychart") ? "day" : id;
+function seriesKey(name) {
+  for (const lang of ["ru", "en"])
+    for (const key in I18N[lang]) if (key.startsWith("ser_") && I18N[lang][key] === name) return key.slice(4);
+  return null;
+}
+let syncingLegend = false;
+function legendChanged(id, event) {
+  if (syncingLegend) return;
+  const kind = chartKind(id), key = seriesKey(event.name);
+  if (!key) return;
+  const hidden = new Set(HIDDEN[kind] || []);
+  if (event.selected[event.name]) hidden.delete(key); else hidden.add(key);
+  HIDDEN[kind] = [...hidden];
+  savePrefs({hidden: HIDDEN});
+  if (kind !== "day") return;
+  // Today and tomorrow show the same lines.
+  syncingLegend = true;
+  try {
+    for (const other of ["daychart0", "daychart1"]) {
+      if (other === id) continue;
+      echarts.getInstanceByDom(document.getElementById(other))?.dispatchAction(
+        {type: event.selected[event.name] ? "legendSelect" : "legendUnSelect", name: event.name});
+    }
+  } finally { syncingLegend = false; }
 }
 window.addEventListener("resize", resizeCharts);
 
-function legendStyle(names) {
+function legendStyle(names, kind) {
   // One row always: on a phone it scrolls instead of wrapping over the plot.
+  const hidden = HIDDEN[kind] || [];
   return {type: "scroll", data: names, top: 0, right: 8, itemWidth: 14, itemHeight: 8, itemGap: 14,
+    selected: Object.fromEntries(names.map(name => [name, !hidden.includes(seriesKey(name))])),
     pageIconColor: EC.ink, pageTextStyle: {color: EC.ink},
     textStyle: {color: EC.ink, fontSize: 12}, inactiveColor: "#4a505c"};
 }
@@ -1394,7 +1450,7 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
   return {
     animationDurationUpdate: expanded ? 0 : 600,
     axisPointer: {link: [{xAxisIndex: "all"}], lineStyle: {color: "rgba(230,232,238,.35)"}},
-    legend: legendStyle(legend),
+    legend: legendStyle(legend, "day"),
     tooltip: Object.assign({trigger: "axis", axisPointer: {type: "shadow",
       shadowStyle: {color: "rgba(230,232,238,.05)"}}}, TOOLTIP, {
       formatter: params => {
@@ -1584,6 +1640,7 @@ initPanelNavigation();
 load();
 loadSetup();
 loadAddonInfo();
+loadPrefs();
 setInterval(load, 60000);
 </script>
 </body>
