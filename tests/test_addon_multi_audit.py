@@ -209,7 +209,6 @@ def _write_audit(path, rows):
 @pytest.fixture
 def audit_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(pipeline, "DATA", tmp_path)
-    monkeypatch.setattr(pipeline, "INVERTER_SET_REFRESH", None, raising=False)
     return tmp_path
 
 
@@ -243,7 +242,6 @@ def test_unchanged_set_is_noop(audit_dir, monkeypatch):
     result = pipeline.refresh_inverter_set(SITE, ent, 365)
     assert result == {"changed": False, "rebuilt_rows": 0, "excluded_rows": 0}
     assert pipeline.data_store.read_text(path) == before
-    assert pipeline.INVERTER_SET_REFRESH is None
 
 
 def test_single_audit_without_field_is_noop_for_single(audit_dir):
@@ -267,7 +265,6 @@ def test_added_inverter_rebuilds_recorder_hours(audit_dir, monkeypatch):
     assert audit["load_kw"].tolist() == pytest.approx([1.5, 1.5])
     assert audit["pv_measured_kw"].tolist() == pytest.approx([3.0, 3.0])
     assert set(audit["inverter_set"]) == {fp}
-    assert pipeline.INVERTER_SET_REFRESH == result
     # a second call finds nothing to do
     assert pipeline.refresh_inverter_set(SITE, ent, 365)["changed"] is False
 
@@ -352,7 +349,11 @@ def _main_with_audit(monkeypatch, tmp_path, order, refresh):
     monkeypatch.setattr(
         retrain, "retrain_if_due", lambda force=False: order.append(f"retrain force={force}")
     )
-    monkeypatch.setattr(main.pipeline, "run", lambda **kwargs: order.append("plan"))
+    runs = []
+    monkeypatch.setattr(
+        main.pipeline, "run", lambda **kwargs: order.append("plan") or runs.append(kwargs)
+    )
+    main.RUNS = runs
     main.STATE["running"] = False
     main.STATE.pop("inverter_set_refresh", None)
     return main
@@ -360,9 +361,21 @@ def _main_with_audit(monkeypatch, tmp_path, order, refresh):
 
 def test_changed_set_forces_retrain_instead_of_scheduled_one(monkeypatch, tmp_path):
     order = []
-    main = _main_with_audit(monkeypatch, tmp_path, order, lambda: True)
+    state = {}
+
+    def refresh():
+        state["info"] = {"changed": True, "rebuilt_rows": 3, "excluded_rows": 1}
+        main.STATE["inverter_set_refresh"] = state["info"]
+        return True
+
+    main = _main_with_audit(monkeypatch, tmp_path, order, refresh)
     main.run_pipeline()
     assert order == ["retrain force=True", "plan"]
+    assert main.RUNS[-1]["inverter_set_refresh"] == state["info"]
+    # the next run has nothing to rebuild: the report must not repeat it
+    monkeypatch.setattr(main, "_refresh_inverter_set", lambda: False)
+    main.run_pipeline()
+    assert main.RUNS[-1]["inverter_set_refresh"] is None
 
 
 def test_unchanged_set_keeps_scheduled_retrain(monkeypatch, tmp_path):
@@ -382,3 +395,5 @@ def test_refresh_failure_never_blocks_the_plan(monkeypatch, tmp_path):
     main.run_pipeline()
     assert order == ["retrain force=False", "plan"]
     assert main.STATE["inverter_set_refresh"] == {"error": "history unavailable"}
+    assert main.RUNS[-1]["inverter_set_refresh"] == {"error": "history unavailable"}
+

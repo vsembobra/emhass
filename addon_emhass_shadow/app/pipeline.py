@@ -986,10 +986,6 @@ def backfill_statistics(site, ent, days: float) -> int:
     return _prepend_rows(audit, rows)
 
 
-# Result of the last inverter-set rebuild in this process (None: none yet).
-INVERTER_SET_REFRESH: dict | None = None
-
-
 def _has_target_values(row: dict) -> bool:
     return any(pd.notna(row.get(f)) for f in ("load_kw", "pv_measured_kw"))
 
@@ -1004,7 +1000,6 @@ def refresh_inverter_set(site, ent, statistics_days: float, recorder_days: float
     are excluded from load/PV training ("inverter_set"); SOC, grid and
     outage fields stay usable. Returns changed/rebuilt_rows/excluded_rows.
     """
-    global INVERTER_SET_REFRESH
     result = {"changed": False, "rebuilt_rows": 0, "excluded_rows": 0}
     audit = _read_audit()
     target = inverter_set_fingerprint(ent)
@@ -1058,7 +1053,6 @@ def refresh_inverter_set(site, ent, statistics_days: float, recorder_days: float
         kept = pd.concat([kept, rebuilt.set_index("start_utc")]).sort_index()
     _write_audit(kept)
     result = {"changed": True, "rebuilt_rows": len(fresh), "excluded_rows": len(excluded)}
-    INVERTER_SET_REFRESH = result
     return result
 
 
@@ -2654,9 +2648,10 @@ def _apply_mode_still_on() -> bool:
         return False  # cannot confirm the owner still wants writes
 
 
-def run(notify: str = "always") -> dict:
+def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dict:
     """One planning run; notify "changes" sends the notification only when
-    the run wrote to the inverter or hit a write error."""
+    the run wrote to the inverter or hit a write error. inverter_set_refresh
+    is this run's history rebuild (or its error), reported only when given."""
     snapshot_states()
     configured = options()
     learned_hardware = hardware.load(DATA)
@@ -3522,7 +3517,7 @@ def run(notify: str = "always") -> dict:
             "interval_hours": interval_h,
         },
         "data": {
-            **({"inverter_set_refresh": INVERTER_SET_REFRESH} if INVERTER_SET_REFRESH else {}),
+            **({"inverter_set_refresh": inverter_set_refresh} if inverter_set_refresh is not None else {}),
             "audit_rows_appended": appended,
             "audit_through": audit.index[-1].isoformat(),
             "grid_transitions_recorded": new_transitions,

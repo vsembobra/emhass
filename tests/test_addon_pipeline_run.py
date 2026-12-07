@@ -141,6 +141,12 @@ def test_run_produces_report_and_logs(fake_site):
     assert not [s for s in fake_site["services"] if s[1] == "create" and "problem" in s[2]["notification_id"]]
 
 
+def test_report_carries_inverter_set_refresh_only_when_given(fake_site):
+    info = {"changed": True, "rebuilt_rows": 3, "excluded_rows": 1}
+    assert pipeline.run(inverter_set_refresh=info)["data"]["inverter_set_refresh"] == info
+    assert "inverter_set_refresh" not in pipeline.run()["data"]
+
+
 def test_apply_mode_writes_zone_targets(fake_site):
     fake_site["setup"](apply_mode=True)
     report = pipeline.run()

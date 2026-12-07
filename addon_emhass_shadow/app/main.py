@@ -109,12 +109,14 @@ def run_pipeline(retrain_first: bool = True, notify: str = "always") -> None:
             except Exception:
                 STATE["last_error"] = traceback.format_exc(limit=5)
         set_changed = False
+        refresh_info = None
         if data_store.exists(DATA / "hourly_audit.jsonl"):
             try:
                 set_changed = _refresh_inverter_set()
+                refresh_info = STATE.get("inverter_set_refresh") if set_changed else None
             except Exception as error:
                 # A history rebuild must never block the plan.
-                STATE["inverter_set_refresh"] = {"error": str(error)[:200]}
+                refresh_info = STATE["inverter_set_refresh"] = {"error": str(error)[:200]}
         if set_changed:
             # History now matches the new inverter set: retrain on it at once.
             try:
@@ -127,7 +129,7 @@ def run_pipeline(retrain_first: bool = True, notify: str = "always") -> None:
             except Exception:
                 # Retraining must never block the daily plan.
                 pass
-        pipeline.run(notify=notify)
+        pipeline.run(notify=notify, inverter_set_refresh=refresh_info)
         STATE["last_run"] = datetime.now(UTC).isoformat()
         STATE["sensors_hour"] = _hour_now()  # the run published this hour
         pipeline.notify_problem("run", "", None)
