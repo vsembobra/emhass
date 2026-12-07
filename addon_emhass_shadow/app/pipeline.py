@@ -1458,11 +1458,12 @@ def _ru(value: float) -> str:
 
 
 def compact_zones(targets: list[tuple[int, int]], starts: dict[int, str] | None = None) -> str:
-    """[(1, 20), (2, 10), (3, 10)] -> "зона 1 → 20%, зоны 2–3 → 10%".
+    """Combine consecutive zones with the same SOC target.
 
-    With starts ({zone: "HH:MM"} for every zone) neighbours are named by
-    their time window instead: "22:00–06:00 → 20%"; a zone runs until the
-    next zone starts and the last one until the first.
+    For example, [(1, 20), (2, 10), (3, 10)] reports zone 1 at 20% and
+    zones 2–3 at 10%. When starts maps zone numbers to "HH:MM", use time
+    windows such as "22:00–06:00 → 20%". Each zone ends when the next starts,
+    and the last wraps around to the first.
     """
     targets = sorted(targets)
     parts = []

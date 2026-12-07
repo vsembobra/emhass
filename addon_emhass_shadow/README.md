@@ -1,597 +1,639 @@
-# Solar Reserve — Солнечный резерв
+# Solar Reserve
 
-Ранее аддон назывался **EMHASS Shadow**. Новое название — **Solar Reserve**.
-Это обновление существующей установки: `slug: emhass_shadow`, адрес репозитория,
-идентификаторы сенсоров `sensor.emhass_shadow_*`, уведомлений и пути данных
-сохранены. Переустанавливать аддон или менять автоматизации для переименования
-не нужно.
+This add-on was previously called **EMHASS Shadow**. Its new name is **Solar Reserve**.
+This is an update to the existing installation: `slug: emhass_shadow`, the repository URL,
+`sensor.emhass_shadow_*` entity IDs, notification IDs, and data paths
+are preserved. You do not need to reinstall the add-on or change your automations
+for the rename.
 
-Аддон для Home Assistant, который учится на данных вашего дома и управляет
-батареей гибридного инвертора так, чтобы:
+A Home Assistant add-on that learns from your home's data and controls
+a hybrid inverter's battery to:
 
-1. **не остаться без света** при отключениях — держать резерв, пока идёт
-   серия отключений;
-2. **максимально использовать своё солнце** — к восходу освобождать место в
-   батарее и не покупать из сети то, что дадут панели;
-3. **платить меньше** — заряжаться по дешёвому ночному тарифу и тратить
-   энергию днём.
+1. **keep the lights on** during outages — maintain a reserve while a
+   series of outages continues.
+2. **use as much of your own solar energy as possible** — make room in the
+   battery by sunrise and avoid buying grid energy that the panels will provide.
+3. **pay less** — charge at the cheap night rate and use
+   that energy during the day.
 
-По умолчанию он работает в **теневом режиме**: считает, показывает и
-объясняет, но в инвертор ничего не пишет. Когда убедитесь, что советы
-разумные, переключатель «Применять план к инвертору» включает управление.
-
----
-
-## Содержание
-
-- [Как это работает за один расчёт](#как-это-работает-за-один-расчёт)
-- [Установка](#установка)
-- [Сенсоры](#сенсоры)
-- [Логика подробно](#логика-подробно)
-- [Настройки](#настройки)
-- [Панель](#панель)
-- [Безопасность](#безопасность)
-- [Совместимость и ограничения](#совместимость-и-ограничения)
+By default, it runs in **shadow mode**: it calculates, displays, and
+explains its recommendations without writing to the inverter. Once you are satisfied that
+its advice makes sense, the “Apply plan to inverter” switch enables control.
 
 ---
 
-## Как это работает за один расчёт
+## Contents
 
-В настройках панели → «Погода и прогнозы» можно выбрать **погодную модель
-Open-Meteo** (`open_meteo_model`): `auto` (подбор Open-Meteo, по умолчанию),
-`ecmwf` (IFS HRES), `icon` (ICON Seamless) или `gfs` (GFS Seamless).
-Выбор применяется со следующим расчётом; алгоритм LightGBM остаётся прежним.
-Живой прогноз и история прошлых прогнозов для обучения используют одну и ту же
-модель. Другие погодные сервисы и ключи API для этой настройки не нужны.
+- [How a planning run works](#how-a-planning-run-works)
+- [Installation](#installation)
+- [Sensors](#sensors)
+- [Detailed logic](#detailed-logic)
+- [Settings](#settings)
+- [Dashboard](#dashboard)
+- [Safety](#safety)
+- [Compatibility and limitations](#compatibility-and-limitations)
 
-При первом выборе другой модели аддон отдельно загружает погодную историю и
-обучает модели нагрузки и генерации — этот расчёт может занять дольше обычного.
-Если обучение не удалось, используются штатные резервные прогнозы, отмеченные в
-отчёте. Архивы, обученные модели, поправки и состояние обучения разделены:
-Auto использует прежние пути, остальные — `/data/weather_models/<модель>/`.
-Возврат к Auto сохраняет совместимость с накопленными данными. При отсутствии
-интернета берётся только архив выбранной модели; чужой архив не подставляется.
-В JSON-отчёте выбранная модель указана в `data.weather_model`.
+---
+
+## How a planning run works
+
+In the dashboard settings → “Weather and forecasts”, you can choose the **Open-Meteo
+weather model** (`open_meteo_model`): `auto` (Open-Meteo selection, the default),
+`ecmwf` (IFS HRES), `icon` (ICON Seamless), or `gfs` (GFS Seamless).
+The selection takes effect on the next run with the same LightGBM algorithm.
+The live forecast and the historical forecasts used for training use the same
+weather model. No other weather services or API keys are needed for this setting.
+
+The first time you select another weather model, the add-on downloads its weather history separately and
+trains the load and generation models — this run may take longer than usual.
+If training fails, the standard fallback forecasts are used and identified in the
+report. Archives, trained models, corrections, and training state are kept separate:
+Auto uses the existing paths. The other models use `/data/weather_models/<model>/`.
+Switching back to Auto preserves compatibility with the accumulated data. Without
+internet access, the add-on uses only the selected model's archive.
+The selected model appears in `data.weather_model` in the JSON report.
 
 ```
-история HA ──► почасовой аудит + журнал отключений
-погода (Open-Meteo) ──► прогноз нагрузки и солнца P10/P50/P90 на 48 ч
-                         └─ ежедневная поправка по ошибкам последних 2 недель
-журнал отключений ──► серия или тишина ──► резерв на отключение (пол SOC)
-прогнозы P50 + тариф + резерв ──► MILP-план батареи на 48 ч
-план + сценарий приоритета ──► ночная цель: сколько нужно до следующей ночи
-план ──► цели SOC зон TOU, флаги заряда из сети, калибровка BMS
-       ──► (режим применения) запись в инвертор с проверкой
-       ──► отчёт, панель, уведомление, сенсоры
+HA history ──► hourly audit + outage log
+weather (Open-Meteo) ──► 48-hour load and solar P10/P50/P90 forecasts
+                         └─ daily correction using errors from the last 2 weeks
+outage log ──► outage series or quiet period ──► outage reserve (SOC floor)
+P50 forecasts + tariff + reserve ──► 48-hour MILP battery plan
+plan + priority scenario ──► night target: enough energy until the following night
+plan ──► TOU zone SOC targets, grid-charge flags, BMS calibration
+       ──► (apply mode) verified writes to the inverter
+       ──► report, dashboard, notification, sensors
 ```
 
-Полный расчёт — раз в день в `run_time`, между ними — **пересчёт раз в два
-часа** (`replan_minutes`, по умолчанию 120 минут). Отключение и возврат сети
-аддон узнаёт от Home Assistant сразу (подписка по WebSocket на сущность
-статуса сети) и пересчитывает план через ~15 секунд, не чаще раза в 2 минуты
-при мигающей сети; опрос раз в 10 минут остаётся запасным. Ещё пересчёт —
-когда SOC ушёл от плана больше чем на 10 п.п. (не чаще раза в 20 минут) и
-каждые 30 минут, пока идёт отключение. В дешёвые часы считается только
-отставание: Deye заряжает сразу, как только цель зоны выше SOC, а план —
-в последние дешёвые часы, так что батарея «впереди плана» ночью — норма.
+A full run takes place once a day at `run_time`, with **replanning every two
+hours** in between (`replan_minutes`, 120 minutes by default). The add-on learns
+immediately from Home Assistant when the grid goes down or returns (a WebSocket subscription to the
+grid-status entity) and replans after about 15 seconds, at most once every 2 minutes
+if the grid is unstable. Polling every 10 minutes remains a fallback. It also replans
+when SOC deviates from the plan by more than 10 percentage points (at most once every 20 minutes) and
+every 30 minutes during an outage. During cheap-rate hours, only
+falling behind the plan counts: Deye starts charging as soon as a zone's target exceeds SOC, while the plan schedules charging
+for the last cheap-rate hours, so the battery being “ahead of plan” at night is normal.
 
-Пересчёт не значит запись: в режиме применения аддон пишет в инвертор
-**не чаще раза в 12 часов** (`apply_min_interval_hours`, 0–24, 0 = без
-ограничения), чтобы не изнашивать его память. Расчёты между записями
-только показывают план, и в уведомлении видно, когда будет следующая
-запись. Исключение — подъём зоны до резерва на отключение (и флаг заряда
-из сети для него): он пишется сразу и не сдвигает следующую полную запись.
-
----
-
-## Установка
-
-**Через GitHub (рекомендуется):**
-
-1. Настройки → Дополнения → Магазин дополнений → ⋮ → «Репозитории» →
-   добавьте `https://github.com/vsembobra/emhass`.
-2. В магазине появится «Solar Reserve» → Установить (сборка 10–20 минут).
-3. Вкладка «Конфигурация»: тариф, минимальный SOC, режим применения,
-   мощность панелей. Затем «Запустить» и открыть панель. В разделе сущностей
-   нажмите **«Автоматический поиск»**, выберите инвертор, проверьте предложенные
-   значения и нажмите **«Сохранить найденные настройки»**. Можно заполнить
-   сущности вручную. Самостоятельно аддон сенсоры не назначает.
-
-**Через локальную папку:** соберите архив `./make_dist.sh`, скопируйте папку
-`emhass_shadow` в `/addons/` (Samba или SSH), в магазине ⋮ → «Проверить
-наличие обновлений» → «Локальные дополнения» → Установить.
-
-**После настройки обязательных сенсоров первый расчёт учится на вашей истории.** Аддон забирает из Home
-Assistant подробную историю recorder (`history_backfill_days`, обычно
-10–14 дней), журнал отключений за ту же глубину и почасовую долгосрочную
-статистику за месяцы (`history_statistics_days`, по умолчанию год), обучает
-модели и только потом строит первый план. Для уже установленного аддона то
-же делает кнопка **«Загрузить историю»** в панели.
+A replan is not a write: in apply mode the add-on writes to the inverter
+**at most once every 12 hours** (`apply_min_interval_hours`, 0–24, 0 = no
+limit) to spare its memory. Runs between writes only show the plan, and the
+notification says when the next write is due. The exception is raising a
+zone to the outage reserve (and the grid-charge flag that restores it): it
+is written at once and does not move the next full write.
 
 ---
 
-## Сенсоры
+## Installation
 
-### Что аддон читает
+**Via GitHub (recommended):**
 
-Кнопка **«Автоматический поиск»** ищет сущности
-[ha-solarman](https://github.com/davidrapan/ha-solarman) в реестре Home Assistant по элементам
-профиля интеграции (уникальный id «запись_элемент», например
-`…_battery_power_sensor`), поэтому переименованное устройство или сущности
-не мешают. Если инверторов несколько, необходимо выбрать один: их сенсоры,
-батареи и зоны не смешиваются. Перед сохранением показывается перечень
-предложений. Из настроек выбранного инвертора предлагаются ёмкость (Battery Capacity, А·ч
-× 51,2 В; у высоковольтной батареи — её напряжение), лимит заряда (ток заряда
-из сети × напряжение) и разряда (Battery Max Discharging Current ×
-напряжение), оба не выше номинала инвертора. У однофазных гибридов нет
-отдельного UPS-выхода: резервной нагрузкой считается их выход Load.
+1. Settings → Add-ons → Add-on Store → ⋮ → “Repositories” →
+   add `https://github.com/vsembobra/emhass`.
+2. “Solar Reserve” will appear in the store → Install (the build takes 10–20 minutes).
+3. On the “Configuration” tab, set the tariff, minimum SOC, apply mode,
+   and panel capacity. Then click “Start” and open the dashboard. In the entities section,
+   click **“Automatic search”**, select the inverter, review the suggested
+   values, and click **“Save discovered settings”**. You can also enter
+   entities manually. The add-on does not assign sensors on its own.
 
-Поиск выполняется отдельно от расчёта с общим таймаутом 30 секунд. Ошибка поиска
-не меняет настройки; поиск можно повторить. Открытие панели и запуск расчёта
-не запускают его в фоне. Без сенсоров нагрузки, критической нагрузки, PV, SOC и статуса сети аддон
-ожидает настройки; панель остаётся доступной.
+**Via a local folder:** create the archive with `./make_dist.sh`, copy the
+`emhass_shadow` folder to `/addons/` (using Samba or SSH), then in the store choose ⋮ → “Check
+for updates” → “Local add-ons” → Install.
 
-При сохранении выбранного инвертора ненайденные привязки очищаются — в том
-числе старые зоны TOU, флаги заряда и порог SOC другого инвертора. Пустые
-значения показаны в предпросмотре. Общие настройки, например тариф, сохраняются.
+**After the required sensors are configured, the first run learns from your history.** The add-on retrieves detailed
+recorder history from Home Assistant (`history_backfill_days`, usually
+10–14 days), the outage log for the same period, and months of hourly long-term
+statistics (`history_statistics_days`, one year by default), trains
+the models, and only then builds the first plan. For an existing installation,
+the **“Backfill history”** button in the dashboard does the same.
 
-Другая интеграция — впишите сущности сами. Пустое поле не назначает сенсор,
-`none` выключает необязательную сущность. Для долгосрочной
-статистики сенсору нужен `state_class` (`measurement` у мощностей и SOC,
-`total_increasing` у счётчиков).
+---
 
-| Настройка | Что это | Единицы и знак | Deye (найдётся сам) |
+## Sensors
+
+### What the add-on reads
+
+The **“Automatic search”** button finds
+[ha-solarman](https://github.com/davidrapan/ha-solarman) entities in the Home Assistant registry using
+integration profile items (unique ID “entry_item”, for example
+`…_battery_power_sensor`), so renaming a device or its entities
+does not interfere. If there are multiple inverters, you must select one: their sensors,
+batteries, and zones are not mixed. A list of suggestions is shown
+before saving. The selected inverter's settings provide suggested capacity (Battery Capacity, Ah
+× 51.2 V, or × the battery voltage for high-voltage batteries), charge limit (grid charging
+current × voltage), and discharge limit (Battery Max Discharging Current ×
+voltage), both capped at the inverter's rating. Single-phase hybrids have no
+separate UPS output: their Load output is treated as the backup load.
+
+Discovery runs separately from planning, with an overall timeout of 30 seconds. A discovery error
+keeps the current settings and allows you to retry the search. Opening the dashboard or starting a planning run
+does not trigger discovery in the background. Until load, critical-load, PV, SOC, and grid-status sensors are configured, the add-on
+waits for setup and keeps the dashboard available.
+
+When you save the selected inverter, bindings that were not found are cleared — including
+old TOU zones, charging flags, and the SOC threshold from another inverter. Empty
+values are shown in the preview. General settings, such as the tariff, are preserved.
+
+For another integration, enter the entities yourself. An empty field leaves the sensor unassigned.
+`none` disables an optional entity. For long-term
+statistics, a sensor needs a `state_class` (`measurement` for power and SOC,
+`total_increasing` for counters).
+
+| Setting | Purpose | Units and sign | Deye (found automatically) |
 | --- | --- | --- | --- |
-| `entity_load_power` | Потребление дома | Вт | `sensor.inverter_load_power` |
-| `entity_critical_load_power` | Нагрузка на резервном выходе (UPS) — то, что питается при отключении | Вт | `sensor.inverter_load_ups_power` |
-| `entity_pv_power` | Мощность панелей | Вт | `sensor.inverter_pv_power` |
-| `entity_battery_power` | Мощность батареи | Вт, **+ разряд / − заряд** | `sensor.inverter_battery_power` |
-| `entity_grid_power` | Обмен с сетью | Вт, **+ импорт / − экспорт** | `sensor.inverter_grid_power` |
-| `entity_battery_soc` | Заряд батареи | % | `sensor.inverter_battery` |
-| `entity_grid_status` | Есть ли сеть | `on` / `off` | `binary_sensor.inverter_grid` |
-| `entity_grid_voltage` | Напряжение сети (необязательно) — по минимуму ≤ 50 В в долгосрочной статистике видны отключения | В | `sensor.inverter_grid_l1_voltage` |
-| `entity_export_counter` | Счётчик отдачи в сеть — отличает усечение солнца от продажи | кВт·ч | `sensor.inverter_total_energy_export` |
-| `entity_outdoor_temperature` | Уличная температура (необязательно; без неё — температура Open-Meteo) | °C | — |
-| `entity_battery_soh` | Износ батареи: сущность или число (`99`) | % | `sensor.inverter_battery_soh` |
-| `tou_soc_entity_template` | SOC зон TOU, `{n}` = номер зоны | % | `number.inverter_program_{n}_soc` |
-| `tou_time_entity_template` | Время старта зон | ЧЧ:ММ | `time.inverter_program_{n}_time` |
-| `tou_grid_charge_entity_template` | Флаг заряда из сети в зоне (необязательно): `switch`, `input_boolean` или `select` | — | `select.inverter_program_{n}_charging` |
-| `floor_input_entity` | Ваш помощник с текущим нижним порогом SOC — только чтение, аддон его не меняет | % | `input_number.deye_soc_backup` |
+| `entity_load_power` | Household consumption | W | `sensor.inverter_load_power` |
+| `entity_critical_load_power` | Load on the backup output (UPS) — what remains powered during an outage | W | `sensor.inverter_load_ups_power` |
+| `entity_pv_power` | Panel power | W | `sensor.inverter_pv_power` |
+| `entity_battery_power` | Battery power | W, **+ discharge / − charge** | `sensor.inverter_battery_power` |
+| `entity_grid_power` | Grid exchange | W, **+ import / − export** | `sensor.inverter_grid_power` |
+| `entity_battery_soc` | Battery state of charge | % | `sensor.inverter_battery` |
+| `entity_grid_status` | Whether the grid is available | `on` / `off` | `binary_sensor.inverter_grid` |
+| `entity_grid_voltage` | Grid voltage (optional) — a minimum ≤ 50 V in long-term statistics indicates outages | V | `sensor.inverter_grid_l1_voltage` |
+| `entity_export_counter` | Grid export counter — distinguishes solar curtailment from exported energy | kWh | `sensor.inverter_total_energy_export` |
+| `entity_outdoor_temperature` | Outdoor temperature (optional, defaults to the Open-Meteo temperature) | °C | — |
+| `entity_battery_soh` | Battery state of health: an entity or a number (`99`) | % | `sensor.inverter_battery_soh` |
+| `tou_soc_entity_template` | TOU zone SOC, `{n}` = zone number | % | `number.inverter_program_{n}_soc` |
+| `tou_time_entity_template` | Zone start times | HH:MM | `time.inverter_program_{n}_time` |
+| `tou_grid_charge_entity_template` | Zone grid-charge flag (optional): `switch`, `input_boolean`, or `select` | — | `select.inverter_program_{n}_charging` |
+| `floor_input_entity` | Your read-only helper holding the current lower SOC threshold | % | `input_number.deye_soc_backup` |
 
-Блок «Проверка и настройка сущностей» в панели показывает живое значение
-каждой сущности и ошибки привязки; там же можно поправить имя с автоподбором.
+The dashboard's “Entity check and setup” section shows the live value
+of each entity and binding errors. You can also edit names there with autocomplete.
 
-### Что аддон пишет (только в режиме применения)
+### What the add-on writes (only in apply mode)
 
-| Куда | Чем | Когда |
+| Destination | Service | When |
 | --- | --- | --- |
-| SOC зон TOU | `number.set_value` | изменение не меньше шага SOC инвертора |
-| Флаг заряда из сети в зоне | `select.select_option`, `switch.turn_on/off`, `input_boolean.turn_on/off` | только если задан шаблон |
+| TOU zone SOC | `number.set_value` | The change is at least one inverter SOC step |
+| Zone grid-charge flag | `select.select_option`, `switch.turn_on/off`, `input_boolean.turn_on/off` | Only if a template is configured |
 
-Нижний порог SOC (`floor_input_entity`) аддон только читает и никогда не меняет.
+The add-on only reads the lower SOC threshold (`floor_input_entity`) and never changes it.
 
-Каждая запись **читается обратно** через 3 секунды: значение SOC должно
-совпасть с точностью до половины шага, переключатель — встать в нужное
-положение. Иначе запись попадает в «ошибки записи», а не в «применено».
+Each write is **read back** after 3 seconds: SOC must
+match within half a step, and the switch must be in the requested
+position. Otherwise, the write is listed under “write errors”, not “applied”.
 
-### Что аддон публикует (если включено `publish_sensors`)
+### What the add-on publishes (if `publish_sensors` is enabled)
 
-| Сенсор | Состояние | Атрибуты |
+| Sensor | State | Attributes |
 | --- | --- | --- |
-| `sensor.emhass_shadow_floor_soc` | рекомендуемый пол SOC, % | профиль пола по часам, время расчёта |
-| `sensor.emhass_shadow_autonomy_hours` | сколько часов батарея продержит критическую нагрузку без сети и солнца | — |
-| `binary_sensor.emhass_shadow_save_battery` | `on` — идёт отключение и батареи не хватит на его вероятный остаток: снизьте нагрузку | на сколько кВт снизить, автономия |
-| `sensor.emhass_shadow_outage_remaining_hours` | сколько ещё продлится текущее отключение (с запасом), ч; 0 — сеть есть | сколько уже длится, обычный остаток |
-| `sensor.emhass_shadow_<нагрузка>_start` | лучшее время старта переносимой нагрузки, ЧЧ:ММ (кириллица в имени транслитерируется: «Бойлер» → `boyler`, одинаковые имена получают `_2`, `_3`) | окно, доля солнца, энергия из усечения |
-| `sensor.emhass_shadow_pv_forecast` / `_pv_forecast_p10` | прогноз солнца на текущий час (P50 / пессимистичный P10), Вт | начало часа |
-| `sensor.emhass_shadow_load_forecast` | прогноз нагрузки на текущий час (P50), Вт | начало часа |
-| `sensor.emhass_shadow_pv_forecast_day_ahead` / `_load_forecast_day_ahead` | что на этот час прогнозировали сутки назад (по такому прогнозу решается ночной заряд), Вт | время того расчёта |
-| `sensor.emhass_shadow_weather_irradiance` / `_cloud_cover` / `_temperature` | что погодный API (Open-Meteo) дал на этот час: радиация, Вт/м²; облачность, %; температура, °C | — |
+| `sensor.emhass_shadow_floor_soc` | Recommended SOC floor, % | Hourly floor profile, calculation time |
+| `sensor.emhass_shadow_autonomy_hours` | How many hours the battery can power the critical load without grid or solar power | — |
+| `binary_sensor.emhass_shadow_save_battery` | `on` — an outage is in progress and the battery cannot cover its likely remaining duration: reduce the load | Required load reduction in kW, autonomy |
+| `sensor.emhass_shadow_outage_remaining_hours` | Estimated remaining duration of the current outage, with a margin, in hours. A value of 0 means the grid is available | Elapsed duration, typical remaining duration |
+| `sensor.emhass_shadow_<load>_start` | Best start time for a deferrable load, HH:MM (Cyrillic names are transliterated: “Бойлер” → `boyler`; duplicate names get `_2`, `_3`) | Window, solar share, energy from avoided curtailment |
+| `sensor.emhass_shadow_pv_forecast` / `_pv_forecast_p10` | Solar forecast for the current hour (P50 / pessimistic P10), W | Hour start |
+| `sensor.emhass_shadow_load_forecast` | Load forecast for the current hour (P50), W | Hour start |
+| `sensor.emhass_shadow_pv_forecast_day_ahead` / `_load_forecast_day_ahead` | What was forecast for this hour a day earlier (the forecast used to decide night charging), W | Time of that planning run |
+| `sensor.emhass_shadow_weather_irradiance` / `_cloud_cover` / `_temperature` | Hourly Open-Meteo irradiance (W/m²), cloud cover (%), and temperature (°C) | — |
 
-Это состояния Home Assistant для ваших автоматизаций, а не запись в инвертор.
-Сенсоры прогноза и погоды — для работы над ошибками: у них есть
-`state_class`, поэтому HA хранит их почасовую статистику без срока. Карточка
-«График статистики» с `sensor.emhass_shadow_pv_forecast_day_ahead` и
-`sensor.inverter_pv_power` показывает, насколько прогноз солнца промахивался
-по дням. Значение меняется на каждом пересчёте, вскоре после начала часа.
+These are Home Assistant states for your automations, not writes to the inverter.
+The forecast and weather sensors help assess forecast errors: they have a
+`state_class`, so HA retains their hourly statistics indefinitely. A
+“Statistics graph” card with `sensor.emhass_shadow_pv_forecast_day_ahead` and
+`sensor.inverter_pv_power` shows how much the solar forecast missed
+on each day. The value changes at every replan, shortly after the hour starts.
 
-### Уведомления
+### Notifications
 
-Одно постоянное уведомление «Solar Reserve — план батареи» обновляется при
-ежедневном расчёте, при смене состояния сети, при ручном пересчёте и когда
-плановый пересчёт что-то записал в инвертор или не смог записать.
+A single persistent notification, “Solar Reserve — battery plan”, is updated at
+the daily run, when the grid state changes, after a manual replan, and when
+a scheduled replan writes to the inverter or fails to write.
 
-### Файлы
+### Files
 
-Основное хранилище — `/data`. Автоматические копии в `/share/emhass_shadow`
-больше не создаются. Логические имена файлов:
-`hourly_audit.jsonl` (почасовая история), `outages.sqlite` (журнал
-отключений), `forecast_log.jsonl` (выданные прогнозы), `models/` (модели),
+The primary storage location is `/data`. Automatic copies in `/share/emhass_shadow`
+are no longer created. Logical filenames:
+`hourly_audit.jsonl` (hourly history), `outages.sqlite` (outage
+log), `forecast_log.jsonl` (issued forecasts), `models/` (models),
 `retrain_state.json`, `drift_state.json`, `hardware.json`, `tuning.json`,
-`metrics.jsonl`, `shadow_reports/` (отчёт каждого дня), `weather_archive/`
-(снимки погоды за 7 дней).
+`metrics.jsonl`, `shadow_reports/` (each day's report), `weather_archive/`
+(weather snapshots from the last 7 days).
 
-Почасовая история, выданные прогнозы, история погоды, метрики, состояние обучения,
-отчёты и погодные снимки хранятся в gzip (`.jsonl.gz` / `.json.gz`) без потерь. Старые несжатые
-файлы тоже читаются; при запуске известные файлы автоматически переводятся в
-сжатый формат. Запись публикуется атомарно: сначала синхронизируется новый файл,
-затем заменяется основной и убирается исходная несжатая копия. При различающихся
-данных в двух форматах старый файл сохраняется для разбора, а не удаляется.
+Hourly history, issued forecasts, weather history, metrics, training state,
+reports, and weather snapshots are stored losslessly in gzip (`.jsonl.gz` / `.json.gz`). Legacy uncompressed
+files are also readable. Known files are automatically converted to the
+compressed format at startup. Writes are published atomically: the new file is synced first,
+then replaces the primary file, and the original uncompressed copy is removed. If the two
+formats contain different data, the old file is retained for investigation rather than deleted.
 
-**Учебная история не обрезается:** сохраняются все сезоны, значения, время UTC,
-флаги качества, отключений и ограничения солнечной генерации. Изоляция погодных
-источников, старые модели и последняя рабочая версия модели сохранены. Панель и
-обучение читают сжатые файлы напрямую. При откате на старую версию аддона, которая
-ещё не понимает gzip, потребуется предварительно распаковать эти файлы; формат
-содержимого — прежний JSON/JSONL.
+**Training history is not truncated:** all seasons, values, UTC timestamps,
+and flags for quality, outages, and solar curtailment are retained. Weather-source
+isolation, older models, and the last working model version are preserved. The dashboard and
+training code read compressed files directly. To roll back to an older add-on version that
+does not yet support gzip, decompress these files first. Their contents
+still use the same JSON/JSONL format.
 
-Встроенные сроки для служебных данных остаются прежними: выданные прогнозы —
-21 день, метрики — 60 суточных записей, оперативный погодный архив — 7 дней с
-сохранением последнего снимка. Дневные отчёты сжимаются без удаления истории.
-Повторный запуск не восстанавливает устаревший seed поверх уже существующего
-сжатого файла. При запуске старые экспортные копии и seed-данные сверяются с
-основным хранилищем. Недостающие часы seed-истории добавляются, совпадающие копии
-удаляются только после проверки, а отличающиеся старые версии сохраняются сжатыми
-в `/data/legacy_imports/share/`. Текущие измерения имеют приоритет; конфликтующие
-старые строки не подменяют их. Если перенос не удался, исходный файл остаётся для
-повторной попытки. Неизвестные файлы и символические ссылки не очищаются.
+Issued forecasts are retained for 21 days, metrics for 60 daily records,
+and the operational weather archive for 7 days. The latest weather snapshot
+is always retained. Daily reports are compressed without deleting history.
+Restarting does not restore an outdated seed over an existing
+compressed file. At startup, old exported copies and seed data are checked against
+primary storage. Missing hours from the seed history are added, identical copies
+are deleted only after verification, and differing older versions are retained in compressed form
+under `/data/legacy_imports/share/`. Current measurements take precedence over conflicting older rows. If migration fails, the source file remains
+for another attempt. Unknown files and symbolic links are not removed.
 
-Seed-база отключений удаляется только после проверки, что её таблицы и записи
-уже есть в основной SQLite-базе; отличающаяся закрытая версия архивируется.
-Базы с WAL остаются на месте. Формат рабочей SQLite-базы и алгоритм резерва не
-меняются. Текущие и предыдущие рабочие модели сохраняются для восстановления.
+The seed outage database is deleted only after verifying that its tables and records
+already exist in the primary SQLite database. A differing closed version is archived.
+Databases with WAL files stay in place. The working SQLite database format and reserve algorithm
+are unchanged. Current and previous working models are retained for recovery.
 
 ---
 
-## Логика подробно
+## Detailed logic
 
-### 1. Данные и их качество
+### 1. Data and data quality
 
-Каждый расчёт дописывает почасовой аудит: средние за час (взвешенные по
-времени) мощности, SOC, отдачу в сеть, высоту солнца и состояние сети.
-Каждый час получает пометки качества:
+Each calculation appends to the hourly audit: time-weighted hourly mean
+power, SOC, grid export, solar elevation, and grid status.
+Each hour receives quality flags:
 
-- **для нагрузки** — час с отключением или неизвестным состоянием сети не
-  учит модель (потребление в отключение искажено). Исключение: если весь дом
-  на резервном выходе (в обычные часы резервная нагрузка ≥ 95 % общей),
-  отключение ничего не отрезает, и такие часы остаются в обучении;
-- **для солнца** — учитываются только светлые часы (солнце выше 10°), и
-  исключаются часы, где панели **усечены**: батарея полна (SOC ≥ 95 %), ток
-  заряда снижен у почти полной батареи (SOC ≥ 90 %, заряд, без импорта) или
-  заряд упёрся в 90 % максимальной мощности. При закрытой продаже инвертор
-  в такие часы сам снижает выработку, и замер занижен.
+- **For load** — an hour with an outage or unknown grid status is excluded
+  from model training because consumption during an outage is distorted.
+  Exception: if the whole house is on the backup output (backup load is
+  ≥ 95% of total load during normal hours), an outage does not disconnect
+  any loads, so those hours remain in training.
+- **For solar** — only daylight hours (solar elevation above 10°) are used,
+  and hours with **curtailed** PV are excluded: the battery is full
+  (SOC ≥ 95%), charging current is reduced near full charge (SOC ≥ 90%,
+  charging, no import), or charging reaches 90% of maximum power. With
+  export disabled, the inverter reduces generation in these hours, so the
+  measurement understates the available power.
 
-### 2. Прогнозы
+### 2. Forecasts
 
-- **Погода** — Open-Meteo (без ключа): 48 часов вперёд и 48 назад. Без
-  интернета берётся последний снимок из архива, и отчёт это помечает.
-- **Нагрузка** — квантильные модели LightGBM (P10/P50/P90). Признаки: час,
-  день недели, выходные, ваши праздники (`load_holidays`), нагрузка сутки и
-  неделю назад, средние за сутки и неделю, температура вчера и прогноз
-  температуры, горизонт прогноза (1–24 ч); после года истории — сезон.
-  Вторые сутки прогнозируются по первым.
-- **Солнце** — модель доли от мощности при ясном небе (pvlib по координатам
-  и ориентации панелей) по прогнозу облачности, освещённости и температуры.
-  Ночью — ровно ноль. Час выработки [H, H+1) сопоставляется с радиацией
-  Open-Meteo с меткой H+1 (у Open-Meteo это среднее за предыдущий час),
-  положение солнца и ясное небо берутся на середину часа. До 0.15 модель
-  получала радиацию предыдущего часа: утром прогноз был почти тёмным, когда
-  панели уже работали. После обновления модель солнца один раз
-  переобучается заново (каталог `pv_quantiles_v2`); до этого действует
-  упрощённый прогноз. Ориентация и мощность панелей запоминаются в модели
-  при первом обучении; если их поправить в настройках (или автонастройка
-  примет надёжно выученную геометрию), модель солнца переобучается на новой
-  геометрии при ближайшем расчёте, не дожидаясь расписания.
-- Пока моделей нет, работает упрощённый прогноз (средние по часам того же
-  дня недели — выходные коммерческого объекта не размывают будни — и ясное
-  небо с поправкой на облачность), и отчёт честно это говорит.
+- **Weather** — Open-Meteo (no API key): 48 hours ahead and 48 hours back.
+  Without internet access, the latest archived snapshot is used, and the
+  report flags this.
+- **Load** — LightGBM quantile models (P10/P50/P90). Features: hour, day of
+  week, weekends, your holidays (`load_holidays`), load one day and one week
+  ago, daily and weekly means, yesterday's temperature and the temperature
+  forecast, and forecast horizon (1–24 h). It also uses seasonality after
+  a year of history.
+  The second day's forecast is based on the first day's predictions.
+- **Solar** — a model of the fraction of clear-sky power (pvlib using the
+  site's coordinates and panel orientation), based on forecast cloud cover,
+  irradiance, and temperature. Exactly zero at night. Generation in the
+  hour [H, H+1) is matched to Open-Meteo irradiance labelled H+1
+  (Open-Meteo reports the mean over the preceding hour). Solar position and
+  clear-sky power are evaluated at the middle of the hour. Before 0.15,
+  the model received the preceding hour's irradiance: the morning forecast
+  was almost zero while the panels were already generating. After the
+  update, the solar model is retrained once from scratch (the
+  `pv_quantiles_v2` directory). A simplified forecast is used until then.
+  Panel orientation and capacity are stored in the model during its first
+  training. If you change them in the settings (or autotuning accepts
+  reliably learned geometry), the solar model is retrained with the new
+  geometry on the next calculation, without waiting for the schedule.
+- Until models are available, a simplified forecast is used: hourly means
+  for the same day of the week, so a commercial site's weekends do not
+  dilute its weekdays, and clear-sky power adjusted for cloud cover. The
+  report explicitly identifies this fallback.
 
-### 3. Самообучение
+### 3. Self-learning
 
-- **Ежедневная поправка.** Каждый прогноз пишется в журнал. По парам
-  «прогноз — факт» за две недели P50 нагрузки сдвигается по часам суток,
-  P50 солнца масштабируется, коридор P10–P90 подстраивается под ~80 %
-  попаданий. Поправка привязана к версии модели и после её обновления
-  набирается заново.
-- **Дрейф.** Смещение больше 25 % или охват коридора меньше 60 % за неделю
-  запускают переобучение раньше срока.
-- **Переобучение «новая против текущей»** (`retrain_interval_days`): новая
-  модель встаёт на место, только если на свежих днях не хуже работающей;
-  затем дообучается на всей истории, свежие данные весят больше.
-- **Железо по данным** (раз в неделю): ёмкость и КПД батареи по глубоким
-  циклам, наблюдаемая мощность заряда/разряда, профиль критической нагрузки
-  по часам, ориентация панелей. Ориентация считается надёжной только при
-  ≥ 20 солнечных днях, ошибке подгонки ≤ 15 % пика и расхождении с
-  настройками не больше 45° по азимуту и 20° по наклону.
-  Смена батареи (сняли или добавили модуль) находится сама: если энергия на
-  1 % SOC в последних циклах отличается от прежних больше чем на 15 % и это
-  видно в большинстве циклов с каждой стороны, ёмкость учится только по
-  циклам после смены, а не по смеси двух батарей. Пока новых циклов мало,
-  используется ёмкость из настроек.
-- **Подбор запаса на истории** (раз в сутки): последние две недели
-  проигрываются в симуляторе батареи для каждого допустимого запаса сверх
-  резерва (+0/+1/+2 ч). Сравнение — недоданная при отключениях энергия,
-  потом усечённое солнце, потом стоимость.
-- **План vs факт.** Каждый прошедший день пересчитывается задним числом;
-  расхождение импорта делится на «из-за прогноза» и «из-за исполнения».
-  Пересчёт смотрит на те же 48 ч, что и план (следующие сутки — по прогнозу
-  отчёта), а «по плану» включает ночной запас.
+- **Daily correction.** Every forecast is logged. Forecast–actual pairs
+  from the last two weeks are used to shift load P50 by hour of day, scale
+  solar P50, and adjust the P10–P90 interval to achieve about 80% coverage.
+  The correction is tied to the model version and starts accumulating
+  again after a model update.
+- **Drift.** Bias above 25% or interval coverage below 60% over a week
+  triggers retraining ahead of schedule.
+- **Retraining** (`retrain_interval_days`). A new model
+  replaces the current one only if it performs at least as well on recent
+  days. It is then refitted on the full history, with more weight given to
+  recent data.
+- **Hardware estimates from data** (weekly): battery capacity and
+  efficiency from deep cycles, observed charge/discharge power, the hourly
+  critical-load profile, and panel orientation. Orientation is considered
+  reliable only with ≥ 20 sunny days, a fitting error ≤ 15% of peak power,
+  and a difference from the configured values of no more than 45° in
+  azimuth and 20° in tilt.
+  A battery change (a module removed or added) is detected automatically:
+  if energy per 1% SOC in recent cycles differs from earlier cycles by
+  more than 15%, and this is seen in most cycles on each side of the
+  change, capacity is learned only from cycles after the change rather
+  than from a mixture of two battery configurations. Until enough new
+  cycles are available, the configured capacity is used.
+- **Margin selection from history** (daily): the last two weeks are
+  replayed in a battery simulator for each allowed margin above the
+  reserve (+0/+1/+2 h). Candidates are compared first by energy not supplied
+  during outages, then by curtailed solar, then by cost.
+- **Plan vs actual.** Each completed day is recalculated retrospectively.
+  The import difference is split into forecast error and execution error.
+  The replay covers the same 48 h as the plan (using the report's forecast
+  for the following day), and the planned figures include the overnight
+  margin.
 
-Выученное только показывается, пока выключено **`autotune`**. Включённое
-применяет: ёмкость и КПД — если оценка прошла все проверки, лимиты мощности
-— только в сторону повышения, надёжную ориентацию панелей, профиль
-критической нагрузки и подобранный запас — в рамках приоритета.
+Learned values are only displayed while **`autotune`** is disabled. When
+it is enabled, the add-on applies capacity and efficiency estimates that
+pass all checks, power limits only when they increase, reliable panel
+orientation, the critical-load profile, and the selected margin within the
+chosen priority's limits.
 
-### 4. Отключения: серия или тишина
+### 4. Outages: an active series or a quiet period
 
-Отключения идут сериями: начали отключать — отключают и дальше; две недели
-тишины значат, что серия закончилась. Журнал отключений ведётся по
-`entity_grid_status`; признак работы recorder — сенсор нагрузки, поэтому
-пропуски в истории не выдаются за отключения.
+Outages tend to come in series. Once they start, more tend to follow.
+Two quiet weeks mean that the series has ended. Outages are logged using
+`entity_grid_status`. The load sensor is used to establish that the
+recorder was running, so gaps in history are not treated as outages.
 
-- **Серия идёт** — последнее отключение было не больше `outage_memory_days`
-  дней назад (по умолчанию 14), или отключение идёт сейчас. Резерв =
-  критическая нагрузка (P90 во время отключений) × длительность отключений
-  серии (P90; в режиме `resilience` — P95, в `economy` — P80) + запас сверх
-  резерва. Отключения, между которыми свет давали меньше 30 минут, считаются
-  одним: за несколько минут сети батарея не восполняется, а мигающая сеть
-  иначе дробится на короткие события и занижает длительность. Отключение,
-  которое оборвалось в записи (инвертор погас — часто потому, что села
-  батарея), учитывается по записанной длительности как минимум: иначе
-  резерв, которого не хватило, прятал бы ровно те отключения, которые не
-  покрыл. В часы, когда серия отключала (≥ 3 отключений за ≥ 2 дня), резерв
-  не ниже энергии на типичное отключение. Солнце в окне возможного
-  отключения уменьшает резерв по пессимистичному прогнозу (P10). Сразу
-  после возврата сети резерв восстанавливается из сети при любом тарифе.
-- **Тишина** — резерва под отключения нет; держится только min SOC и, если
-  вы задали, минимальная автономия (`reserve_cold_start_hours`).
+- **Active series** — the last outage was no more than `outage_memory_days`
+  days ago (14 by default), or an outage is in progress. Reserve = critical
+  load (P90 during outages) × outage duration within the series (P90 by default, P95 in `resilience`
+  mode, and P80 in `economy`) + the additional margin.
+  Outages separated by less than 30 minutes of restored power are treated
+  as one: a few minutes of grid power cannot recharge the battery, and
+  otherwise an intermittent grid would split outages into short events
+  and understate their duration. An outage whose recording ended abruptly
+  (the inverter shut down, often because the battery ran out) is counted
+  with the recorded duration as a lower bound. Otherwise, an insufficient
+  reserve would hide the very outages it failed to cover. During hours
+  when the series has produced outages (≥ 3 outages over ≥ 2 days), the
+  reserve is at least the energy needed for a typical outage. Solar during
+  a potential outage window reduces the reserve using the pessimistic
+  forecast (P10). Immediately after grid power returns, the reserve is
+  restored from the grid at any tariff.
+- **Quiet period** — the plan maintains only the minimum SOC and
+  any minimum runtime you configured (`reserve_cold_start_hours`).
 
-**Пол SOC = резерв.** Сколько энергии держать на вечер и ночь сверх него,
-решает план по прогнозу и цене.
+**SOC floor = reserve.** The plan uses the forecast and prices to decide
+how much additional energy to keep for the evening and night.
 
-**Автономия** в уведомлении — сколько часов батарея продержит критическую
-нагрузку прямо сейчас без сети и солнца.
+**Runtime** in the notification means how many hours the battery can supply
+critical load right now without grid power or solar.
 
-**Отключение идёт сейчас.** Во время отключения инвертор разряжает батарею до
-своего shutdown SOC, что бы ни стояло в зонах, — управлять можно только
-нагрузкой. Аддон считает:
+**An outage is in progress.** During an outage, the inverter discharges the
+battery to its shutdown SOC regardless of the zone settings. Only the load
+can be controlled. The add-on calculates:
 
-- сколько отключение уже длится (мигание сети с перерывами меньше 30 минут —
-  одно отключение);
-- сколько оно ещё продлится — по отключениям этой серии, которые длились
-  дольше: обычно (медиана) и с запасом (квантиль приоритета, P90 для
-  `balanced`). Если оно уже дольше всех отключений серии — смотрит на час
-  вперёд и пересчитывает каждые 30 минут;
-- на сколько хватит батареи при нагрузке дома во время отключений с учётом
-  пессимистичного прогноза солнца.
+- how long the outage has already lasted (grid interruptions separated by
+  less than 30 minutes of restored power count as one outage).
+- how much longer it may last, using outages in the series that lasted
+  longer: a typical estimate (median) and a conservative estimate (the
+  priority's quantile, P90 for `balanced`). If the current outage has
+  already outlasted every outage in the series, it looks one hour ahead
+  and recalculates every 30 minutes.
+- how long the battery can last at the household load observed during
+  outages, allowing for the pessimistic solar forecast.
 
-Если батареи не хватает на «с запасом», первая строка уведомления говорит,
-на сколько киловатт снизить нагрузку, а `binary_sensor.emhass_shadow_save_battery`
-включается — на него можно повесить автоматизации (выключить бойлер,
-обогреватель).
+If the battery cannot cover the conservative estimate, the notification's
+first line says how many kilowatts to reduce the load by, and
+`binary_sensor.emhass_shadow_save_battery` turns on. You can use it to
+trigger automations, such as switching off a water heater or space heater.
 
-### 5. План
+### 5. Plan
 
-MILP-оптимизатор (EMHASS, CVXPY + HiGHS) на 48 часов с шагом в час:
+A MILP optimizer (EMHASS, CVXPY + HiGHS) plans 48 hours ahead in hourly steps:
 
-- нагрузка и солнце — P50 с ежедневной поправкой; продажи в сеть нет,
-  лишнее солнце усекается;
-- цена — двухзонная: `tariff_cheap_price` в окнах `tariff_cheap_windows`,
-  иначе `tariff_normal_price`; без тарифа — одна цена;
-- жёсткий нижний порог — пол SOC (резерв) в конце каждого часа;
-- КПД заряда/разряда, лимиты мощности, ёмкость с учётом износа (SoH);
-- остаток в конце горизонта ценится чуть ниже самой дешёвой энергии, чтобы
-  солнце всегда запасалось, а из сети ради остатка не покупалось.
+- Load and solar use P50 with the daily correction. Excess solar is
+  curtailed because grid export is disabled.
+- The plan uses `tariff_cheap_price` during `tariff_cheap_windows` and
+  `tariff_normal_price` otherwise. Without a tariff, it uses a single price.
+- The hard lower bound is the SOC floor (reserve) at the end of every hour.
+- The plan accounts for charge and discharge efficiencies, power limits,
+  and capacity adjusted for battery state of health (SoH).
+- Energy remaining at the end of the horizon is valued slightly below the
+  cheapest electricity, so solar is always stored, while grid electricity
+  is not bought just to leave energy at the end.
 
-Следствия: с ночным тарифом батарея **заряжается ночью под дневной
-дефицит** и тратится днём; при одной цене из сети **не заряжается вовсе**
-(цикл заряд-разряд теряет ~10 %); к восходу батарея **разряжается до
-резерва**, чтобы принять солнце.
+As a result, with an overnight tariff, the battery **charges overnight to
+cover the daytime deficit** and discharges during the day. With a single
+price, it **does not charge from the grid at all** (a charge/discharge cycle
+loses about 10%). By sunrise, the battery **discharges to the reserve** to
+make room for solar.
 
-**Ночной заряд под сценарий приоритета.** План строится по среднему
-прогнозу, а ночная зона держит то, что нужно до следующей дешёвой ночи в
-сценарии, который задаёт `priority_mode` (нагрузка во всех режимах —
-медианная P50: её разброс заметно уже солнечного):
+**Overnight charging for the priority scenario.** The plan uses the central
+forecast, while the overnight zone holds enough energy until the next
+cheap night under the scenario selected by `priority_mode`. Load uses the
+median P50 in all modes because its uncertainty is much narrower than
+solar's:
 
-| Приоритет | Солнце | Ночной заряд |
+| Priority | Solar | Overnight charging |
 |---|---|---|
-| `economy` | P90 | на солнечный день: меньше покупки ночью, больше места солнцу; в пасмурный день докупится днём |
-| `balanced` | P50 | на средний день |
-| `resilience` | P10 | на пасмурный день: днём почти не покупать, даже если солнца мало |
+| `economy` | P90 | Buy less overnight to leave more room for solar. If the day is cloudy, buy the shortfall during the day. |
+| `balanced` | P50 | For an average day |
+| `resilience` | P10 | For a cloudy day: almost no daytime purchases, even with little solar |
 
-По часам до следующей дешёвой ночи разница между сценарием и средним
-прогнозом «вычитается» из среднего плана. Если батарея в сценарии ушла бы
-ниже пола — ночью заряжается больше (запас), но не выше места, которое
-средний прогноз солнца оставляет до 100 %. Если остаётся лишнее — ночная зона
-опускается до нужного: ночью дом берёт из батареи сколько потребит (хоть
-обогреватель, хоть машину), а на оптимистичный день ночь покупает меньше.
-Энергию, которую план этой ночью покупает на следующие дни, это не трогает.
-Пример (31 кВт·ч, 15 кВт·ч в сутки, солнце 8 кВт·ч, вечером 40 %): цель ночи
-`economy` 35 %, `balanced` 50 %, `resilience` 70 %. Ночь 23.11 с батареей на
-95 %: 40 / 55 / 90 % — дом ночью питается от батареи, а не держит 95 %.
+For the hours until the next cheap night, the difference between the
+scenario and the central forecast is subtracted from the central plan.
+If the battery would fall below the floor in that scenario, it charges
+more overnight (a margin), but no more than the room below 100% left by the
+central solar forecast. If there is surplus energy, the overnight zone
+is lowered to the required level: the house draws as much as it needs from
+the battery overnight, whether for a heater or a car, and buys less
+that night when a sunny day is expected. Energy that the plan buys tonight
+for later days is not affected. Example (31 kWh battery, 15 kWh daily load,
+8 kWh solar, 40% in the evening): overnight target `economy` 35%, `balanced`
+50%, `resilience` 70%. On the night of 23 November, with the battery at 95%:
+40 / 55 / 90% — the house uses the battery overnight instead of holding it
+at 95%.
 
-Энергию на завтра сегодня ночью не покупает: обе ночи стоят одинаково, и
-при равной цене план покупает как можно позже, а сначала тратит то, что
-уже в батарее (в модели каждый следующий час дешевле на доли процента —
-0,2 % за 48 ч; это решает только равные варианты, стоимость считается по
-настоящим ценам). Поэтому ночные перерасчёты не добавляют запас повторно
-к уже набранному заряду: до 0.17.2 цель ночи доходила до 85–95 % там, где
-хватало 50–60 %.
+It does not buy energy for the following day a night early: both nights
+have the same price, and with equal prices the plan buys as late as
+possible, using the energy already in the battery first. In the model,
+each successive hour is a fraction of a percent cheaper, for a total
+difference of 0.2% over 48 h. This breaks ties. The cost calculation uses
+the actual prices.
+Overnight recalculations therefore do not add the margin again to energy
+already charged: before 0.17.2, the overnight target could reach 85–95%
+where 50–60% was sufficient.
 
-### 6. Перевод плана в инвертор
+### 6. Translating the plan into inverter settings
 
-Инвертор управляется программами по времени (TOU): у каждой зоны время
-старта и Batt% — это одновременно **пол разряда** и **цель заряда из сети**.
+The inverter is controlled through time-of-use (TOU) programs: each zone
+has a start time and Batt%, which serves as both the **discharge floor**
+and the **grid-charge target**.
 
-- **Цель заряда** (выше текущего SOC) ставится только зоне, целиком лежащей
-  в дешёвых часах. Остальные зоны получают пол разряда. «Целиком» — по всему
-  окну зоны, даже когда она уже идёт: записанное значение остаётся в
-  инверторе до следующего её начала. Зона 22:00–24:00 при дешёвых часах с
-  23:00 в 23:xx не получает удержания батареи, иначе завтра в дорогой час
-  22:00 дом сидел бы на сети при заряженной батарее (так было до 0.17.9).
-- **`day_zone_strategy: flat`** (по умолчанию): все зоны вне дешёвых часов
-  получают **один и тот же пол** — минимальный SOC, а во время серии
-  отключений — резерв. Инвертор не разряжает батарею ниже Batt% зоны, и любое
-  значение выше заставило бы дом брать сеть по дневной цене при заряженной
-  батарее; копить энергию внутри дня при одной цене незачем. Дешёвая зона без
-  заряда держит свой минимум плана — ночью батарея стоит.
-- **`ladder`**: пол каждой зоны — минимум плана в её окне (батарея идёт
-  строго по почасовой траектории). Имеет смысл только при дорогом пике
-  внутри дня.
-- Заряду от солнца цель не нужна: у Deye SOC зоны не ограничивает заряд от
-  панелей.
-- **Текущая зона** решается по оставшимся часам и измеренному SOC и не
-  может требовать больше измеренного SOC (кроме дешёвой зоны и резерва).
-- **Резерв** — нижняя граница каждой зоны: самый высокий резерв в её окне.
-- Цели округляются **вверх** до шага инвертора (`tou_soc_step_pct`).
-- **Флаг заряда из сети** (если задан шаблон): включён только там, где зона
-  входит в дешёвые часы, где SOC заметно (больше чем на 2 п.п.) ниже
-  резерва серии, или на время калибровки BMS. Резерв на уровне min SOC
-  заряда из сети не включает: этот уровень инвертор держит сам, а
-  показания BMS у пола скачут на пункт и дёргали бы флаг каждый пересчёт. У `select` аддон сам находит варианты: для Deye
-  `Grid` / `Disabled`, а заряд от генератора сохраняет (`Generator` ↔
-  `Both`); нестандартные названия — `tou_grid_charge_on_option` /
-  `tou_grid_charge_off_option`.
-- Если оптимизатор не смог выполнить пол (например, резерв выше, чем
-  успеет зарядиться), его цели не применяются — пишутся полы-резервы.
+- A **charge target** (above the current SOC) is set only for a zone that
+  lies entirely within cheap hours. Other zones receive a discharge floor.
+  “Entirely” refers to the zone's full window, even while it is already
+  active: the written value remains in the inverter until that zone's
+  next start. A 22:00–24:00 zone with cheap hours starting at 23:00 does not
+  receive a battery-hold setting at 23:xx. Otherwise, the next day at the
+  expensive 22:00 hour, the house would draw from the grid despite having
+  a charged battery (as happened before 0.17.9).
+- **`day_zone_strategy: flat`** (default): all zones outside cheap hours
+  receive **the same floor** — minimum SOC, or the reserve during an
+  outage series. The inverter does not discharge the battery below a
+  zone's Batt%. Any higher setting would make the house buy daytime grid
+  power while the battery is still charged. With one daytime price, there
+  is no reason to save energy for another hour of the day. A cheap zone
+  without charging holds its plan minimum, so the battery is held
+  overnight.
+- **`ladder`**: each zone's floor is the minimum planned SOC within its
+  window, so the battery follows the hourly trajectory closely. This only
+  makes sense when there is an expensive peak within the day.
+- Solar charging needs no target: on Deye, the zone SOC does not limit
+  charging from the panels.
+- The **current zone** is calculated from its remaining hours and measured
+  SOC, and cannot request more than the measured SOC, except for a cheap
+  zone or the reserve.
+- The **reserve** is the lower bound for every zone: the highest reserve
+  within its window.
+- Targets are rounded **up** to the inverter's step (`tou_soc_step_pct`).
+- The **grid-charge flag** (if its template is configured) is enabled only
+  when a zone falls within cheap hours, when SOC is significantly below
+  the outage-series reserve (by more than 2 percentage points), or during
+  BMS calibration. A reserve at minimum SOC does not enable grid charging:
+  the inverter maintains this level itself, and BMS readings near the
+  floor fluctuate by a percentage point, which would toggle the flag on
+  every recalculation. For a `select`, the add-on finds the options
+  automatically: `Grid` / `Disabled` on Deye, while preserving generator
+  charging (`Generator` ↔ `Both`). For nonstandard names, use
+  `tou_grid_charge_on_option` / `tou_grid_charge_off_option`.
+- If the optimizer cannot meet the floor (for example, the reserve is
+  higher than the battery can charge in time), the add-on writes the reserve floors.
 
-### 7. Калибровка BMS
+### 7. BMS calibration
 
-BMS считает SOC через шунт и уточняет его только при полном заряде; без
-него ошибка подсчёта растёт. Если батарея не была заряжена до 100 % дольше
-`calibration_interval_days` (по умолчанию 14), в ближайшее ночное окно —
-дешёвые часы тарифа, без тарифа 00:00–07:00 — аддон заряжает её до 100 %:
-план получает пол 100 % в конце окна, зоны этого окна — цель 100 % и
-включённый заряд из сети. Полный заряд от солнца, вашей автоматизации или
-прошлой калибровки сбрасывает отсчёт; как только SOC достиг 99 % (или максимального SOC, если он ниже), ближайший
-пересчёт снимает калибровку. Выключается `calibration_charge_enabled`.
+The BMS counts SOC through a shunt and corrects it at full charge. The counting error grows between full charges. If the battery has not
+reached 100% for longer than `calibration_interval_days` (14 by default),
+the add-on charges it to 100% during the next overnight window: the
+tariff's cheap hours, or 00:00–07:00 without a tariff. The plan receives a
+100% floor at the end of the window, and its zones receive a 100% target
+with grid charging enabled. A full charge from solar, your automation, or
+a previous calibration resets the timer. Once SOC reaches 99% (or the
+maximum SOC if it is lower), the next recalculation ends calibration.
+Disable it with `calibration_charge_enabled`.
 
-### 8. Переносимые нагрузки
+### 8. Deferrable loads
 
-Для каждой нагрузки из `deferrable_loads` (бойлер, стиралка, насос:
-мощность, часы работы, окно) аддон подбирает лучшее время старта: сначала
-часы, где план ожидает **усечения солнца** (эта энергия бесплатна), потом
-часы избытка солнца. Результат — в панели, уведомлении и (с
-`publish_sensors`) в сенсоре. Саму нагрузку аддон не включает — это делает
-ваша автоматизация.
+For each load in `deferrable_loads` (water heater, washing machine, pump:
+power, operating hours, time window), the add-on selects the best start
+time: first hours when the plan expects **solar curtailment** (this energy
+is free), then hours with surplus solar. The result appears on the
+dashboard, in the notification, and, with `publish_sensors`, in a sensor.
+Your automation is responsible for switching the load on.
 
 ---
 
-## Настройки
+## Settings
 
-В настройках аддона видно только то, что решает владелец: режим применения,
-уведомления, публикация сенсоров, минимальный SOC, тариф, режим приоритета,
-автонастройка, мощность панелей, погодная модель и переносимые нагрузки.
-Все настройки доступны на панели. Сохранённые вручную значения имеют приоритет
-над встроенными; очищенное поле не запускает поиск и не получает данные из
-старого кэша. Сохранённые настройки больше не сокращаются автоматически.
+The add-on settings show only decisions for the owner: apply mode,
+notifications, sensor publishing, minimum SOC, tariff, priority mode,
+autotuning, panel capacity, weather model, and deferrable loads.
+All settings are available on the dashboard. Manually saved values take
+precedence over built-in values. Clearing a field does not trigger
+discovery or populate it from an old cache. Saved settings are no longer
+automatically pruned.
 
-Настройки находятся на отдельной вкладке «Настройки». В «Настройки аддона» первая группа
-**«Погода и прогнозы»** содержит выбор модели Open-Meteo. Далее идут объект,
-панели, батарея с калибровкой BMS, управление инвертором, тариф и планирование,
-резерв, переносимые нагрузки, обучение с историей и работа приложения.
+Settings are on a separate Settings tab. Under Add-on settings, the first
+group, **Weather and forecasts**, contains the Open-Meteo model selector.
+It is followed by the site, panels, battery with BMS calibration, inverter
+control, tariff and planning, reserve, deferrable loads, training and
+history, and application operation.
 
-В «Переносимые нагрузки» можно добавить прибор, указать название, мощность
-в кВт, длительность в часах и необязательное окно `ЧЧ:ММ-ЧЧ:ММ`, затем нажать
-«Сохранить». Удаление последнего прибора сохраняет пустой список. Это те же
-`deferrable_loads`, что в конфигурации аддона, без отдельного хранилища.
-Сенсоры редактируются в соседней карточке сущностей и разделены по назначению.
+Under **Flexible loads**, you can add an appliance, enter its name, power in
+kW, duration in hours, and an optional `HH:MM-HH:MM` window, then click
+Save. Removing the last appliance saves an empty list. These are the same
+`deferrable_loads` as in the add-on configuration, with no separate store.
+Sensors are edited in the adjacent entity card and grouped by purpose.
 
-После обновления значения, ранее существовавшие только в `discovery.json`,
-нужно подтвердить заново через поиск или ввести вручную. Сам файл кэша не
-удаляется, но не управляет привязками. Уже явно сохранённые привязки сохраняются.
+After an update, values that previously existed only in `discovery.json`
+must be confirmed again through discovery or entered manually. The cache
+file is not deleted, but it no longer controls bindings. Explicitly saved
+bindings are preserved.
 
-Перезапуск после сохранения не нужен —
-изменения действуют со следующего расчёта (аддон берёт настройки у
-Supervisor, а не из файла, который тот обновляет только при старте).
-Группы:
+No restart is needed after saving: changes take effect on the next
+calculation. The add-on reads settings from Supervisor rather than from
+the file that Supervisor updates only at startup.
+Groups:
 
-- **Объект:** `latitude`, `longitude`, `time_zone`, `panel_kwp`,
+- **Site:** `latitude`, `longitude`, `time_zone`, `panel_kwp`,
   `panel_tilt_deg`, `panel_azimuth_deg`.
-- **Батарея и инвертор:** `capacity_kwh`, `min_soc_pct`, `max_soc_pct`,
-  `charge_efficiency`, `discharge_efficiency`, `max_charge_kw` (для заряда из
-  сети — лимит тока заряда из сети), `max_discharge_kw`, `entity_battery_soh`,
-  `tou_zones`, `tou_soc_step_pct`.
-- **Тариф:** `tariff_enabled`, `tariff_cheap_windows` (например
-  `00:00-07:00`, можно несколько через запятую), `tariff_cheap_price`,
-  `tariff_normal_price`.
-- **Приоритет:** `priority_mode` (`economy` / `balanced` / `resilience`) —
-  на какой день считать ночной заряд (оптимистичный, средний,
-  пессимистичный прогноз солнца и нагрузки) и какой резерв держать в серию
-  отключений (под 80 / 90 / 95 % длительностей).
-- **Отключения и надёжность:** `outage_memory_days`, `reserve_cold_start_hours`,
-  `reserve_pv_aware`.
-- **Управление:** `apply_mode`, `apply_min_interval_hours`, `optimizer_enabled`, `day_zone_strategy`,
-  `replan_minutes`, `run_time`, шаблоны сущностей TOU и флага заряда.
-- **Калибровка BMS:** `calibration_charge_enabled`, `calibration_interval_days`.
-- **Обучение:** `retrain_enabled`, `retrain_interval_days`, `autotune`,
+- **Battery and inverter:** `capacity_kwh`, `min_soc_pct`, `max_soc_pct`,
+  `charge_efficiency`, `discharge_efficiency`, `max_charge_kw` (for grid
+  charging, the grid-charge current limit), `max_discharge_kw`,
+  `entity_battery_soh`, `tou_zones`, `tou_soc_step_pct`.
+- **Tariff:** `tariff_enabled`, `tariff_cheap_windows` (for example,
+  `00:00-07:00`, with commas between multiple windows),
+  `tariff_cheap_price`, `tariff_normal_price`.
+- **Priority:** `priority_mode` (`economy` / `balanced` / `resilience`) —
+  the scenario used for overnight charging (optimistic, central, or
+  pessimistic solar and load forecasts) and the reserve held during an
+  outage series (covering 80 / 90 / 95% of outage durations).
+- **Outages and reliability:** `outage_memory_days`,
+  `reserve_cold_start_hours`, `reserve_pv_aware`.
+- **Control:** `apply_mode`, `apply_min_interval_hours`, `optimizer_enabled`, `day_zone_strategy`,
+  `replan_minutes`, `run_time`, TOU entity and charge-flag templates.
+- **BMS calibration:** `calibration_charge_enabled`,
+  `calibration_interval_days`.
+- **Training:** `retrain_enabled`, `retrain_interval_days`, `autotune`,
   `load_holidays`, `history_backfill_days`, `history_statistics_days`.
-- **Прочее:** `deferrable_loads`, `publish_sensors`, `notifications`.
+- **Other:** `deferrable_loads`, `publish_sensors`, `notifications`.
 
 ---
 
-## Панель
+## Dashboard
 
-Открывается из бокового меню Home Assistant — «Solar Reserve».
+Select **Solar Reserve** in the Home Assistant sidebar.
 
-- **Сейчас**: батарея и доступная энергия до минимального SOC, автономия с
-  указанием критической нагрузки, резерв, солнце на ближайшие 24 часа и короткое
-  объяснение решения. SOC и автономия относятся ко времени расчёта; автономия
-  рассчитана без притока солнца. Ожидаемое ограничение генерации — оценка модели.
-- На всех вкладках видны состояние сети, текущий настроенный режим, время
-  последнего отчёта и предупреждения. Состояние сети старше 30 минут считается
-  неизвестным. План отмечается устаревшим через интервал пересчёта плюс 15 минут.
-  Подтверждение относится к записям последнего отчёта и не означает непрерывную
-  проверку значений инвертора. Ошибки записи остаются видны после отключения
-  управления до следующего успешного отчёта.
-- **Солнце и батарея по часам**: по умолчанию сегодняшний день; можно открыть
-  также завтра. Это календарные дни в часовом поясе объекта. Жёлтые столбцы —
-  прогноз генерации, зелёные — факт, штриховка — ограничение инвертором.
-  Оранжевая линия — потребление; сплошная означает факт, пунктир — прогноз.
-  Ниже на той же шкале времени — SOC и резерв. Подробности SOC, MILP и зон TOU
-  находятся в раскрываемом разделе **«Подробности плана»**. В начале раздела
-  показан полный текст «Теневой план батареи» с рекомендациями и объяснениями.
-- **История**: суточные данные за 14 дней, точность прогнозов,
-  самообучение, история рекомендаций и кнопки загрузки истории/переобучения.
-  Потери от ограничения солнечной генерации подписаны как оценка.
-- **Настройки**: все 57 параметров и сенсоров. Поиск работает по названию,
-  подсказке и ключу параметра, включая скрытые расширенные параметры.
-  Переключатель «Расширенные» открывает полный набор. Пояснения раскрываются
-  кнопкой «Подробнее». Изменённые поля остаются видимыми при фильтрации.
-  Общая закреплённая строка сохраняет или отменяет изменения обоих редакторов;
-  отмена восстанавливает последние загруженные значения без записи в HA.
-- Вкладки переключаются клавишами ←/→ и Home/End. Русский и английский языки,
-  раскладка для телефона и подсказки по нажатию сохранены.
-- Графики рисует встроенная [Apache ECharts](https://echarts.apache.org) 5.5.1
-  (Apache License 2.0). Все JS-файлы поставляются с аддоном; интернет для
-  интерфейса не нужен. Легенда кликабельна, масштаб — Ctrl+колесо или щипок.
-
----
-
-## Безопасность
-
-- В теневом режиме аддон пишет в Home Assistant только уведомление (и
-  сенсоры `sensor.emhass_shadow_*`, если вы их включили).
-- В режиме применения — только SOC зон, нижний порог и флаги заряда из сети
-  из вашей карты сущностей; все SOC ограничены `min_soc_pct`…`max_soc_pct`
-  и округлены вверх до шага инвертора; каждая запись проверяется чтением.
-- Аддон никогда не включает нагрузки и не меняет другие настройки
-  инвертора.
-- Если у вас есть свои автоматизации, которые меняют SOC зон (например,
-  еженедельная балансировка), в режиме применения плановый пересчёт будет
-  их перезаписывать: калибровку BMS лучше оставить аддону.
+- **Now**: the battery and available energy above minimum SOC, runtime
+  with the critical load shown, reserve, solar for the next 24 hours, and
+  a short explanation of the decision. SOC and runtime refer to the
+  calculation time. The runtime estimate assumes zero solar generation. Expected generation
+  curtailment is a model estimate.
+- All tabs show grid status, the currently configured mode, the time of
+  the last report, and warnings. Grid status older than 30 minutes is
+  considered unknown. A plan is marked stale after the replanning
+  interval plus 15 minutes. Confirmation refers to writes from the last
+  report and does not mean that inverter values are checked continuously.
+  Write errors remain visible after control is disabled until the next
+  successful report.
+- **Solar and battery by hour** shows today by default. You can also view
+  tomorrow. These are calendar days in the site's time zone. Yellow
+  bars show forecast generation, green bars show actual generation, and
+  hatching shows inverter curtailment. The orange line shows consumption:
+  solid for actual, dashed for forecast. SOC and reserve appear below on
+  the same time axis. Details of SOC, MILP, and TOU zones are in the
+  expandable **Plan details** section. The section starts with the full
+  **Battery shadow plan** text, including recommendations and explanations.
+- **History**: daily data for 14 days, forecast accuracy, self-learning,
+  recommendation history, and buttons for loading history and retraining.
+  Losses from solar curtailment are labelled as estimates.
+- **Settings**: all 57 parameters and sensors. Search matches names,
+  help text, and parameter keys, including hidden advanced parameters.
+  The Advanced toggle exposes the full set. Help text expands with the
+  **Details** button. Modified fields remain visible when filtering.
+  A shared sticky bar saves or discards changes in both editors.
+  Discarding restores the last loaded values without writing to HA.
+- Tabs can be switched with ←/→ and Home/End. Russian and English,
+  the mobile layout, and tap-to-open help remain available.
+- Charts use bundled [Apache ECharts](https://echarts.apache.org) 5.5.1
+  (Apache License 2.0). All JS files ship with the add-on so the interface works offline.
+  Click the legend to toggle a series. Zoom with Ctrl+mouse wheel or a pinch gesture.
 
 ---
 
-## Совместимость и ограничения
+## Safety
 
-- Инверторы с программами по времени (TOU): Deye/Sunsynk и подобные. Для
-  другого TOU-инвертора задайте шаблоны сущностей, число зон и шаг SOC.
-  Инверторы, которыми управляют уставкой мощности (например Victron ESS),
-  не поддерживаются.
-- Рассчитан на объекты **без продажи в сеть**: лишнее солнце моделируется
-  как усечение.
-- Первое отключение новой серии застаёт батарею без резерва — так задумано:
-  аддон не держит запас под отключения, которых не было две недели.
-- Точность прогнозов растёт с историей: в первые дни работает поправка по
-  факту, через несколько недель — полноценные модели, через год — сезонность.
+- In shadow mode, the add-on writes only a notification to Home Assistant
+  (and `sensor.emhass_shadow_*` sensors if you enabled them).
+- In apply mode, it writes only zone SOC, the lower threshold, and
+  grid-charge flags from your entity map. All SOC values are clamped to
+  `min_soc_pct`…`max_soc_pct` and rounded up to the inverter's step. The
+  add-on verifies each write by reading the value back.
+- The add-on never switches loads on or changes other inverter settings.
+- If you have your own automations that change zone SOC, such as weekly
+  balancing, scheduled replanning in apply mode will overwrite them.
+  It is better to leave BMS calibration to the add-on.
+
+---
+
+## Compatibility and limitations
+
+- Inverters with time-of-use (TOU) programs: Deye/Sunsynk and similar.
+  For another TOU inverter, configure the entity templates, number of
+  zones, and SOC step. Inverters controlled through a power setpoint,
+  such as Victron ESS, are not supported.
+- Designed for sites **without grid export**: excess solar is modelled as
+  curtailment.
+- The first outage of a new series finds the battery without an outage
+  reserve. This is intentional: the add-on does not hold a reserve for
+  outages that have not occurred for two weeks.
+- Forecast accuracy improves with history: actual-based correction in
+  the first days, full models after a few weeks, and seasonality after a
+  year.
