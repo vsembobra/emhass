@@ -42,7 +42,7 @@ from emhass.load_quantiles import (
     LoadQuantileBundle,
     pinball_loss,
 )
-from emhass.pv_quantiles import PvGeometry, PvQuantileBundle
+from emhass.pv_quantiles import PvArrays, PvGeometry, PvQuantileBundle
 
 DATA = Path(os.environ.get("EMHASS_SHADOW_DATA", "/data"))
 SHARE = Path(os.environ.get("EMHASS_SHADOW_SHARE", "/share/emhass_shadow"))
@@ -152,39 +152,50 @@ HOUR = pd.Timedelta(hours=1)
 GEOMETRY_TOLERANCE = {"tilt_deg": 3.0, "azimuth_deg": 5.0, "kwp": 0.05}
 
 
-def configured_geometry(site: dict) -> PvGeometry:
-    """The array as the owner's settings (or a reliable learned fit) describe it."""
-    return PvGeometry(
-        float(site["latitude"]),
-        float(site["longitude"]),
-        float(site["panel_tilt_deg"]),
-        float(site["panel_azimuth_deg"]),
-        float(site["panel_kwp"]),
-        estimated_from_data=True,
-    )
+def configured_geometry(site: dict) -> PvGeometry | PvArrays:
+    """The arrays as the owner's settings (or a reliable learned fit) describe them."""
+    return pipeline.site_pv_geometry(site, estimated_from_data=True)
 
 
-def geometry_changed(model: PvGeometry, site: dict) -> bool:
+def _array_list(geometry: PvGeometry | PvArrays) -> list[PvGeometry]:
+    return list(geometry.arrays) if isinstance(geometry, PvArrays) else [geometry]
+
+
+def _array_order(array: PvGeometry) -> tuple[float, float, float]:
+    return (array.azimuth_deg, array.tilt_deg, array.kwp)
+
+
+def geometry_changed(model: PvGeometry | PvArrays, site: dict) -> bool:
     """Whether the panel settings moved away from the geometry a PV model was built on.
 
     The model's features are clear-sky and plane-of-array power of that
     geometry, so a corrected azimuth, tilt or kWp in the settings means
-    nothing until the model is rebuilt on it.
+    nothing until the model is rebuilt on it. Several arrays are compared
+    pairwise in a fixed order, so reordering them changes nothing.
     """
-    configured = configured_geometry(site)
-    turn = abs((configured.azimuth_deg - model.azimuth_deg + 180.0) % 360.0 - 180.0)
-    return (
-        abs(configured.tilt_deg - model.tilt_deg) > GEOMETRY_TOLERANCE["tilt_deg"]
-        or turn > GEOMETRY_TOLERANCE["azimuth_deg"]
-        or abs(configured.kwp - model.kwp) > GEOMETRY_TOLERANCE["kwp"] * max(model.kwp, 0.1)
-    )
+    configured = sorted(_array_list(configured_geometry(site)), key=_array_order)
+    built = sorted(_array_list(model), key=_array_order)
+    if len(configured) != len(built):
+        return True
+    for now, old in zip(configured, built, strict=True):
+        turn = abs((now.azimuth_deg - old.azimuth_deg + 180.0) % 360.0 - 180.0)
+        if (
+            abs(now.tilt_deg - old.tilt_deg) > GEOMETRY_TOLERANCE["tilt_deg"]
+            or turn > GEOMETRY_TOLERANCE["azimuth_deg"]
+            or abs(now.kwp - old.kwp) > GEOMETRY_TOLERANCE["kwp"] * max(old.kwp, 0.1)
+        ):
+            return True
+    return False
 
 
 def pv_geometry_changed(models_dir: Path, site: dict) -> bool:
     """geometry_changed for the saved PV model, read from its metadata only."""
     try:
         meta = json.loads((models_dir / pipeline.PV_MODEL / "bundle.json").read_text("utf-8"))
-        return geometry_changed(PvGeometry(**meta["geometry"]), site)
+        saved = meta.get("arrays") or [meta["geometry"]]
+        arrays = [PvGeometry(**item) for item in saved]
+        model = PvArrays(tuple(arrays)) if len(arrays) > 1 else arrays[0]
+        return geometry_changed(model, site)
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
@@ -547,6 +558,14 @@ def _retrain_pv(audit: pd.DataFrame, site: dict, weather: pd.DataFrame | None = 
     }
 
 
+def _panel_key(site: dict) -> list:
+    """Panel settings as stored in the state; extra arrays are appended only when set."""
+    key = [site.get(k) for k in ("panel_tilt_deg", "panel_azimuth_deg", "panel_kwp")]
+    if site.get("extra_pv_arrays"):
+        key.append(site["extra_pv_arrays"])
+    return key
+
+
 def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     """Retrain both bundles when the configured interval elapsed (or forced).
 
@@ -574,6 +593,8 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
             "panel_kwp": opts.get("panel_kwp", 7.0),
             "panel_tilt_deg": opts.get("panel_tilt_deg", 26.0),
             "panel_azimuth_deg": opts.get("panel_azimuth_deg", 195.0),
+            "extra_pv_arrays": opts.get("extra_pv_arrays") or [],
+            "extra_inverters": opts.get("extra_inverters") or [],
             "max_charge_kw": opts.get("max_charge_kw"),
             "time_zone": opts.get("time_zone"),
             "load_holidays": opts.get("load_holidays", ""),
@@ -587,7 +608,7 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     )
     # Corrected panels in the settings (or a learned geometry autotune now
     # trusts) mean nothing to a model built on the old geometry: right away too.
-    panels = [site.get(k) for k in ("panel_tilt_deg", "panel_azimuth_deg", "panel_kwp")]
+    panels = _panel_key(site)
     upgrade = upgrade or (
         state.get("pv_geometry_tried") != panels and pv_geometry_changed(models_dir, site)
     )
@@ -641,9 +662,7 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     state["pv_model_tried"] = pipeline.PV_MODEL
     # Once per panel setting: a rebuild that could not be promoted is not
     # retried on every run, only on the schedule or the next settings change.
-    state["pv_geometry_tried"] = [
-        site.get(k) for k in ("panel_tilt_deg", "panel_azimuth_deg", "panel_kwp")
-    ]
+    state["pv_geometry_tried"] = _panel_key(site)
     state["models"] = result["models"]
     _save_state(state, model)
     return retrain_status(model)

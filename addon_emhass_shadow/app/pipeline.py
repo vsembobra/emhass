@@ -47,6 +47,7 @@ from emhass.load_quantiles import LoadQuantileBundle
 from emhass.outage_log import OutageEvent, read_events, record_observation_csv
 from emhass.outage_risk import outage_risk_profile
 from emhass.pv_quantiles import (
+    PvArrays,
     PvGeometry,
     PvQuantileBundle,
     clear_sky_power_kw,
@@ -2174,13 +2175,34 @@ def pv_weather_frame(
     )
 
 
-def _site_pv_geometry(opts: dict) -> PvGeometry:
-    return PvGeometry(
+def site_pv_geometry(opts: dict, estimated_from_data: bool = False) -> PvGeometry | PvArrays:
+    """Array 1 from the panel settings plus every extra array of the site."""
+    first = PvGeometry(
         float(opts["latitude"]),
         float(opts["longitude"]),
         float(opts["panel_tilt_deg"]),
         float(opts["panel_azimuth_deg"]),
         float(opts["panel_kwp"]),
+        estimated_from_data=estimated_from_data,
+    )
+    extra = opts.get("extra_pv_arrays") or []
+    if not extra:
+        return first
+    return PvArrays(
+        (
+            first,
+            *(
+                PvGeometry(
+                    first.latitude,
+                    first.longitude,
+                    float(a["tilt_deg"]),
+                    float(a["azimuth_deg"]),
+                    float(a["kwp"]),
+                    estimated_from_data=estimated_from_data,
+                )
+                for a in extra
+            ),
+        )
     )
 
 
@@ -2189,7 +2211,7 @@ def _fallback_pv_forecast(
 ) -> tuple[list, list, list]:
     """Clear-sky derated by cloud cover; zeros when even that is impossible."""
     try:
-        clearsky = clear_sky_power_kw(_site_pv_geometry(opts), starts + HALF_HOUR).to_numpy()
+        clearsky = clear_sky_power_kw(site_pv_geometry(opts), starts + HALF_HOUR).to_numpy()
     except Exception:
         zeros = [0.0] * len(starts)
         return zeros, zeros, zeros

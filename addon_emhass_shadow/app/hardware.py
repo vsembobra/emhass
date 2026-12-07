@@ -289,12 +289,18 @@ def identify(audit: pd.DataFrame, opts: dict, now: datetime | None = None) -> di
         "identified_utc": (now or datetime.now(UTC)).isoformat(),
         "battery": identify_battery(audit, float(opts["capacity_kwh"])),
         "limits": observed_limits(audit),
-        "pv_geometry": identify_geometry(
-            audit,
-            opts["latitude"],
-            opts["longitude"],
-            opts.get("panel_tilt_deg"),
-            opts.get("panel_azimuth_deg"),
+        "pv_geometry": (
+            # One fitted plane cannot describe several arrays, and an extra
+            # inverter's PV is not in the master's measured power.
+            {"skipped": "several arrays or inverters"}
+            if opts.get("extra_pv_arrays") or opts.get("extra_inverters")
+            else identify_geometry(
+                audit,
+                opts["latitude"],
+                opts["longitude"],
+                opts.get("panel_tilt_deg"),
+                opts.get("panel_azimuth_deg"),
+            )
         ),
         "critical_profile_kw": critical_profile(audit, tz),
     }
@@ -379,7 +385,8 @@ def effective_options(opts: dict, hardware: dict | None) -> tuple[dict, list[str
             notes.append(f"лимит {label}а {opts[key]}→{effective[key]} кВт")
             notes_en.append(f"{label_en} limit {opts[key]}→{effective[key]} kW")
     geometry = hardware.get("pv_geometry")
-    if geometry and geometry.get("reliable"):
+    several = opts.get("extra_pv_arrays") or opts.get("extra_inverters")
+    if geometry and geometry.get("reliable") and not several:
         effective["panel_tilt_deg"] = geometry["tilt_deg"]
         effective["panel_azimuth_deg"] = geometry["azimuth_deg"]
         effective["panel_kwp"] = geometry["kwp"]

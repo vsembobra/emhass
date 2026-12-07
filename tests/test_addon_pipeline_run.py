@@ -259,7 +259,7 @@ def test_weather_selection_has_separate_calibration_identity(fake_site, monkeypa
         )
 
     class PvBundle:
-        geometry = pipeline._site_pv_geometry(opts)
+        geometry = pipeline.site_pv_geometry(opts)
 
         def predict(self, frame):
             return pd.DataFrame(
