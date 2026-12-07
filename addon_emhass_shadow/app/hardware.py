@@ -70,7 +70,11 @@ def _column(audit: pd.DataFrame, name: str) -> pd.Series:
 def _recent(audit: pd.DataFrame, days: int) -> pd.DataFrame:
     if audit.empty:
         return audit
-    return audit[audit.index >= audit.index[-1] - pd.Timedelta(days=days)]
+    frame = audit[audit.index >= audit.index[-1] - pd.Timedelta(days=days)]
+    if "load_filter" in frame:
+        # Hours of another inverter set (summed roles changed) are not learned from.
+        frame = frame[frame["load_filter"] != "inverter_set"]
+    return frame
 
 
 def _battery_change(df: pd.DataFrame) -> tuple[pd.Timestamp, float] | None:

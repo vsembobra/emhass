@@ -212,3 +212,19 @@ def test_identify_survives_an_empty_audit(tmp_path):
     hardware.save(tmp_path, result)
     assert hardware.load(tmp_path)["battery"]["status"] in ("insufficient_data", "error")
     assert not hardware.due(tmp_path)
+
+
+def test_rows_of_another_inverter_set_are_not_learned_from():
+    new = _battery_audit()
+    new["critical_load_kw"] = np.where(new.index.hour >= 18, 1.2, 0.3)
+    old = _battery_audit(days=10)
+    old.index = old.index - pd.Timedelta(days=11)
+    old["battery_power_kw_raw_sign"] *= 0.4  # master-only power
+    old["critical_load_kw"] = 0.1
+    old["load_filter"] = "inverter_set"
+    mixed = pd.concat([old, new])
+    assert hardware.identify_battery(mixed, 22.0) == hardware.identify_battery(new, 22.0)
+    assert hardware.observed_limits(mixed) == hardware.observed_limits(new)
+    assert hardware.critical_profile(mixed, UTC) == hardware.critical_profile(new, UTC)
+    unfiltered = mixed.drop(columns="load_filter")
+    assert hardware.observed_limits(unfiltered) != hardware.observed_limits(new)
