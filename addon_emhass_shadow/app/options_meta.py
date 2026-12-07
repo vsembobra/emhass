@@ -69,6 +69,9 @@ DEFAULTS = {
     "priority_mode": "balanced",
     "publish_sensors": False,
     "deferrable_loads": [],
+    "inverter_topology": "single",
+    "extra_inverters": [],
+    "extra_pv_arrays": [],
     "tou_zones": 6,
     "tou_soc_step_pct": 5,
     "tou_grid_charge_entity_template": "",
@@ -96,6 +99,9 @@ VISIBLE = (
     "panel_kwp",
     "open_meteo_model",
     "deferrable_loads",
+    "inverter_topology",
+    "extra_inverters",
+    "extra_pv_arrays",
 )
 
 # key -> metadata. Types: float, int, bool, str, select, time (HH:MM str).
@@ -107,6 +113,34 @@ OPTION_META = {
         "label": "Приборы с гибким временем работы", "label_en": "Appliances with flexible run times",
         "hint": "Для каждого прибора задайте мощность, длительность и допустимое время работы. Аддон рекомендует время включения от солнца; сами приборы не переключает. Пустое окно — любое время суток.",
         "hint_en": "Set each appliance's power, duration and allowed time window. The add-on recommends when to use solar; it does not switch appliances. An empty window allows any time of day.",
+    },
+    "inverter_topology": {
+        "type": "select", "choices": ["single", "parallel", "independent"],
+        "choice_labels": {
+            "single": "Один инвертор",
+            "parallel": "Параллельно (мастер передаёт настройки)",
+            "independent": "Независимо (аддон пишет в каждый)",
+        },
+        "choice_labels_en": {
+            "single": "One inverter",
+            "parallel": "Parallel (the master passes settings on)",
+            "independent": "Independent (the add-on writes to each)",
+        },
+        "label": "Схема инверторов", "label_en": "Inverter topology",
+        "hint": "Один инвертор — как раньше. Параллельно — аддон пишет только в мастер, остальные следуют за ним. Независимо — аддон пишет в каждый, для этого у каждого нужны шаблоны зон. Батарея общая.",
+        "hint_en": "One inverter works as before. Parallel: the add-on writes to the master only and the others follow it. Independent: the add-on writes to each one, which needs zone templates on every inverter. The battery is shared.",
+    },
+    "extra_inverters": {
+        "type": "inverters",
+        "label": "Дополнительные инверторы", "label_en": "Extra inverters",
+        "hint": "Инверторы помимо основного. Для каждого задайте название и датчики; мощности и счётчики суммируются, SOC, статус сети и температура берутся с основного.",
+        "hint_en": "Inverters besides the main one. Set a name and sensors for each; powers and counters are summed, SOC, grid status and temperature come from the main one.",
+    },
+    "extra_pv_arrays": {
+        "type": "arrays",
+        "label": "Дополнительные поля панелей", "label_en": "Extra PV arrays",
+        "hint": "Поля панелей помимо основного: название, мощность (кВтп), наклон и азимут (180 = юг, 90 = восток, 270 = запад).",
+        "hint_en": "PV arrays besides the main one: name, power (kWp), tilt and azimuth (180 = south, 90 = east, 270 = west).",
     },
     "open_meteo_model": {
         "type": "select", "choices": ["auto", "ecmwf", "icon", "gfs"],
@@ -527,6 +561,9 @@ OPTION_GROUPS = [
     {"title": "Солнечные панели", "title_en": "Solar panels", "keys": [
         "panel_kwp", "panel_tilt_deg", "panel_azimuth_deg",
     ]},
+    {"title": "Инверторы и панели", "title_en": "Inverters and panels", "keys": [
+        "inverter_topology", "extra_inverters", "extra_pv_arrays",
+    ]},
     {"title": "Батарея", "title_en": "Battery", "keys": [
         "capacity_kwh", "min_soc_pct", "max_soc_pct",
         "charge_efficiency", "discharge_efficiency",
@@ -598,6 +635,10 @@ def coerce_option(key: str, value, lang: str = "ru"):
     label = meta.get("label_en" if lang == "en" else "label", key)
     if kind == "loads":
         return settings_lists.deferrable_loads(value, lang)
+    if kind == "inverters":
+        return settings_lists.extra_inverters(value, lang)
+    if kind == "arrays":
+        return settings_lists.extra_pv_arrays(value, lang)
     if kind == "bool":
         if isinstance(value, bool):
             return value
@@ -766,7 +807,7 @@ def options_view(
             }
             if key in (effective or {}):
                 item["effective"] = effective[key]
-            for extra in ("unit", "min", "max", "step", "choices"):
+            for extra in ("unit", "min", "max", "step", "choices", "choice_labels", "choice_labels_en"):
                 if extra in meta:
                     item[extra] = meta[extra]
             items.append(item)

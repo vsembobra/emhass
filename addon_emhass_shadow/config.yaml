@@ -40,6 +40,9 @@ options:
   panel_kwp: 7.0
   open_meteo_model: auto
   deferrable_loads: []
+  inverter_topology: single
+  extra_inverters: []
+  extra_pv_arrays: []
 schema:
   apply_mode: bool
   apply_min_interval_hours: int(0,24)?
@@ -59,6 +62,24 @@ schema:
       power_kw: float(0.1,30)
       hours: float(0.5,12)
       window: str?
+  inverter_topology: list(single|parallel|independent)?
+  extra_inverters:
+    - name: str
+      entity_load_power: str?
+      entity_critical_load_power: str?
+      entity_pv_power: str?
+      entity_battery_power: str?
+      entity_grid_power: str?
+      entity_export_counter: str?
+      entity_battery_soc: str?
+      tou_soc_entity_template: str?
+      tou_time_entity_template: str?
+      tou_grid_charge_entity_template: str?
+  extra_pv_arrays:
+    - name: str
+      kwp: float(0.1,100)
+      tilt_deg: float(0,90)
+      azimuth_deg: float(0,360)
   latitude: float(-90,90)?
   longitude: float(-180,180)?
   time_zone: str?
@@ -250,6 +271,15 @@ translations:
       deferrable_loads:
         name: Переносимые нагрузки
         description: "Приборы, которые можно включать в любое время в своём окне: бойлер, стиральная машина, насос. Для каждого: name — название, power_kw — мощность, hours — сколько часов в сутки работать, window — допустимое окно ЧЧ:ММ-ЧЧ:ММ (пусто = весь день). Аддон подберёт время, когда они будут работать на солнце, которое иначе ушло бы в усечение."
+      inverter_topology:
+        name: Схема инверторов
+        description: "single — один инвертор; parallel — несколько инверторов в параллель, аддон пишет только в мастер (ведущий) инвертор, остальные следуют за ним; independent — аддон пишет настройки в каждый инвертор. Батарея общая."
+      extra_inverters:
+        name: Дополнительные инверторы
+        description: "Инверторы помимо основного (Инвертор 1). Для каждого: name — название, entity_* — датчики мощности и счётчика этого инвертора, tou_*_entity_template — шаблоны зон TOU с {n} (нужны для схемы independent). Мощности суммируются; SOC, статус сети и температура берутся с основного."
+      extra_pv_arrays:
+        name: Дополнительные поля панелей
+        description: "Поля панелей помимо основного (Поле 1). Для каждого: name — название, kwp — мощность, tilt_deg — наклон, azimuth_deg — азимут (180 = юг, 90 = восток, 270 = запад)."
       tou_zones:
         name: Число зон TOU
         description: "Сколько программ (зон) времени использования у инвертора. У Deye — 6. Шаблоны сущностей ниже подставляют номер зоны вместо {n}. Поиск — только по кнопке «Автоматический поиск». Пустое поле не назначает сущность; none — отключить."
@@ -426,6 +456,15 @@ translations:
       deferrable_loads:
         name: Flexible loads
         description: "Appliances that may run at any time inside their window: water heater, washer, pump. For each: name, power_kw, hours per day, window HH:MM-HH:MM (empty = all day). The add-on picks the time they run on sun that would otherwise be curtailed."
+      inverter_topology:
+        name: Inverter topology
+        description: "single: one inverter; parallel: several inverters in parallel, the add-on writes to the master inverter only and the others follow it; independent: the add-on writes settings to every inverter. The battery is shared."
+      extra_inverters:
+        name: Extra inverters
+        description: "Inverters besides the main one (Inverter 1). For each: name, entity_* sensors for this inverter's power and counter, tou_*_entity_template zone templates with {n} (required for independent). Powers are summed; SOC, grid status and temperature come from the main inverter."
+      extra_pv_arrays:
+        name: Extra PV arrays
+        description: "PV arrays besides the main one (Array 1). For each: name, kwp power, tilt_deg tilt, azimuth_deg azimuth (180 = south, 90 = east, 270 = west)."
       tou_zones:
         name: TOU zones
         description: "How many time-of-use programs (zones) the inverter has. Deye has 6. The entity templates below substitute the zone number for {n}. Use Automatic search or configure manually. An empty field assigns no entity; none disables it."

@@ -37,6 +37,7 @@ import optimize
 import options_meta
 import pandas as pd
 import policy
+import settings_lists
 import tuner
 import weather_models
 
@@ -2230,6 +2231,7 @@ def update_options(changes: dict, lang: str = "ru") -> dict:
         opts = {**(stored_options() if stored is None else stored), **filtered}
         for key in cleared:
             opts.pop(key, None)
+        settings_lists.check_topology(opts, lang)
         _post_options(opts)
         _write_options(opts)
     return {"saved": filtered, "cleared": cleared, "rejected": rejected}

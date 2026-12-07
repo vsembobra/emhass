@@ -18,7 +18,7 @@ def test_solar_reserve_keeps_the_installation_identity():
     assert config["panel_title"] == "Solar Reserve"
     assert config["slug"] == "emhass_shadow"
     assert config["ingress_port"] == 8099
-    assert len(config["schema"]) == 58
+    assert len(config["schema"]) == 61
     assert repository["url"] == "https://github.com/vsembobra/emhass"
 
 

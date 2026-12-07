@@ -1,0 +1,142 @@
+"""Settings for extra inverters, extra PV arrays and the inverter topology."""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ADDON = Path(__file__).resolve().parent.parent / "addon_emhass_shadow"
+sys.path.insert(0, str(ADDON / "src"))
+sys.path.insert(0, str(ADDON / "app"))
+
+import options_meta  # noqa: E402
+import pipeline  # noqa: E402
+import settings_lists  # noqa: E402
+
+TEMPLATES = {
+    "tou_soc_entity_template": "number.inv_program_{n}_soc",
+    "tou_time_entity_template": "select.inv_program_{n}_time",
+}
+
+
+def test_defaults_are_single_and_empty():
+    assert options_meta.DEFAULTS["inverter_topology"] == "single"
+    assert options_meta.DEFAULTS["extra_inverters"] == []
+    assert options_meta.DEFAULTS["extra_pv_arrays"] == []
+
+
+def test_extra_inverter_rejects_unknown_key_and_bad_entity():
+    with pytest.raises(ValueError):
+        settings_lists.extra_inverters([{"name": "B", "colour": "red"}])
+    with pytest.raises(ValueError):
+        settings_lists.extra_inverters([{"name": "B", "entity_pv_power": "not an entity"}])
+    with pytest.raises(ValueError):
+        settings_lists.extra_inverters([{"name": "B", "tou_soc_entity_template": "number.x_soc"}])
+
+
+def test_extra_inverter_defaults_and_normalises():
+    rows = settings_lists.extra_inverters(
+        [{"name": " B ", "entity_pv_power": "sensor.b_pv", "entity_load_power": "5"}]
+    )
+    assert rows[0]["name"] == "B"
+    assert rows[0]["entity_pv_power"] == "sensor.b_pv"
+    assert rows[0]["entity_load_power"] == "5"
+    assert rows[0]["entity_grid_power"] == ""
+    assert rows[0]["tou_soc_entity_template"] == ""
+
+
+def test_extra_pv_array_ranges():
+    with pytest.raises(ValueError):
+        settings_lists.extra_pv_arrays([{"name": "W", "kwp": 0, "tilt_deg": 30, "azimuth_deg": 270}])
+    with pytest.raises(ValueError):
+        settings_lists.extra_pv_arrays([{"name": "W", "kwp": 4, "tilt_deg": 30, "azimuth_deg": 361}])
+    rows = settings_lists.extra_pv_arrays(
+        [{"name": "West", "kwp": 4, "tilt_deg": 30, "azimuth_deg": 270}]
+    )
+    assert rows == [{"name": "West", "kwp": 4.0, "tilt_deg": 30.0, "azimuth_deg": 270.0}]
+    assert all(isinstance(rows[0][k], float) for k in ("kwp", "tilt_deg", "azimuth_deg"))
+
+
+def test_coerce_option_dispatches_new_types():
+    assert options_meta.coerce_option("extra_inverters", []) == []
+    assert options_meta.coerce_option("extra_pv_arrays", []) == []
+    assert options_meta.coerce_option("inverter_topology", "parallel") == "parallel"
+    with pytest.raises(ValueError):
+        options_meta.coerce_option("inverter_topology", "triple")
+
+
+def test_single_with_extra_inverters_rejected():
+    opts = {"inverter_topology": "single", "extra_inverters": [{"name": "B"}]}
+    with pytest.raises(ValueError):
+        settings_lists.check_topology(opts)
+
+
+def test_parallel_without_extras_rejected():
+    for topology in ("parallel", "independent"):
+        with pytest.raises(ValueError):
+            settings_lists.check_topology({"inverter_topology": topology, "extra_inverters": []})
+
+
+def test_independent_requires_equal_zone_templates():
+    extra = {"name": "B", **TEMPLATES}
+    ok = {"inverter_topology": "independent", "extra_inverters": [extra], **TEMPLATES}
+    settings_lists.check_topology(ok)
+    bad = {**ok, "extra_inverters": [{"name": "B", "tou_time_entity_template": "select.b_{n}"}]}
+    with pytest.raises(ValueError):
+        settings_lists.check_topology(bad)
+    no_master = {"inverter_topology": "independent", "extra_inverters": [extra]}
+    with pytest.raises(ValueError):
+        settings_lists.check_topology(no_master)
+
+
+def test_duplicate_entity_across_inverters_rejected():
+    opts = {
+        "inverter_topology": "parallel",
+        "entity_pv_power": "sensor.pv",
+        "extra_inverters": [{"name": "B", "entity_pv_power": "sensor.pv"}],
+    }
+    with pytest.raises(ValueError):
+        settings_lists.check_topology(opts)
+    opts["extra_inverters"][0]["entity_pv_power"] = "sensor.pv_b"
+    settings_lists.check_topology(opts)
+
+
+def test_duplicate_names_rejected():
+    base = {"inverter_topology": "parallel"}
+    with pytest.raises(ValueError):
+        settings_lists.check_topology({**base, "extra_inverters": [{"name": "Инвертор 1"}]})
+    with pytest.raises(ValueError):
+        settings_lists.check_topology({**base, "extra_inverters": [{"name": "B"}, {"name": "B"}]})
+    arrays = [{"name": "W", "kwp": 1, "tilt_deg": 1, "azimuth_deg": 1}] * 2
+    with pytest.raises(ValueError):
+        settings_lists.check_topology(
+            {**base, "extra_inverters": [{"name": "B"}], "extra_pv_arrays": arrays}
+        )
+
+
+def test_error_language_follows_lang():
+    with pytest.raises(ValueError, match="inverter"):
+        settings_lists.check_topology({"inverter_topology": "parallel"}, lang="en")
+
+
+def test_update_options_runs_topology_check(monkeypatch, tmp_path):
+    (tmp_path / "options.json").write_text(json.dumps({"inverter_topology": "single"}))
+    monkeypatch.setattr(pipeline, "DATA", tmp_path)
+    monkeypatch.setattr(pipeline, "supervisor_options", lambda: None)
+    with pytest.raises(ValueError):
+        pipeline.update_options({"inverter_topology": "parallel"})
+
+
+def test_config_yaml_schema_lists_new_keys():
+    config = yaml.safe_load((ADDON / "config.yaml").read_text())
+    assert isinstance(config["schema"]["extra_inverters"], list)
+    assert isinstance(config["schema"]["extra_inverters"][0], dict)
+    assert isinstance(config["schema"]["extra_pv_arrays"], list)
+    assert isinstance(config["schema"]["extra_pv_arrays"][0], dict)
+    assert config["options"]["inverter_topology"] == "single"
+    assert config["options"]["extra_inverters"] == []
+    for lang in config["translations"].values():
+        for key in ("inverter_topology", "extra_inverters", "extra_pv_arrays"):
+            assert lang["configuration"][key]["name"]

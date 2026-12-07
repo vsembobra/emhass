@@ -51,3 +51,157 @@ def deferrable_loads(value, lang: str = "ru") -> list[dict]:
             item["window"] = window.replace(" ", "")
         result.append(item)
     return result
+
+
+MASTER_INVERTER_NAME = "Инвертор 1"
+INVERTER_ENTITY_KEYS = (
+    "entity_load_power",
+    "entity_critical_load_power",
+    "entity_pv_power",
+    "entity_battery_power",
+    "entity_grid_power",
+    "entity_export_counter",
+    "entity_battery_soc",
+)
+INVERTER_TEMPLATE_KEYS = (
+    "tou_soc_entity_template",
+    "tou_time_entity_template",
+    "tou_grid_charge_entity_template",
+)
+_ZONE_TEMPLATES_REQUIRED = ("tou_soc_entity_template", "tou_time_entity_template")
+
+
+def _is_number(text: str) -> bool:
+    try:
+        return math.isfinite(float(text))
+    except ValueError:
+        return False
+
+
+def _name(row: dict, error: str, lang: str) -> str:
+    name = row.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(error + ("name is required" if lang == "en" else "нужно название"))
+    return name.strip()
+
+
+def extra_inverters(value, lang: str = "ru") -> list[dict]:
+    import options_meta  # lazy: options_meta imports this module
+
+    label = "Extra inverters" if lang == "en" else "Дополнительные инверторы"
+    if not isinstance(value, list):
+        raise ValueError(f"{label}: " + ("expected a list" if lang == "en" else "ожидается список"))
+    allowed = {"name", *INVERTER_ENTITY_KEYS, *INVERTER_TEMPLATE_KEYS}
+    result = []
+    for index, row in enumerate(value, start=1):
+        error = f"{label}, {index}: "
+        if not isinstance(row, dict) or set(row) - allowed:
+            raise ValueError(error + ("invalid fields" if lang == "en" else "некорректные поля"))
+        item = {"name": _name(row, error, lang)}
+        for key in INVERTER_ENTITY_KEYS:
+            raw = row.get(key, "")
+            if raw is None:
+                raw = ""
+            if not isinstance(raw, str):
+                raise ValueError(error + f"{key}: " + ("text expected" if lang == "en" else "нужна строка"))
+            text = raw.strip()
+            if text and not _is_number(text) and not options_meta._ENTITY_RE.match(text):
+                raise ValueError(
+                    error
+                    + f"{key}: «{text}» — "
+                    + (
+                        "expected an entity like sensor.inverter_load_power or a number"
+                        if lang == "en"
+                        else "ожидается сущность вида sensor.inverter_load_power или число"
+                    )
+                )
+            item[key] = text
+        for key in INVERTER_TEMPLATE_KEYS:
+            raw = row.get(key, "")
+            if raw is None:
+                raw = ""
+            if not isinstance(raw, str):
+                raise ValueError(error + f"{key}: " + ("text expected" if lang == "en" else "нужна строка"))
+            text = raw.strip()
+            item[key] = options_meta._zone_template(text, error + key, lang) if text else ""
+        result.append(item)
+    return result
+
+
+def extra_pv_arrays(value, lang: str = "ru") -> list[dict]:
+    label = "Extra PV arrays" if lang == "en" else "Дополнительные поля панелей"
+    if not isinstance(value, list):
+        raise ValueError(f"{label}: " + ("expected a list" if lang == "en" else "ожидается список"))
+    result = []
+    for index, row in enumerate(value, start=1):
+        error = f"{label}, {index}: "
+        if (
+            not isinstance(row, dict)
+            or set(row) != {"name", "kwp", "tilt_deg", "azimuth_deg"}
+        ):
+            raise ValueError(error + ("invalid fields" if lang == "en" else "некорректные поля"))
+        item = {"name": _name(row, error, lang)}
+        for key, low, high in (("kwp", 0.1, 100.0), ("tilt_deg", 0.0, 90.0), ("azimuth_deg", 0.0, 360.0)):
+            try:
+                if isinstance(row[key], bool):
+                    raise ValueError
+                number = float(str(row[key]).replace(",", "."))
+            except (ValueError, TypeError):
+                number = math.nan
+            if not math.isfinite(number) or not low <= number <= high:
+                raise ValueError(error + f"{key}: {low}–{high}")
+            item[key] = number
+        result.append(item)
+    return result
+
+
+def check_topology(opts: dict, lang: str = "ru") -> None:
+    """Cross-field checks of the inverter topology; raises ValueError."""
+    ru = lang != "en"
+    topology = opts.get("inverter_topology", "single")
+    extras = opts.get("extra_inverters") or []
+    arrays = opts.get("extra_pv_arrays") or []
+    if topology == "single" and extras:
+        raise ValueError(
+            "Схема «Один инвертор» не допускает дополнительных инверторов: выберите другую схему или удалите их"
+            if ru
+            else "The single-inverter topology cannot have extra inverters: pick another topology or remove them"
+        )
+    if topology in ("parallel", "independent") and not extras:
+        raise ValueError(
+            "Для параллельной или независимой схемы добавьте хотя бы один дополнительный инвертор"
+            if ru
+            else "Parallel and independent topologies need at least one extra inverter"
+        )
+    inverters = [{**opts, "name": opts.get("inverter_name", MASTER_INVERTER_NAME)}, *extras]
+    if topology == "independent":
+        for inverter in inverters:
+            for key in _ZONE_TEMPLATES_REQUIRED:
+                text = str(inverter.get(key) or "").strip().lower()
+                if not text or text == "none":
+                    raise ValueError(
+                        f"Независимая схема: у инвертора «{inverter['name']}» не задан {key}"
+                        if ru
+                        else f"Independent topology: inverter «{inverter['name']}» has no {key}"
+                    )
+    for key in INVERTER_ENTITY_KEYS:
+        seen = set()
+        for inverter in inverters:
+            text = str(inverter.get(key) or "").strip().lower()
+            if not text or text == "none" or _is_number(text):
+                continue
+            if text in seen:
+                raise ValueError(
+                    f"Сущность {text} указана у двух инверторов ({key})"
+                    if ru
+                    else f"Entity {text} is set on two inverters ({key})"
+                )
+            seen.add(text)
+    for names, what_ru, what_en in (
+        ([i["name"] for i in inverters], "инверторов", "inverter"),
+        ([a.get("name") for a in arrays], "полей панелей", "PV array"),
+    ):
+        if len(set(names)) != len(names):
+            raise ValueError(
+                f"Названия {what_ru} должны быть разными" if ru else f"Duplicate {what_en} names"
+            )
