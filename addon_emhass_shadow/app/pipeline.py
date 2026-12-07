@@ -2073,6 +2073,79 @@ def inverter_state(
     return f"{soc:g}", programs, notes
 
 
+def _read_zones(inverter: dict) -> tuple[list[dict], list[int]]:
+    """Live zone layout of one inverter and the numbers of unreadable zones."""
+    programs, missing = [], []
+    for n, (soc_entity, time_entity) in enumerate(
+        zip(inverter["tou_soc"], inverter["tou_time"], strict=True), start=1
+    ):
+        zone_soc = _state_number(soc_entity)
+        try:
+            start = str(ha_get(f"/api/states/{time_entity}")["state"])
+        except (OSError, KeyError, TypeError):
+            start = ""
+        if zone_soc is None or start in ("", "unavailable", "unknown"):
+            missing.append(n)
+        programs.append({"n": n, "from": start, "soc_pct": zone_soc})
+    return programs, missing
+
+
+def inverter_programs(ent: dict) -> tuple[dict[str, list[dict]], list[str]]:
+    """Every inverter's live zones by name, plus notes (independent topology).
+
+    No stand-ins: an unreadable zone is a note, and zone start times must
+    equal the master's, since the add-on only writes zone SOCs.
+    """
+    by_name: dict[str, list[dict]] = {}
+    notes: list[str] = []
+    for inverter in ent["inverters"]:
+        programs, missing = _read_zones(inverter)
+        by_name[inverter["name"]] = programs
+        if missing:
+            notes.append(f"{inverter['name']}: зоны {missing} недоступны")
+    master = ent["inverters"][0]
+    master_zones = by_name[master["name"]]
+    unreadable = ("", "unavailable", "unknown")
+    for inverter in ent["inverters"][1:]:
+        for mine, theirs in zip(master_zones, by_name[inverter["name"]], strict=True):
+            if mine["from"] in unreadable or theirs["from"] in unreadable:
+                continue
+            a, b = mine["from"][:5], theirs["from"][:5]
+            if a != b:
+                notes.append(f"зона {mine['n']}: {a} у {master['name']}, {b} у {inverter['name']}")
+    return by_name, notes
+
+
+INVERTER_CHECKS = "inverter_checks.json"
+SOC_DIVERGENCE_PP = 3.0
+
+
+def shared_battery_check(ent: dict) -> list[str]:
+    """Warn when the inverters' SOCs keep disagreeing: probably separate batteries."""
+    master = ent["inverters"][0]
+    master_soc = _state_number(master["soc"]) if master["soc"] else None
+    if master_soc is None:
+        return []
+    readable = []
+    for inverter in ent["inverters"][1:]:
+        value = _state_number(inverter["soc"]) if inverter["soc"] else None
+        if value is not None:
+            readable.append(value)
+    if not readable:
+        return []
+    diverging = [v for v in readable if abs(v - master_soc) > SOC_DIVERGENCE_PP]
+    path = DATA / INVERTER_CHECKS
+    try:
+        count = int(data_store.read_json(path)["divergent_runs"])
+    except (OSError, ValueError, KeyError, TypeError):
+        count = 0
+    count = count + 1 if diverging else 0
+    data_store.write_json(path, {"divergent_runs": count})
+    if count < 2:
+        return []
+    return [f"похоже, батареи раздельные: SOC {master_soc:g}% и {v:g}%" for v in diverging]
+
+
 def _last_report_programs(count: int) -> list[dict] | None:
     for path in reversed(data_store.json_paths(DATA / "shadow_reports")):
         try:
@@ -2984,6 +3057,14 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         except Exception:
             floor_warning = f"сущность порога SOC ({floor_entity}) недоступна"
     battery_now, programs, inverter_notes = inverter_state(ent, audit, issue)
+    programs_by_inverter: dict[str, list[dict]] | None = None
+    if ent["topology"] == "independent":
+        programs_by_inverter, extra_notes = inverter_programs(ent)
+        inverter_notes += extra_notes
+    elif ent["topology"] == "parallel":
+        programs_by_inverter = {ent["inverters"][0]["name"]: programs}
+    if ent["topology"] != "single":
+        inverter_notes += shared_battery_check(ent)
     recommend_zone_socs(
         programs, floors, reserve_floors_plan[:HORIZON_HOURS], starts, tz, caps.soc_step_pct
     )
@@ -3629,6 +3710,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             "current_floor_soc": current_floor,
             "delta_pp": delta_pp,
             "programs": programs,
+            **({"programs_by_inverter": programs_by_inverter} if programs_by_inverter else {}),
             "would_raise_zones": would_raise,
             "deferrable": flexible,
             "grid_charge": grid_charge,
