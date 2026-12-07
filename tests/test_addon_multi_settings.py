@@ -140,3 +140,12 @@ def test_config_yaml_schema_lists_new_keys():
     for lang in config["translations"].values():
         for key in ("inverter_topology", "extra_inverters", "extra_pv_arrays"):
             assert lang["configuration"][key]["name"]
+
+
+def test_extra_array_cannot_reuse_master_array_name():
+    opts = {
+        "inverter_topology": "single",
+        "extra_pv_arrays": [{"name": "Поле 1", "kwp": 1, "tilt_deg": 1, "azimuth_deg": 1}],
+    }
+    with pytest.raises(ValueError):
+        settings_lists.check_topology(opts)

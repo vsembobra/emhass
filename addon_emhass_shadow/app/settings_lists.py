@@ -54,6 +54,7 @@ def deferrable_loads(value, lang: str = "ru") -> list[dict]:
 
 
 MASTER_INVERTER_NAME = "Инвертор 1"
+MASTER_ARRAY_NAME = "Поле 1"
 INVERTER_ENTITY_KEYS = (
     "entity_load_power",
     "entity_critical_load_power",
@@ -199,7 +200,7 @@ def check_topology(opts: dict, lang: str = "ru") -> None:
             seen.add(text)
     for names, what_ru, what_en in (
         ([i["name"] for i in inverters], "инверторов", "inverter"),
-        ([a.get("name") for a in arrays], "полей панелей", "PV array"),
+        ([MASTER_ARRAY_NAME, *(a.get("name") for a in arrays)], "полей панелей", "PV array"),
     ):
         if len(set(names)) != len(names):
             raise ValueError(
