@@ -185,6 +185,16 @@ def check_topology(opts: dict, lang: str = "ru") -> None:
                         if ru
                         else f"Independent topology: inverter «{inverter['name']}» has no {key}"
                     )
+        flagged = {
+            str(i.get("tou_grid_charge_entity_template") or "").strip().lower() not in ("", "none")
+            for i in inverters
+        }
+        if len(flagged) > 1:
+            raise ValueError(
+                "в независимом режиме шаблон флага заряда из сети должен быть задан у всех инверторов или ни у одного"
+                if ru
+                else "Independent topology: set the grid-charge flag template on every inverter or on none"
+            )
     for key in INVERTER_ENTITY_KEYS:
         seen = set()
         for inverter in inverters:

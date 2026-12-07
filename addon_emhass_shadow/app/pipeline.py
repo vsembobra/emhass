@@ -1609,20 +1609,6 @@ def readback_ok(entity: str, expected, step_pct: float) -> bool:
         return False
 
 
-def _read_flag(flag: dict, entity: str, opts: dict) -> dict:
-    """The grid-charge item for one inverter's entity: its state, options and target."""
-    item = {k: v for k, v in flag.items() if k not in ("current", "options", "target_state")}
-    item["entity"] = entity
-    try:
-        state = ha_get(f"/api/states/{entity}")
-        item["current"] = str(state["state"])
-        item["options"] = list((state.get("attributes") or {}).get("options") or [])
-    except Exception:
-        item["current"] = None
-    item["target_state"] = adapter.flag_state(item, opts)
-    return item
-
-
 def write_targets(
     ent: dict,
     programs_by_inverter: dict[str, list[dict]],
@@ -1637,7 +1623,8 @@ def write_targets(
     One plan: zone_pct (already clamped) and the flags' desired state are the
     same for every inverter; whether to write is decided from that inverter's
     own current value. Each inverter sets its own grid-charge entity, with its
-    own select options. zone_reserve is given when the write interval holds:
+    own select options (a slave's flag state comes from its zone read).
+    zone_reserve is given when the write interval holds:
     then only lifts to it and the flags that restore it go out. In
     independent mode every message carries the inverter's name.
     """
@@ -1647,9 +1634,17 @@ def write_targets(
         if inverter["name"] not in programs_by_inverter:
             continue
         prefix = f"{inverter['name']}: " if ent["topology"] == "independent" else ""
-        for flag in flags if inverter["tou_grid_charge"] else []:
+        zones = {p["n"]: p for p in programs_by_inverter[inverter["name"]]}
+        for flag in flags:
             entity = inverter["tou_grid_charge"][flag["n"] - 1]
-            item = flag if entity == flag["entity"] else _read_flag(flag, entity, opts)
+            item = flag  # the master's own entity, read with the plan
+            if entity != flag["entity"]:
+                zone = zones[flag["n"]]
+                item = {
+                    **flag, "entity": entity, "current": zone["grid_charge"],
+                    "options": zone["grid_charge_options"],
+                }
+                item["target_state"] = adapter.flag_state(item, opts)
             label = f"заряд из сети, зона {flag['n']}"
             wanted = item["target_state"]
             if wanted is None:
@@ -2193,9 +2188,10 @@ def inverter_state(
     return f"{soc:g}", programs, notes
 
 
-def _read_zones(inverter: dict) -> tuple[list[dict], list[int]]:
-    """Live zone layout of one inverter and the numbers of unreadable zones."""
-    programs, missing = [], []
+def _read_zones(inverter: dict) -> tuple[list[dict], list[int], list[int]]:
+    """Live zone layout of one inverter (with its grid-charge flags, when it
+    has them) and the numbers of zones with an unreadable zone or flag."""
+    programs, missing, flag_missing = [], [], []
     for n, (soc_entity, time_entity) in enumerate(
         zip(inverter["tou_soc"], inverter["tou_time"], strict=True), start=1
     ):
@@ -2206,23 +2202,41 @@ def _read_zones(inverter: dict) -> tuple[list[dict], list[int]]:
             start = ""
         if zone_soc is None or start in ("", "unavailable", "unknown"):
             missing.append(n)
-        programs.append({"n": n, "from": start, "soc_pct": zone_soc})
-    return programs, missing
+        program = {"n": n, "from": start, "soc_pct": zone_soc}
+        if inverter["tou_grid_charge"]:
+            try:
+                state = ha_get(f"/api/states/{inverter['tou_grid_charge'][n - 1]}")
+                program["grid_charge"] = str(state["state"])
+                program["grid_charge_options"] = list((state.get("attributes") or {}).get("options") or [])
+            except (OSError, KeyError, TypeError):
+                program["grid_charge"] = ""
+            if program["grid_charge"] in ("", "unavailable", "unknown"):
+                flag_missing.append(n)
+        programs.append(program)
+    return programs, missing, flag_missing
 
 
 def inverter_programs(ent: dict) -> tuple[dict[str, list[dict]], list[str]]:
     """Every inverter's live zones by name, plus notes (independent topology).
 
-    No stand-ins: an unreadable zone is a note, and zone start times must
-    equal the master's, since the add-on only writes zone SOCs.
+    No stand-ins: an unreadable zone or grid-charge flag is a note, flags
+    must be set on every inverter or none, and zone start times must equal
+    the master's, since the add-on only writes zone SOCs and flags.
     """
     by_name: dict[str, list[dict]] = {}
     notes: list[str] = []
     for inverter in ent["inverters"]:
-        programs, missing = _read_zones(inverter)
+        programs, missing, flag_missing = _read_zones(inverter)
         by_name[inverter["name"]] = programs
         if missing:
             notes.append(f"{inverter['name']}: зоны {missing} недоступны")
+        if len(flag_missing) == 1:
+            notes.append(f"{inverter['name']}: флаг заряда из сети, зона {flag_missing} недоступен")
+        elif flag_missing:
+            notes.append(f"{inverter['name']}: флаг заряда из сети, зоны {flag_missing} недоступны")
+    if len({bool(i["tou_grid_charge"]) for i in ent["inverters"]}) > 1:
+        # The save check forbids it; options edited elsewhere skip that check.
+        notes.append("шаблон флага заряда из сети задан не у всех инверторов")
     master = ent["inverters"][0]
     master_zones = by_name[master["name"]]
     unreadable = ("", "unavailable", "unknown")

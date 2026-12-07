@@ -149,3 +149,22 @@ def test_extra_array_cannot_reuse_master_array_name():
     }
     with pytest.raises(ValueError):
         settings_lists.check_topology(opts)
+
+
+def test_independent_needs_flag_templates_on_all_inverters_or_none():
+    flag = "tou_grid_charge_entity_template"
+    base = {"inverter_topology": "independent", **TEMPLATES}
+    extra = {"name": "B", **TEMPLATES}
+    settings_lists.check_topology({**base, "extra_inverters": [extra]})  # none
+    settings_lists.check_topology(
+        {**base, flag: "switch.a_{n}", "extra_inverters": [{**extra, flag: "switch.b_{n}"}]}
+    )  # all
+    master_only = {**base, flag: "switch.a_{n}", "extra_inverters": [extra]}
+    slave_only = {**base, "extra_inverters": [{**extra, flag: "switch.b_{n}"}]}
+    for opts in (master_only, slave_only):
+        with pytest.raises(ValueError, match="шаблон флага заряда из сети должен быть задан"):
+            settings_lists.check_topology(opts)
+    with pytest.raises(ValueError, match="grid-charge flag template"):
+        settings_lists.check_topology(slave_only, lang="en")
+    # Parallel slaves follow the master: only the master's template matters.
+    settings_lists.check_topology({**master_only, "inverter_topology": "parallel"})

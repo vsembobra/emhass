@@ -196,7 +196,42 @@ def test_independent_flags_use_each_inverters_entity(site):
     assert not report["advisory"]["apply_errors"]
 
 
-def test_inverter_without_flag_entity_gets_no_flag_writes(site):
+def _independent_switches(site, **overrides):
+    for n in range(1, 7):
+        site["states"][f"switch.inverter_program_{n}_charging"] = "on"
+        site["states"][f"switch.i2_program_{n}_charging"] = "on"
+    _setup(site, "independent", tou_grid_charge_entity_template="switch.i2_program_{n}_charging")
+    site["setup"](
+        apply_mode=True,
+        tariff_enabled=True,
+        tariff_cheap_windows="23:00-07:00",
+        tou_grid_charge_entity_template="switch.inverter_program_{n}_charging",
+        **overrides,
+    )
+
+
+@pytest.mark.parametrize("state", ["unavailable", "unknown"])
+def test_unreadable_flag_of_any_inverter_blocks_every_write(site, state):
+    _independent_switches(site)
+    site["states"]["switch.i2_program_3_charging"] = state
+    report = pipeline.run()
+    assert not [e for e in site["events"] if e[0] == "write"]
+    notes = report["data"]["inverter_state_fallback"]
+    assert "Инвертор 2: флаг заряда из сети, зона [3] недоступен" in notes
+    assert any("запись пропущена" in e for e in report["advisory"]["apply_errors"])
+
+
+def test_unreadable_master_flag_blocks_every_write(site):
+    _independent_switches(site)
+    site["states"]["switch.inverter_program_2_charging"] = "unavailable"
+    site["states"]["switch.inverter_program_5_charging"] = "unknown"
+    report = pipeline.run()
+    assert not [e for e in site["events"] if e[0] == "write"]
+    assert "Инвертор 1: флаг заряда из сети, зоны [2, 5] недоступны" in report["data"]["inverter_state_fallback"]
+
+
+def test_flag_template_on_some_inverters_only_blocks_every_write(site):
+    """Options edited outside the add-on's settings page skip the save check."""
     for n in range(1, 7):
         site["states"][f"switch.inverter_program_{n}_charging"] = "on"
     _independent(
@@ -206,8 +241,24 @@ def test_inverter_without_flag_entity_gets_no_flag_writes(site):
         tou_grid_charge_entity_template="switch.inverter_program_{n}_charging",
     )
     report = pipeline.run()
-    assert [e for e in site["events"] if e[0] == "write" and e[1].startswith("switch.inverter_")]
-    assert not [e for e in site["events"] if e[0] == "write" and "charging" in e[1] and ".i2_" in e[1]]
+    assert not [e for e in site["events"] if e[0] == "write"]
+    notes = report["data"]["inverter_state_fallback"]
+    assert "шаблон флага заряда из сети задан не у всех инверторов" in notes
+
+
+def test_lagging_flag_catches_up(site):
+    _independent_switches(site, apply_min_interval_hours=0)
+    pipeline.run()
+    assert _writes(site, "switch.i2_") and _writes(site, "switch.inverter_")
+    assert site["states"]["switch.i2_program_3_charging"] == "off"  # expensive hours
+    site["states"]["switch.i2_program_3_charging"] = "on"  # the slave fell behind
+    site["events"].clear()
+    report = pipeline.run()
+    assert not _writes(site, "switch.inverter_"), report["notification"]
+    assert _writes(site, "switch.i2_") == {"switch.i2_program_3_charging": "turn_off"}
+    assert site["states"]["switch.i2_program_3_charging"] == "off"
+    applied = report["advisory"]["applied"]
+    assert len(applied) == 1 and applied[0].startswith("Инвертор 2: заряд из сети зона 3: off")
     assert not report["advisory"]["apply_errors"]
 
 
