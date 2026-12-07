@@ -928,7 +928,14 @@ def statistics_rows(
                 row["raw_grid_status"], row["grid_quality"] = "up", "recorded_up"
         else:
             row["raw_grid_status"], row["grid_quality"] = "up", "lts_assumed_up"
-        if row.get("load_kw") is None and row.get("pv_measured_kw") is None:
+        # Master's own load/PV parts decide whether statistics exist for the hour;
+        # a missing extra inverter only blanks the summed fields.
+        master_has = [
+            stat(_role_pairs(ent, f)[0][0], "mean") is not None
+            or _plain_number(_role_pairs(ent, f)[0][0]) is not None
+            for f in ("load_kw", "pv_measured_kw")
+        ]
+        if not any(master_has):
             continue  # no statistics for this hour at all
         apply_quality_filters(row, max_charge_kw)
         row["split"] = "statistics"

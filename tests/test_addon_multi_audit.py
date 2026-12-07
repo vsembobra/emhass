@@ -147,3 +147,27 @@ def test_live_pv_sums_inverters_and_none_if_one_missing(monkeypatch):
     del readings["sensor.i2_pv"]
     pv, soc = charts._live(opts)
     assert pv is None and soc == pytest.approx(55.0)
+
+
+def test_statistics_hour_kept_when_only_master_has_stats():
+    ent = _ent()
+    stats = _stats(
+        ent,
+        {
+            "sensor.inverter_load_power": 1000,
+            "sensor.inverter_load_ups_power": 300,
+            "sensor.inverter_pv_power": 2000,
+            "sensor.inverter_battery": 60,
+        },
+    )
+    (row,) = pipeline.statistics_rows(stats, [HOUR], ent, 45.0, 34.0)
+    assert row["load_kw"] is None and row["pv_measured_kw"] is None
+    assert row["load_filter"] == "invalid_target"
+    assert row["soc_mean"] == pytest.approx(0.6)
+    assert row["grid_quality"] == "lts_assumed_up"
+
+
+def test_statistics_hour_dropped_when_master_has_no_load_or_pv_stats():
+    ent = _ent()
+    stats = _stats(ent, {"sensor.i2_load": 500, "sensor.i2_pv": 100, "sensor.inverter_battery": 60})
+    assert pipeline.statistics_rows(stats, [HOUR], ent, 45.0, 34.0) == []
