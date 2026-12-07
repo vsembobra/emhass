@@ -125,6 +125,12 @@ def inverter_set_fingerprint(ent: dict) -> str | None:
     return hashlib.sha1(payload.encode()).hexdigest()[:12]
 
 
+def _role_pairs(ent: dict, field: str) -> list[tuple[str, float]]:
+    """Sensors summed into one audit field (the master's pair when none are listed)."""
+    pairs = ent.get("sum_sensors", {}).get(field)
+    return list(pairs) if pairs else [ent["mean_sensors"][field]]
+
+
 def resolve_entities(opts: dict) -> dict:
     """Entity map: every HA entity id comes from the add-on options.
 
@@ -518,7 +524,17 @@ def pv_sink_limited_mask(audit: pd.DataFrame, max_charge_kw=None) -> pd.Series:
 def build_audit_rows(history, hours, latitude, longitude, ent, max_charge_kw=None):
     means = {}
     constants = {}
+    summed = {}  # field -> parts of several inverters: ("const", kW) or ("mean", samples)
     for field, (entity, scale) in ent["mean_sensors"].items():
+        pairs = _role_pairs(ent, field) if field in ent.get("sum_sensors", {}) else []
+        if len(pairs) > 1:
+            summed[field] = [
+                ("const", manual * sc)
+                if (manual := _plain_number(e)) is not None
+                else ("mean", gauge_samples(history.get(e, []), sc))
+                for e, sc in pairs
+            ]
+            continue
         manual = _plain_number(entity)
         if manual is not None:
             constants[field] = manual * scale
@@ -531,6 +547,7 @@ def build_audit_rows(history, hours, latitude, longitude, ent, max_charge_kw=Non
     }
     grid_series = grid_status_series(history.get(ent["grid_binary"], []))
     history_start = grid_series[0][0] if grid_series else None
+    fingerprint = inverter_set_fingerprint(ent) if "inverters" in ent else None
 
     rows = []
     for hour in hours:
@@ -538,12 +555,17 @@ def build_audit_rows(history, hours, latitude, longitude, ent, max_charge_kw=Non
         for field, samples in means.items():
             row[field] = hourly_mean(samples, hour)
         row.update(constants)
+        for field, parts in summed.items():
+            row[field] = sum_parts(
+                [v if kind == "const" else hourly_mean(v, hour) for kind, v in parts]
+            )
         soc_inside = [v for at, v in soc if hour <= at < hour + timedelta(hours=1)]
         soc_hour = [v for v in soc_inside if v is not None]
         carried_soc = None if soc_inside else _carried(soc, hour)
         row["soc_mean"] = float(np.mean(soc_hour)) if soc_hour else carried_soc
         row["soc_max"] = float(max(soc_hour)) if soc_hour else carried_soc
-        row["export_kwh"] = counter_delta(history.get(ent["export_counter"], []), hour)
+        counters = ent.get("export_counters") or [ent["export_counter"]]
+        row["export_kwh"] = sum_parts([counter_delta(history.get(c, []), hour) for c in counters])
         for field, samples in voltages.items():
             row[field] = hourly_min(samples, hour)
         elevation = solar_elevation(latitude, longitude, hour)
@@ -581,6 +603,8 @@ def build_audit_rows(history, hours, latitude, longitude, ent, max_charge_kw=Non
 
         apply_quality_filters(row, max_charge_kw)
         row["split"] = "live"
+        if fingerprint is not None:
+            row["inverter_set"] = fingerprint
         rows.append(row)
     return rows
 
@@ -871,23 +895,27 @@ def statistics_rows(
         .get_solarposition(midpoints)["apparent_elevation"]
         .to_numpy()
     )
+    fingerprint = inverter_set_fingerprint(ent) if "inverters" in ent else None
     voltage_entity = ent["voltages"].get("grid_min_v")
     has_voltage = bool(voltage_entity and by_entity.get(voltage_entity))
     rows = []
     for current, elevation in zip(hours, elevations, strict=True):
         row = {"start_utc": current.isoformat().replace("+00:00", ".000Z")}
-        for field, (entity, scale) in ent["mean_sensors"].items():
-            manual = _plain_number(entity)
-            if manual is not None:
-                row[field] = manual * scale
-                continue
-            value = stat(entity, "mean")
-            row[field] = None if value is None else value * scale
+        for field in ent["mean_sensors"]:
+            parts = []
+            for entity, scale in _role_pairs(ent, field):
+                manual = _plain_number(entity)
+                if manual is not None:
+                    parts.append(manual * scale)
+                    continue
+                value = stat(entity, "mean")
+                parts.append(None if value is None else value * scale)
+            row[field] = sum_parts(parts)
         soc_mean, soc_max = stat(ent["soc"], "mean"), stat(ent["soc"], "max")
         row["soc_mean"] = None if soc_mean is None else soc_mean / 100.0
         row["soc_max"] = None if soc_max is None else soc_max / 100.0
-        change = stat(ent["export_counter"], "change")
-        row["export_kwh"] = None if change is None else max(0.0, change)
+        changes = [stat(c, "change") for c in ent.get("export_counters") or [ent["export_counter"]]]
+        row["export_kwh"] = sum_parts([None if c is None else max(0.0, c) for c in changes])
         row["solar_elevation_deg"] = float(elevation)
         if has_voltage:
             low = stat(voltage_entity, "min")
@@ -904,6 +932,8 @@ def statistics_rows(
             continue  # no statistics for this hour at all
         apply_quality_filters(row, max_charge_kw)
         row["split"] = "statistics"
+        if fingerprint is not None:
+            row["inverter_set"] = fingerprint
         rows.append(row)
     return rows
 

@@ -131,8 +131,8 @@ def _live(opts: dict) -> tuple[float | None, float | None]:
         except Exception:
             return None
 
-    pv_entity, pv_scale = ent["mean_sensors"]["pv_measured_kw"]
-    return read(pv_entity, pv_scale), read(ent["soc"], 1.0)
+    parts = [read(e, sc) for e, sc in pipeline._role_pairs(ent, "pv_measured_kw")]
+    return pipeline.sum_parts(parts), read(ent["soc"], 1.0)
 
 
 def day_charts(report: dict | None, now: datetime | None = None, live: bool = True) -> dict:
