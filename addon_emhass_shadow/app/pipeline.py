@@ -11,6 +11,7 @@ Inverter writes remain gated by the configured apply_mode.
 
 import bisect
 import csv
+import hashlib
 import json
 import math
 import os
@@ -100,6 +101,30 @@ def _plain_number(value) -> float | None:
     return number if math.isfinite(number) else None
 
 
+SUMMED_FIELDS = (
+    "load_kw",
+    "critical_load_kw",
+    "pv_measured_kw",
+    "battery_power_kw_raw_sign",
+    "grid_power_kw_raw_sign",
+)
+
+
+def sum_parts(values: list) -> float | None:
+    """Sum of per-inverter readings; None when any is missing (never a partial sum)."""
+    if not values or any(v is None for v in values):
+        return None
+    return float(sum(values))
+
+
+def inverter_set_fingerprint(ent: dict) -> str | None:
+    """Identity of the summed sensor set, None for a single inverter."""
+    if len(ent["inverters"]) <= 1:
+        return None
+    payload = json.dumps([ent["sum_sensors"], ent["export_counters"]], sort_keys=True)
+    return hashlib.sha1(payload.encode()).hexdigest()[:12]
+
+
 def resolve_entities(opts: dict) -> dict:
     """Entity map: every HA entity id comes from the add-on options.
 
@@ -107,7 +132,48 @@ def resolve_entities(opts: dict) -> dict:
     so a different naming scheme is one string instead of twelve.
     """
     caps = adapter.caps(opts)
+    zones = range(1, caps.zones + 1)
+    master_tou = bool(opts["tou_soc_entity_template"] and opts["tou_time_entity_template"])
+    inverters = [
+        {
+            "name": opts.get("inverter_name", settings_lists.MASTER_INVERTER_NAME),
+            "soc": opts["entity_battery_soc"],
+            "tou_soc": [opts["tou_soc_entity_template"].format(n=n) for n in zones] if master_tou else [],
+            "tou_time": [opts["tou_time_entity_template"].format(n=n) for n in zones] if master_tou else [],
+            "tou_grid_charge": caps.grid_charge_entities(),
+        }
+    ]
+    sum_sensors = {
+        field: [(opts[MEAN_SENSOR_FIELDS[field][0]], MEAN_SENSOR_FIELDS[field][1])]
+        for field in SUMMED_FIELDS
+    }
+    export_counters = [opts["entity_export_counter"]]
+    for extra in opts.get("extra_inverters") or []:
+        for field in SUMMED_FIELDS:
+            key, scale = MEAN_SENSOR_FIELDS[field]
+            entity = str(extra.get(key) or "").strip()
+            if entity:
+                sum_sensors[field].append((entity, scale))
+        counter = str(extra.get("entity_export_counter") or "").strip()
+        if counter:
+            export_counters.append(counter)
+        soc_tpl = str(extra.get("tou_soc_entity_template") or "")
+        time_tpl = str(extra.get("tou_time_entity_template") or "")
+        charge_tpl = str(extra.get("tou_grid_charge_entity_template") or "")
+        inverters.append(
+            {
+                "name": extra.get("name", ""),
+                "soc": str(extra.get("entity_battery_soc") or "").strip(),
+                "tou_soc": [soc_tpl.format(n=n) for n in zones] if soc_tpl and time_tpl else [],
+                "tou_time": [time_tpl.format(n=n) for n in zones] if soc_tpl and time_tpl else [],
+                "tou_grid_charge": [charge_tpl.format(n=n) for n in zones] if charge_tpl.strip() else [],
+            }
+        )
     return {
+        "topology": opts.get("inverter_topology", "single"),
+        "inverters": inverters,
+        "sum_sensors": sum_sensors,
+        "export_counters": export_counters,
         "mean_sensors": {
             field: (opts[key], scale)
             for field, (key, scale) in MEAN_SENSOR_FIELDS.items()
@@ -560,15 +626,18 @@ def _audit_entities(ent) -> list[str]:
     # Empty option values ("") and manual constants ("20") must never reach
     # the history query: a non-entity filter_entity_id entry makes HA answer
     # 400 Bad Request.
-    return [
+    entities = [
         e
         for e in (
             [e for e, _ in ent["mean_sensors"].values()]
             + list(ent["voltages"].values())
             + [ent["soc"], ent["export_counter"], ent["grid_binary"]]
+            + [e for pairs in ent.get("sum_sensors", {}).values() for e, _ in pairs]
+            + list(ent.get("export_counters", []))
         )
         if str(e or "").strip() and _plain_number(e) is None
     ]
+    return list(dict.fromkeys(entities))
 
 
 def _rows_for_hours(site, ent, hours: list) -> list[dict]:
@@ -2310,6 +2379,24 @@ def validate_entities() -> list[dict]:
         zone_source[specs[-1][0]] = "tou_grid_charge_entity_template"
     specs.append(("Порог SOC (helper)", "SOC floor (helper)", str(ent["floor_input"] or ""), "number", "floor_input_entity"))
     specs.append(("SoH батареи", "Battery SoH", str(opts.get("entity_battery_soh") or ""), "soh", "entity_battery_soh"))
+
+    for inverter, extra in zip(ent["inverters"][1:], opts.get("extra_inverters") or []):
+        name = inverter["name"]
+        for field in SUMMED_FIELDS:
+            entity = str(extra.get(MEAN_SENSOR_FIELDS[field][0]) or "")
+            if entity.strip():
+                specs.append((f"{name}: {ENTITY_CHECK_LABELS[field]}", f"{name}: {ENTITY_CHECK_LABELS_EN[field]}", entity, "number", None))
+        counter = str(extra.get("entity_export_counter") or "")
+        if counter.strip():
+            specs.append((f"{name}: Счётчик экспорта", f"{name}: Export counter", counter, "number", None))
+        if inverter["soc"]:
+            specs.append((f"{name}: SOC батареи", f"{name}: Battery SOC", inverter["soc"], "number", None))
+        for n in range(len(inverter["tou_soc"])):
+            specs.append((f"{name}: Зона {n + 1}: SOC", f"{name}: Zone {n + 1}: SOC", inverter["tou_soc"][n], "number", None))
+            specs.append((f"{name}: Зона {n + 1}: время старта", f"{name}: Zone {n + 1}: start time", inverter["tou_time"][n], "time", None))
+        for n, entity in enumerate(inverter["tou_grid_charge"], start=1):
+            kind = "select" if entity.startswith("select.") else "binary"
+            specs.append((f"{name}: Зона {n}: заряд из сети", f"{name}: Zone {n}: grid charge", entity, kind, None))
 
     try:
         sources = option_sources()
