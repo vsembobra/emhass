@@ -133,3 +133,27 @@ def test_weather_fetch_includes_past_hours(monkeypatch, tmp_path):
     assert "past_hours=48" in seen["url"]
     assert not stale
     assert frame.index[0] < pd.Timestamp(now)
+
+
+def test_history_gap_is_rebuilt_as_nan_hours_not_dropped():
+    # Old audits miss whole days; the model refuses a grid with holes
+    # (shift(24) would count rows, not hours) and the run fell back.
+    audit = _audit()
+    gap = audit.index[50:80]
+    audit = audit.drop(gap)
+    bundle = RecordingBundle()
+
+    out = pipeline.forecast_load(bundle, audit, STARTS_PLAN, ISSUE, _weather())
+
+    assert list(out.index) == list(STARTS_PLAN)
+    _, features1 = bundle.calls[0]
+    assert (features1.index.to_series().diff().dropna() == pd.Timedelta(hours=1)).all()
+    # Missing hours stay missing: lag 24 one day after the gap reads NaN.
+    assert features1.loc[gap + pd.Timedelta(hours=24), "load_lag_24"].isna().all()
+
+
+def test_hour_between_audit_end_and_issue_is_kept_on_grid():
+    audit = _audit().iloc[:-3]  # audit stops 3 h before issue
+    bundle = RecordingBundle()
+    out = pipeline.forecast_load(bundle, audit, STARTS_PLAN, ISSUE, _weather())
+    assert list(out.index) == list(STARTS_PLAN)

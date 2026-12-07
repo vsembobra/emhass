@@ -203,6 +203,8 @@ def test_weather_selection_loads_only_matching_models(fake_site, monkeypatch):
     assert paths == [expected / "load_quantiles_v1", expected / pipeline.PV_MODEL]
     assert report["data"]["weather_model"] == "icon"
     assert report["data"]["models_learning"]
+    assert report["data"]["load_method"] == "fallback"
+    assert report["data"]["load_fallback_reason"].startswith("FileNotFoundError")
 
 
 @pytest.mark.parametrize("model", ["auto", "icon"])
@@ -708,3 +710,46 @@ def test_outage_reserve_is_lifted_between_writes(fake_site):
     assert all(float(s[2]["value"]) > 10 for s in writes)
     # Only the reserve went in early: the next full write keeps its time.
     assert pipeline._last_apply_utc() == first
+
+
+def test_unavailable_zones_plan_from_last_report_and_write_nothing(fake_site):
+    fake_site["setup"](apply_mode=True)
+    pipeline.run()  # leaves a report with the zone layout
+    fake_site["services"].clear()
+    for n in range(1, 7):
+        fake_site["states"][f"time.inverter_program_{n}_time"] = "unavailable"
+        fake_site["states"][f"number.inverter_program_{n}_soc"] = "unavailable"
+
+    report = pipeline.run()  # used to raise ValueError on float("unavailable")
+
+    assert not [s for s in fake_site["services"] if s[1] in ("set_value", "select_option")]
+    assert report["data"]["inverter_state_fallback"]
+    assert any("запись пропущена" in e for e in report["advisory"]["apply_errors"])
+    assert "в инвертор ничего не записано" in report["summary"]
+    assert all(p["from"] != "unavailable" for p in report["advisory"]["programs"])
+
+
+def test_unavailable_soc_uses_recent_audit_value(fake_site, monkeypatch):
+    issue = pd.Timestamp("2026-12-07 10:00", tz="UTC")
+    audit = pd.DataFrame({"soc_mean": [0.40, 0.55]}, index=[issue - pd.Timedelta(hours=2), issue - pd.Timedelta(hours=1)])
+    fake_site["states"]["sensor.inverter_battery"] = "unavailable"
+    ent = pipeline.resolve_entities(pipeline.options())
+    soc, programs, notes = pipeline.inverter_state(ent, audit, issue.to_pydatetime())
+    assert soc == "55" and len(programs) == 6 and notes
+    stale = audit.set_axis(audit.index - pd.Timedelta(hours=5))
+    with pytest.raises(RuntimeError, match="SOC"):
+        pipeline.inverter_state(ent, stale, issue.to_pydatetime())
+
+
+def test_optimizer_and_self_correction_failures_are_reported(fake_site, monkeypatch):
+    def boom(*args, **kwargs):
+        raise ZeroDivisionError("division by zero")
+
+    monkeypatch.setattr(pipeline.optimize, "run_plan", boom)
+    monkeypatch.setattr(pipeline.learning, "self_correct", boom)
+    report = pipeline.run()
+    assert report["advisory"]["optimizer"] is None
+    assert report["data"]["optimizer_error"].startswith("ZeroDivisionError")
+    assert report["data"]["self_learning_error"].startswith("ZeroDivisionError")
+    assert "Оптимизатор завершился ошибкой" in report["summary"]
+    assert "Самокоррекция прогнозов не сработала" in report["summary"]

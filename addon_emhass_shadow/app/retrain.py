@@ -479,10 +479,11 @@ def _retrain_pv(audit: pd.DataFrame, site: dict, weather: pd.DataFrame | None = 
     frame = pipeline.pv_weather_frame(geometry, weather, audit.index, "_previous_day1")
     measured = pd.to_numeric(audit["pv_measured_kw"], errors="coerce")
     # Re-check censoring on every stored row: hours recorded before the
-    # taper/saturation rules existed still say "keep" in pv_filter.
+    # taper/saturation rules existed still say "keep" in pv_filter, and
+    # grid_quality rows were never checked (that filter comes first).
     censored = pipeline.pv_sink_limited_mask(audit, site.get("max_charge_kw"))
     frame["pv_measured_kw"] = measured.where(
-        (audit["pv_filter"] == "keep") & ~censored
+        learning.pv_target_mask(audit) & ~censored
     ).to_numpy()
     # Hours without as-of weather cannot teach the weather->power mapping.
     frame["pv_measured_kw"] = frame["pv_measured_kw"].where(frame["poa_forecast_kw"].notna())

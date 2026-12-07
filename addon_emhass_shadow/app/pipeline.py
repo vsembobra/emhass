@@ -1127,7 +1127,11 @@ def forecast_load(
     grid = audit.reindex(columns=["temp_air_observed_c", "load_kw"]).apply(
         pd.to_numeric, errors="coerce"
     )
-    grid = grid.reindex(grid.index.union(starts_plan))
+    # Complete UTC hourly grid: audit holes (and hours between the last audit
+    # row and issue) become NaN rows, so shift(24) means 24 hours. Without it
+    # the model rejects the grid and the run silently takes the fallback.
+    hours = grid.index.union(starts_plan).tz_convert("UTC")
+    grid = grid.reindex(pd.date_range(hours.min(), hours.max(), freq="h"))
     if weather is not None and "temperature_2m" in weather:
         forecast_temp = pd.to_numeric(weather["temperature_2m"], errors="coerce").reindex(grid.index)
         grid["temp_air_observed_c"] = grid["temp_air_observed_c"].fillna(forecast_temp)
@@ -1818,6 +1822,80 @@ def _plan_vs_fact_note() -> str | None:
     return None
 
 
+SOC_FALLBACK_MAX_AGE = pd.Timedelta(hours=3)
+
+
+def _state_number(entity: str) -> float | None:
+    """A numeric entity state, or None when unavailable/unknown/unreadable."""
+    try:
+        value = float(ha_get(f"/api/states/{entity}")["state"])
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def inverter_state(
+    ent: dict, audit: pd.DataFrame, issue: datetime
+) -> tuple[str, list[dict], list[str]]:
+    """Battery SOC (percent, as a string) and the TOU zone layout.
+
+    An inverter that drops off Wi-Fi reports "unavailable" for every entity
+    at once; float() on it used to abort the whole run, so there was no plan
+    at all. Stand-ins instead: SOC from the audit's last hours, the zone
+    layout from the last report (owners rarely move zone times). Each
+    stand-in adds a note; with any note the run writes nothing.
+    Raises RuntimeError only when no stand-in exists either.
+    """
+    notes: list[str] = []
+    soc = _state_number(ent["soc"])
+    if soc is None:
+        recent = pd.to_numeric(audit.get("soc_mean"), errors="coerce").dropna()
+        recent = recent[recent.index >= pd.Timestamp(issue) - SOC_FALLBACK_MAX_AGE]
+        if recent.empty:
+            raise RuntimeError(f"SOC батареи ({ent['soc']}) недоступен, и в аудите нет свежего значения")
+        soc = float(recent.iloc[-1]) * 100.0
+        notes.append(f"SOC батареи ({ent['soc']}) недоступен — взят из аудита за {recent.index[-1]:%H:%M} UTC")
+    programs = []
+    missing = []
+    for n, (soc_entity, time_entity) in enumerate(
+        zip(ent["tou_soc"], ent["tou_time"], strict=True), start=1
+    ):
+        zone_soc = _state_number(soc_entity)
+        try:
+            start = str(ha_get(f"/api/states/{time_entity}")["state"])
+        except (OSError, KeyError, TypeError):
+            start = ""
+        if zone_soc is None or start in ("", "unavailable", "unknown"):
+            missing.append(n)
+        programs.append({"n": n, "from": start, "soc_pct": zone_soc})
+    if missing:
+        last = _last_report_programs(len(programs))
+        if last is None:
+            raise RuntimeError(f"зоны инвертора {missing} недоступны, и нет прошлого отчёта с их настройками")
+        programs = last
+        notes.append(f"зоны инвертора {missing} недоступны — взяты настройки из прошлого отчёта")
+    return f"{soc:g}", programs, notes
+
+
+def _last_report_programs(count: int) -> list[dict] | None:
+    for path in reversed(data_store.json_paths(DATA / "shadow_reports")):
+        try:
+            programs = data_store.read_json(path)["advisory"]["programs"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if len(programs) == count:
+            return [{"n": p["n"], "from": p["from"], "soc_pct": float(p["soc_pct"])} for p in programs]
+    return None
+
+
+def _failure(exc: BaseException) -> str:
+    """Short, report-safe reason of a degraded step; the traceback goes to the add-on log."""
+    import traceback
+
+    traceback.print_exception(exc)
+    return f"{type(exc).__name__}: {exc}"[:300]
+
+
 def _fallback_load_prediction(audit: pd.DataFrame, starts: pd.DatetimeIndex, tz) -> pd.DataFrame:
     """Persistence forecast for fresh installs before the models exist.
 
@@ -2404,12 +2482,14 @@ def run(notify: str = "always") -> dict:
     except OSError:
         weather, weather_name, weather_stale = None, None, True
     load_method = "model"
+    load_fallback_reason = None
     try:
         load_bundle = LoadQuantileBundle.load(models_dir / "load_quantiles_v1")
         load_prediction = forecast_load(load_bundle, audit, starts_plan, issue, weather)
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError) as exc:
         models_learning = True
         load_method = "fallback"
+        load_fallback_reason = f"{type(exc).__name__}: {exc}"[:300]
         load_prediction = _fallback_load_prediction(audit, starts_plan, tz)
 
     pv_bundle = None
@@ -2460,6 +2540,7 @@ def run(notify: str = "always") -> dict:
     raw_pv = (list(pv_p10), list(pv_p50), list(pv_p90))
     calibrations: dict = {}
     drift: dict = {}
+    self_learning_error = None
     try:
         calibrations, drift = learning.self_correct(
             learning.read_forecast_log(DATA / "forecast_log.jsonl"),
@@ -2479,8 +2560,9 @@ def run(notify: str = "always") -> dict:
         if pv_method == "model":
             c10, c50, c90 = calibrations["pv"].apply(*raw_pv, starts_plan, tz)
             pv_p10, pv_p50, pv_p90 = c10.tolist(), c50.tolist(), c90.tolist()
-    except Exception:
+    except Exception as exc:
         calibrations, drift = {}, {}
+        self_learning_error = _failure(exc)
 
     pv_day = pv_day2 = None
     if weather is not None:
@@ -2636,6 +2718,7 @@ def run(notify: str = "always") -> dict:
                 versions=model_versions,
                 extras={
                     "outage_regime": bool(regime["active"]),
+                    "load_fallback_reason": load_fallback_reason,
                     "critical_kw": round(float(plan.critical_load_kw), 4),
                     "margin_hours": margin_hours,
                     # Already inside reserve_kwh_by_hour; the tuner takes it out
@@ -2663,13 +2746,7 @@ def run(notify: str = "always") -> dict:
             current_floor = float(ha_get(f"/api/states/{floor_entity}")["state"]) / 100.0
         except Exception:
             floor_warning = f"сущность порога SOC ({floor_entity}) недоступна"
-    programs = []
-    for n, (soc_entity, time_entity) in enumerate(
-        zip(ent["tou_soc"], ent["tou_time"], strict=True), start=1
-    ):
-        soc = float(ha_get(f"/api/states/{soc_entity}")["state"])
-        start = ha_get(f"/api/states/{time_entity}")["state"]
-        programs.append({"n": n, "from": start, "soc_pct": soc})
+    battery_now, programs, inverter_notes = inverter_state(ent, audit, issue)
     recommend_zone_socs(
         programs, floors, reserve_floors_plan[:HORIZON_HOURS], starts, tz, caps.soc_step_pct
     )
@@ -2679,8 +2756,6 @@ def run(notify: str = "always") -> dict:
         if p.get("recommended_soc_pct") is not None
         and p["soc_pct"] < p["recommended_soc_pct"]
     ]
-
-    battery_now = ha_get(f"/api/states/{ent['soc']}")["state"]
 
     # BMS calibration: not full for calibration_interval_days -> charge to
     # 100 % in the next night window (the optimizer plans it as a floor at
@@ -2709,6 +2784,7 @@ def run(notify: str = "always") -> dict:
     # the solver matches the real pack. Advisory only — never let it break
     # the daily plan.
     optimizer_plan = None
+    optimizer_error = None
     if opts.get("optimizer_enabled", True):
         try:
             load_p50 = [
@@ -2732,8 +2808,9 @@ def run(notify: str = "always") -> dict:
             )
             if optimizer_plan is not None:
                 optimizer_plan["night_scenario"] = dict(scenario)
-        except Exception:
+        except Exception as exc:
             optimizer_plan = None
+            optimizer_error = _failure(exc)
     if optimizer_plan is not None and calib_zones:
         for target in optimizer_plan["zone_targets"]:
             if target["n"] in calib_zones:
@@ -2827,7 +2904,10 @@ def run(notify: str = "always") -> dict:
     )
     next_apply_utc = last_apply + timedelta(hours=interval_h) if throttled else None
     deferred = 0
-    if opts.get("apply_mode", False):
+    if opts.get("apply_mode", False) and inverter_notes:
+        # Never write zones planned on a stand-in SOC or zone layout.
+        apply_errors.append("запись пропущена: " + "; ".join(inverter_notes))
+    elif opts.get("apply_mode", False):
         for item in grid_charge:
             wanted = item["target_state"]
             if wanted is None:
@@ -3188,8 +3268,18 @@ def run(notify: str = "always") -> dict:
                 "• ⚠️ Почасовой запас заряда по прогнозу не выдержать — "
                 "план с одним минимумом на все часы"
             )
+    elif optimizer_error:
+        summary.append(
+            "• ⚠️ Оптимизатор завершился ошибкой — зоны посчитаны по простому правилу "
+            f"({optimizer_error[:120]})"
+        )
     elif opts.get("optimizer_enabled", True):
         summary.append("• ⚠️ Оптимизатор не нашёл решения — зоны посчитаны по простому правилу")
+    if self_learning_error:
+        summary.append(
+            "• ⚠️ Самокоррекция прогнозов не сработала — прогнозы без поправки "
+            f"({self_learning_error[:120]})"
+        )
     if reserve_shortfall_kwh > 0.05:
         summary.append(
             "• ⚠️ Запас на отключение сети не помещается в батарею: "
@@ -3197,6 +3287,8 @@ def run(notify: str = "always") -> dict:
         )
     if floor_warning:
         summary.append(f"• ⚠️ {floor_warning[0].upper()}{floor_warning[1:]}")
+    for note in inverter_notes:
+        summary.append(f"• ⚠️ {note[0].upper()}{note[1:]} — в инвертор ничего не записано")
     if entity_note is not None:
         summary.append(entity_note)
     if weather_stale and weather_name is not None:
@@ -3222,6 +3314,11 @@ def run(notify: str = "always") -> dict:
             "weather_model": model,
             "weather_stale": weather_stale,
             "models_learning": models_learning,
+            "load_method": load_method,
+            "load_fallback_reason": load_fallback_reason,
+            "optimizer_error": optimizer_error,
+            "inverter_state_fallback": inverter_notes,
+            "self_learning_error": self_learning_error,
             "battery_soh": round(soh, 4),
             "battery_soh_source": soh_source,
             "entity_checks": entity_checks,

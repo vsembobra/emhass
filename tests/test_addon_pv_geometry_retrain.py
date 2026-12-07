@@ -110,3 +110,28 @@ def test_unchanged_settings_keep_the_model_geometry(monkeypatch, tmp_path):
     monkeypatch.setattr(retrain, "_try_load", lambda loader, path: _Champion())
     result = retrain._retrain_pv(audit, {**SITE, "panel_azimuth_deg": 210.0}, weather)
     assert result["status"] == "kept" and "geometry_changed" not in result
+
+
+def test_outage_hours_with_a_sink_teach_the_pv_model(monkeypatch, tmp_path):
+    # Outage / low-voltage hours were all dropped from PV training, about
+    # half the daylight history on outage-heavy sites. Off-grid the hybrid
+    # still feeds the house and the battery, so PV is a true target unless
+    # the sink ran out (battery full / taper / saturation).
+    monkeypatch.setattr(retrain, "MODELS", tmp_path)
+    audit, weather = _frame()
+    audit["pv_filter"] = ["keep", "grid_quality", "grid_quality", "grid_quality",
+                          "possible_curtailment", "keep"]
+    audit.loc[audit.index[3], "soc_mean"] = 0.97  # outage with a full battery
+    monkeypatch.setattr(retrain, "_try_load", lambda loader, path: None)
+    captured = {}
+
+    def fake_fit(frame, geometry, **kwargs):
+        captured["target"] = frame["pv_measured_kw"].tolist()
+        raise RuntimeError("stop after capture")
+
+    monkeypatch.setattr(retrain.PvQuantileBundle, "fit", fake_fit)
+    with pytest.raises(RuntimeError, match="stop after capture"):
+        retrain._retrain_pv(audit, SITE, weather)
+    target = captured["target"]
+    assert target[:3] == [1.0, 2.0, 3.0] and target[5] == 1.0
+    assert pd.isna(target[3]) and pd.isna(target[4])

@@ -185,6 +185,22 @@ def whole_house_on_backup(audit: pd.DataFrame) -> bool:
     return float((critical[normal] / load[normal]).median()) >= WHOLE_HOUSE_RATIO
 
 
+def pv_target_mask(audit: pd.DataFrame) -> pd.Series:
+    """Hours usable as PV targets (training, metrics, correction).
+
+    Clean hours, plus outage / low-voltage / unknown-grid hours whose PV was
+    not sink-limited: off-grid the hybrid still feeds the house and the
+    battery, so measured PV is the array's output. Dropping them (as before)
+    threw away about half the daylight history on outage-heavy sites and
+    cost ~20 % MAE in a walk-forward backtest.
+    """
+    if "pv_filter" not in audit:
+        return pd.Series(False, index=audit.index)
+    limited = audit.get("possible_pv_curtailment", pd.Series(False, index=audit.index))
+    limited = limited.astype("boolean").fillna(False).astype(bool)
+    return (audit["pv_filter"] == "keep") | ((audit["pv_filter"] == "grid_quality") & ~limited)
+
+
 def load_target_mask(audit: pd.DataFrame) -> pd.Series:
     """Hours usable as load-model targets (training, metrics, correction).
 
@@ -214,7 +230,7 @@ def actual_series(audit: pd.DataFrame, target: str) -> pd.Series:
         return pd.Series(dtype=float)
     daylight = pd.to_numeric(audit["solar_elevation_deg"], errors="coerce") > 10
     return pd.to_numeric(audit["pv_measured_kw"], errors="coerce").where(
-        (audit["pv_filter"] == "keep") & daylight
+        pv_target_mask(audit) & daylight
     )
 
 
