@@ -1947,6 +1947,11 @@ def _hardware_note(configured: dict, learned: dict | None, applied: list[str]) -
             f"панели {geometry['kwp']:.1f} кВтп, наклон {geometry['tilt_deg']:.0f}°, "
             f"азимут {geometry['azimuth_deg']:.0f}°"
         )
+    elif geometry and geometry.get("skipped"):
+        facts.append(
+            "ориентация панелей берётся из настроек: "
+            "по сумме нескольких полей или инверторов её нельзя оценить"
+        )
     elif geometry:
         facts.append(f"ориентация панелей пока не определена ({geometry.get('reason')})")
     limits = learned.get("limits") or {}

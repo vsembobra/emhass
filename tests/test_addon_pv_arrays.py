@@ -210,3 +210,10 @@ def test_geometry_estimation_skipped_for_several_arrays():
         learned,
     )
     assert effective["panel_kwp"] == 4.0 and effective["panel_tilt_deg"] == 25.0
+
+
+def test_hardware_note_explains_skipped_geometry():
+    learned = {"pv_geometry": {"skipped": "several arrays or inverters"}}
+    line = pipeline._hardware_note({"capacity_kwh": 10}, learned, [])
+    assert "берётся из настроек" in line
+    assert "None" not in line
