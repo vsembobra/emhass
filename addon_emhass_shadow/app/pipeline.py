@@ -626,18 +626,25 @@ def _audit_entities(ent) -> list[str]:
     # Empty option values ("") and manual constants ("20") must never reach
     # the history query: a non-entity filter_entity_id entry makes HA answer
     # 400 Bad Request.
+    def usable(e) -> bool:
+        return bool(str(e or "").strip()) and _plain_number(e) is None
+
     entities = [
         e
         for e in (
             [e for e, _ in ent["mean_sensors"].values()]
             + list(ent["voltages"].values())
             + [ent["soc"], ent["export_counter"], ent["grid_binary"]]
-            + [e for pairs in ent.get("sum_sensors", {}).values() for e, _ in pairs]
-            + list(ent.get("export_counters", []))
         )
-        if str(e or "").strip() and _plain_number(e) is None
+        if usable(e)
     ]
-    return list(dict.fromkeys(entities))
+    # Several inverters: their summed sensors and counters, each listed once.
+    extra = [e for pairs in ent.get("sum_sensors", {}).values() for e, _ in pairs]
+    extra += list(ent.get("export_counters", []))
+    for e in extra:
+        if usable(e) and e not in entities:
+            entities.append(e)
+    return entities
 
 
 def _rows_for_hours(site, ent, hours: list) -> list[dict]:

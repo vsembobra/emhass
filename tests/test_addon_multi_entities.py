@@ -95,3 +95,35 @@ def test_validate_entities_lists_extra_inverter_rows(monkeypatch):
     assert pv and pv[0]["status"] == "ok"
     batt = [r for label, r in rows.items() if label.startswith("Инвертор 2: ") and r["entity"] == "sensor.i2_batt"]
     assert batt and batt[0]["status"] == "missing" and batt[0]["key"] is None
+
+
+def _legacy_audit(ent) -> list[str]:
+    """The 0.21.1 implementation, verbatim."""
+    return [
+        e
+        for e in (
+            [e for e, _ in ent["mean_sensors"].values()]
+            + list(ent["voltages"].values())
+            + [ent["soc"], ent["export_counter"], ent["grid_binary"]]
+        )
+        if str(e or "").strip() and pipeline._plain_number(e) is None
+    ]
+
+
+def test_audit_entities_single_identical_to_legacy_with_duplicates():
+    opts = default_options()
+    opts["entity_critical_load_power"] = opts["entity_load_power"]  # shared on purpose
+    ent = pipeline.resolve_entities(opts)
+    result = pipeline._audit_entities(ent)
+    assert result == _legacy_audit(ent)
+    assert result.count("sensor.inverter_load_power") == 2
+
+
+def test_audit_entities_multi_adds_extras_once_and_skips_constants():
+    ent = pipeline.resolve_entities(multi_options())
+    result = pipeline._audit_entities(ent)
+    assert result[: len(_legacy_audit(ent))] == _legacy_audit(ent)
+    for entity in ("sensor.i2_load", "sensor.i2_pv", "sensor.i2_batt", "sensor.i2_export"):
+        assert result.count(entity) == 1
+    assert "0" not in result
+    assert result.count("sensor.inverter_pv_power") == 1
