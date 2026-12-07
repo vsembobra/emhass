@@ -90,10 +90,43 @@ class PvGeometry:
             raise ValueError("kwp must be positive")
 
 
-def clear_sky_power_kw(geometry: PvGeometry, times: pd.DatetimeIndex) -> pd.Series:
+@dataclass(frozen=True)
+class PvArrays:
+    """Several differently oriented planes at one site; power is summed over them."""
+
+    arrays: tuple[PvGeometry, ...]
+
+    def __post_init__(self) -> None:
+        if len(self.arrays) < 2:
+            raise ValueError("PvArrays needs at least 2 arrays")
+        first = self.arrays[0]
+        if any((a.latitude, a.longitude) != (first.latitude, first.longitude) for a in self.arrays):
+            raise ValueError("all arrays must share latitude/longitude")
+
+    @property
+    def latitude(self) -> float:
+        return self.arrays[0].latitude
+
+    @property
+    def longitude(self) -> float:
+        return self.arrays[0].longitude
+
+    @property
+    def kwp(self) -> float:
+        return sum(a.kwp for a in self.arrays)
+
+    @property
+    def estimated_from_data(self) -> bool:
+        return all(a.estimated_from_data for a in self.arrays)
+
+
+def clear_sky_power_kw(geometry: PvGeometry | PvArrays, times: pd.DatetimeIndex) -> pd.Series:
     """Clear-sky array power (kW) via Ineichen + Hay-Davies + PVWatts at 25 °C."""
     if times.tz is None:
         raise ValueError("times must be timezone-aware")
+    if isinstance(geometry, PvArrays):
+        total = sum(clear_sky_power_kw(a, times) for a in geometry.arrays)
+        return pd.Series(total, index=times, name="clearsky_kw")
     location = pvlib.location.Location(geometry.latitude, geometry.longitude)
     position = location.get_solarposition(times)
     clearsky = location.get_clearsky(times, model="ineichen")
@@ -113,13 +146,16 @@ def clear_sky_power_kw(geometry: PvGeometry, times: pd.DatetimeIndex) -> pd.Seri
 
 
 def plane_power_kw(
-    geometry: PvGeometry,
+    geometry: PvGeometry | PvArrays,
     times: pd.DatetimeIndex,
     ghi_wm2: pd.Series,
     dni_wm2: pd.Series,
     dhi_wm2: pd.Series,
 ) -> pd.Series:
     """Physical power (kW) from irradiance forecasts (e.g. ``*_previous_day1``)."""
+    if isinstance(geometry, PvArrays):
+        total = sum(plane_power_kw(a, times, ghi_wm2, dni_wm2, dhi_wm2) for a in geometry.arrays)
+        return pd.Series(total, index=times, name="poa_kw")
     location = pvlib.location.Location(geometry.latitude, geometry.longitude)
     position = location.get_solarposition(times)
     poa = pvlib.irradiance.get_total_irradiance(
@@ -192,7 +228,7 @@ def estimate_geometry(
 class PvQuantileBundle:
     """Fitted ratio quantiles plus geometry and calibration metadata."""
 
-    geometry: PvGeometry
+    geometry: PvGeometry | PvArrays
     ratio_max: float
     min_clearsky_kw: float
     boosters: dict = field(repr=False)  # LGBMRegressor after fit, Booster after load
@@ -222,7 +258,7 @@ class PvQuantileBundle:
     def fit(
         cls,
         frame: pd.DataFrame,
-        geometry: PvGeometry,
+        geometry: PvGeometry | PvArrays,
         *,
         ratio_max: float = 1.2,
         min_clearsky_kw: float = 0.1,
@@ -307,7 +343,9 @@ class PvQuantileBundle:
         metadata = {
             "model_version": self.model_version,
             "lightgbm_version": self.lightgbm_version,
-            "geometry": asdict(self.geometry),
+            "geometry": asdict(
+                self.geometry.arrays[0] if isinstance(self.geometry, PvArrays) else self.geometry
+            ),
             "ratio_max": self.ratio_max,
             "min_clearsky_kw": self.min_clearsky_kw,
             "excluded_rows": self.excluded_rows,
@@ -318,6 +356,8 @@ class PvQuantileBundle:
             "calibrated_until": self.calibrated_until,
             "saved_at_utc": datetime.now(UTC).isoformat(),
         }
+        if isinstance(self.geometry, PvArrays):
+            metadata["arrays"] = [asdict(a) for a in self.geometry.arrays]
         (directory / "bundle.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
     @classmethod
@@ -327,8 +367,14 @@ class PvQuantileBundle:
         metadata = json.loads((directory / "bundle.json").read_text(encoding="utf-8"))
         if metadata["model_version"] != MODEL_VERSION:
             raise ValueError(f"unsupported model version {metadata['model_version']!r}")
+        arrays = metadata.get("arrays") or []
+        geometry = (
+            PvArrays(tuple(PvGeometry(**a) for a in arrays))
+            if len(arrays) >= 2
+            else PvGeometry(**metadata["geometry"])
+        )
         bundle = cls(
-            geometry=PvGeometry(**metadata["geometry"]),
+            geometry=geometry,
             ratio_max=metadata["ratio_max"],
             min_clearsky_kw=metadata["min_clearsky_kw"],
             boosters={
