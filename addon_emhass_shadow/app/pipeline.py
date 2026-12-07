@@ -736,14 +736,8 @@ def backfill_audit(site, ent, days: float) -> int:
     return _prepend_rows(audit, rows)
 
 
-def _prepend_rows(audit: pd.DataFrame, rows: list[dict]) -> int:
-    """Merge older rows into the audit file (existing hours win)."""
-    if not rows:
-        return 0
-    prepended = pd.DataFrame(rows)
-    prepended["start_utc"] = pd.to_datetime(prepended["start_utc"], utc=True)
-    combined = pd.concat([prepended.set_index("start_utc"), audit]).sort_index()
-    combined = combined[~combined.index.duplicated(keep="last")]
+def _write_audit(combined: pd.DataFrame) -> None:
+    """Write the whole audit file, one JSON object per hour."""
     data_store.write_text(DATA / "hourly_audit.jsonl",
         "".join(
             json.dumps(
@@ -756,6 +750,17 @@ def _prepend_rows(audit: pd.DataFrame, rows: list[dict]) -> int:
             for at, row in combined.iterrows()
         ),
     )
+
+
+def _prepend_rows(audit: pd.DataFrame, rows: list[dict]) -> int:
+    """Merge older rows into the audit file (existing hours win)."""
+    if not rows:
+        return 0
+    prepended = pd.DataFrame(rows)
+    prepended["start_utc"] = pd.to_datetime(prepended["start_utc"], utc=True)
+    combined = pd.concat([prepended.set_index("start_utc"), audit]).sort_index()
+    combined = combined[~combined.index.duplicated(keep="last")]
+    _write_audit(combined)
     return len(rows)
 
 
@@ -979,6 +984,82 @@ def backfill_statistics(site, ent, days: float) -> int:
         )
         cursor = chunk_end
     return _prepend_rows(audit, rows)
+
+
+# Result of the last inverter-set rebuild in this process (None: none yet).
+INVERTER_SET_REFRESH: dict | None = None
+
+
+def _has_target_values(row: dict) -> bool:
+    return any(pd.notna(row.get(f)) for f in ("load_kw", "pv_measured_kw"))
+
+
+def refresh_inverter_set(site, ent, statistics_days: float, recorder_days: float = 14) -> dict:
+    """Rebuild audit hours stamped with another inverter set.
+
+    The one place where existing hours are overwritten: hours whose
+    `inverter_set` differs from the current fingerprint (a missing field is
+    the master-only set) are re-derived from the recorder, then from
+    long-term statistics. Hours that cannot be rebuilt keep their values but
+    are excluded from load/PV training ("inverter_set"); SOC, grid and
+    outage fields stay usable. Returns changed/rebuilt_rows/excluded_rows.
+    """
+    global INVERTER_SET_REFRESH
+    result = {"changed": False, "rebuilt_rows": 0, "excluded_rows": 0}
+    audit = _read_audit()
+    target = inverter_set_fingerprint(ent)
+    if "inverter_set" in audit:
+        stamped = [None if pd.isna(v) else v for v in audit["inverter_set"]]
+    else:
+        stamped = [None] * len(audit)
+    stale = [at for at, value in zip(audit.index, stamped, strict=True) if value != target]
+    if not stale:
+        return result
+    now_hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    recorder_from = now_hour - timedelta(days=recorder_days)
+    statistics_from = now_hour - timedelta(days=statistics_days)
+    fresh: dict[pd.Timestamp, dict] = {}
+    recorder_hours = [h for h in stale if h >= recorder_from]
+    for row in _rows_for_hours(site, ent, recorder_hours):
+        if _has_target_values(row):
+            fresh[pd.Timestamp(row["start_utc"])] = row
+    remaining = [h for h in stale if h not in fresh and h >= statistics_from]
+    if remaining:
+        ids = _audit_entities(ent)
+        cursor = remaining[0]
+        while cursor <= remaining[-1]:
+            chunk_end = cursor + timedelta(days=STATISTICS_CHUNK_DAYS)
+            hours = [h for h in remaining if cursor <= h < chunk_end]
+            if hours:
+                stats = fetch_statistics(hours[0], hours[-1] + timedelta(hours=1), ids)
+                for row in statistics_rows(
+                    stats,
+                    [h.to_pydatetime() for h in hours],
+                    ent,
+                    site["latitude"],
+                    site["longitude"],
+                    site.get("max_charge_kw"),
+                ):
+                    if _has_target_values(row):
+                        fresh[pd.Timestamp(row["start_utc"])] = row
+            cursor = chunk_end
+    excluded = [h for h in stale if h not in fresh]
+    kept = audit.copy()
+    for column in ("load_filter", "pv_filter", "inverter_set"):
+        if column not in kept:
+            kept[column] = None
+        kept[column] = kept[column].astype(object)
+    kept.loc[excluded, ["load_filter", "pv_filter"]] = "inverter_set"
+    kept.loc[excluded, "inverter_set"] = target  # None: field dropped on write
+    kept = kept.drop(index=list(fresh))
+    if fresh:
+        rebuilt = pd.DataFrame(list(fresh.values()))
+        rebuilt["start_utc"] = pd.to_datetime(rebuilt["start_utc"], utc=True, format="mixed")
+        kept = pd.concat([kept, rebuilt.set_index("start_utc")]).sort_index()
+    _write_audit(kept)
+    result = {"changed": True, "rebuilt_rows": len(fresh), "excluded_rows": len(excluded)}
+    INVERTER_SET_REFRESH = result
+    return result
 
 
 def bootstrap(opts: dict) -> dict:
@@ -3441,6 +3522,7 @@ def run(notify: str = "always") -> dict:
             "interval_hours": interval_h,
         },
         "data": {
+            **({"inverter_set_refresh": INVERTER_SET_REFRESH} if INVERTER_SET_REFRESH else {}),
             "audit_rows_appended": appended,
             "audit_through": audit.index[-1].isoformat(),
             "grid_transitions_recorded": new_transitions,

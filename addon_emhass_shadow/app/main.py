@@ -63,6 +63,26 @@ def _report_retrain_problems(status: dict) -> None:
         pipeline.notify_problem("retrain", "", None)
 
 
+def _refresh_inverter_set() -> bool:
+    """Rebuild audit hours of another inverter set; True when any changed."""
+    opts = pipeline.options()
+    site = {
+        "latitude": opts["latitude"],
+        "longitude": opts["longitude"],
+        "time_zone": opts["time_zone"],
+        "max_charge_kw": opts.get("max_charge_kw"),
+    }
+    result = pipeline.refresh_inverter_set(
+        site,
+        pipeline.resolve_entities(opts),
+        float(opts.get("history_statistics_days", 365)),
+        float(opts.get("history_backfill_days", 14)),
+    )
+    if result["changed"]:
+        STATE["inverter_set_refresh"] = result
+    return result["changed"]
+
+
 def run_pipeline(retrain_first: bool = True, notify: str = "always") -> None:
     """One planning run. notify: "always" (daily, manual, grid change) or
     "changes" (routine replans: notify only when something was written)."""
@@ -88,7 +108,20 @@ def run_pipeline(retrain_first: bool = True, notify: str = "always") -> None:
                 _report_retrain_problems(retrain.retrain_if_due(force=True))
             except Exception:
                 STATE["last_error"] = traceback.format_exc(limit=5)
-        if retrain_first:
+        set_changed = False
+        if data_store.exists(DATA / "hourly_audit.jsonl"):
+            try:
+                set_changed = _refresh_inverter_set()
+            except Exception as error:
+                # A history rebuild must never block the plan.
+                STATE["inverter_set_refresh"] = {"error": str(error)[:200]}
+        if set_changed:
+            # History now matches the new inverter set: retrain on it at once.
+            try:
+                _report_retrain_problems(retrain.retrain_if_due(force=True))
+            except Exception:
+                pass
+        elif retrain_first:
             try:
                 _report_retrain_problems(retrain.retrain_if_due())
             except Exception:

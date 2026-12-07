@@ -171,3 +171,214 @@ def test_statistics_hour_dropped_when_master_has_no_load_or_pv_stats():
     ent = _ent()
     stats = _stats(ent, {"sensor.i2_load": 500, "sensor.i2_pv": 100, "sensor.inverter_battery": 60})
     assert pipeline.statistics_rows(stats, [HOUR], ent, 45.0, 34.0) == []
+
+
+# -- the inverter set changes: history is rebuilt or excluded ----------------
+
+import json  # noqa: E402
+
+import learning  # noqa: E402
+import pandas as pd  # noqa: E402
+
+SITE = {"latitude": 45.0, "longitude": 34.0, "time_zone": "UTC", "max_charge_kw": None}
+
+
+def _now_hour():
+    return datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+
+
+def _old_row(hour, **extra):
+    row = {
+        "start_utc": hour.isoformat().replace("+00:00", ".000Z"),
+        "load_kw": 1.0,
+        "pv_measured_kw": 0.5,
+        "load_filter": "keep",
+        "pv_filter": "keep",
+        "soc_mean": 0.55,
+        "raw_grid_status": "outage",
+        "grid_quality": "recorded_outage",
+    }
+    row.update(extra)
+    return row
+
+
+def _write_audit(path, rows):
+    pipeline.data_store.write_text(path, "".join(json.dumps(r) + "\n" for r in rows))
+
+
+@pytest.fixture
+def audit_dir(monkeypatch, tmp_path):
+    monkeypatch.setattr(pipeline, "DATA", tmp_path)
+    monkeypatch.setattr(pipeline, "INVERTER_SET_REFRESH", None, raising=False)
+    return tmp_path
+
+
+def _fake_recorder(monkeypatch, values):
+    def fetch(start, end, entities):
+        stamp = (start - timedelta(minutes=1)).isoformat()
+        return {
+            e: [{"entity_id": e, "state": str(values[e]), "last_changed": stamp}]
+            for e in entities
+            if e in values
+        }
+
+    monkeypatch.setattr(pipeline, "fetch_history", fetch)
+
+
+BOTH = {
+    "sensor.inverter_load_power": 1000,
+    "sensor.i2_load": 500,
+    "sensor.inverter_pv_power": 2000,
+    "sensor.i2_pv": 1000,
+}
+
+
+def test_unchanged_set_is_noop(audit_dir, monkeypatch):
+    ent = pipeline.resolve_entities(multi_options())
+    fp = pipeline.inverter_set_fingerprint(ent)
+    path = audit_dir / "hourly_audit.jsonl"
+    _write_audit(path, [_old_row(_now_hour() - timedelta(hours=3), inverter_set=fp)])
+    before = pipeline.data_store.read_text(path)
+    monkeypatch.setattr(pipeline, "fetch_history", lambda *a: pytest.fail("no fetch"))
+    result = pipeline.refresh_inverter_set(SITE, ent, 365)
+    assert result == {"changed": False, "rebuilt_rows": 0, "excluded_rows": 0}
+    assert pipeline.data_store.read_text(path) == before
+    assert pipeline.INVERTER_SET_REFRESH is None
+
+
+def test_single_audit_without_field_is_noop_for_single(audit_dir):
+    ent = pipeline.resolve_entities(default_options())
+    path = audit_dir / "hourly_audit.jsonl"
+    _write_audit(path, [_old_row(_now_hour() - timedelta(hours=3))])
+    assert pipeline.refresh_inverter_set(SITE, ent, 365)["changed"] is False
+
+
+def test_added_inverter_rebuilds_recorder_hours(audit_dir, monkeypatch):
+    ent = pipeline.resolve_entities(multi_options())
+    fp = pipeline.inverter_set_fingerprint(ent)
+    hour = _now_hour() - timedelta(hours=5)
+    path = audit_dir / "hourly_audit.jsonl"
+    _write_audit(path, [_old_row(hour + timedelta(hours=i)) for i in range(2)])
+    _fake_recorder(monkeypatch, BOTH)
+    result = pipeline.refresh_inverter_set(SITE, ent, 365)
+    assert result == {"changed": True, "rebuilt_rows": 2, "excluded_rows": 0}
+    audit = pipeline._read_audit()
+    assert len(audit) == 2
+    assert audit["load_kw"].tolist() == pytest.approx([1.5, 1.5])
+    assert audit["pv_measured_kw"].tolist() == pytest.approx([3.0, 3.0])
+    assert set(audit["inverter_set"]) == {fp}
+    assert pipeline.INVERTER_SET_REFRESH == result
+    # a second call finds nothing to do
+    assert pipeline.refresh_inverter_set(SITE, ent, 365)["changed"] is False
+
+
+def test_unrebuildable_hours_excluded_from_training(audit_dir, monkeypatch):
+    ent = pipeline.resolve_entities(multi_options())
+    fp = pipeline.inverter_set_fingerprint(ent)
+    old = _now_hour() - timedelta(days=40)
+    recent = _now_hour() - timedelta(hours=4)
+    path = audit_dir / "hourly_audit.jsonl"
+    _write_audit(path, [_old_row(old), _old_row(recent)])
+    _fake_recorder(monkeypatch, BOTH)
+
+    def stats(start, end, ids):  # master-only statistics, new inverter has none
+        out = {}
+        for e, v in {"sensor.inverter_load_power": 1000, "sensor.inverter_pv_power": 2000}.items():
+            out[e] = [
+                {"start": (old + timedelta(hours=h)).timestamp() * 1000, "mean": v, "max": v, "min": v}
+                for h in range(24)
+            ]
+        return out
+
+    monkeypatch.setattr(pipeline, "fetch_statistics", stats)
+    result = pipeline.refresh_inverter_set(SITE, ent, 365)
+    assert result == {"changed": True, "rebuilt_rows": 1, "excluded_rows": 1}
+    audit = pipeline._read_audit()
+    excluded = audit.loc[pd.Timestamp(old)]
+    assert excluded["pv_filter"] == "inverter_set" and excluded["load_filter"] == "inverter_set"
+    assert excluded["inverter_set"] == fp
+    assert excluded["load_kw"] == 1.0  # old values kept
+    assert not learning.pv_target_mask(audit).loc[pd.Timestamp(old)]
+    assert not learning.load_target_mask(audit).loc[pd.Timestamp(old)]
+    assert audit.loc[pd.Timestamp(recent), "load_kw"] == pytest.approx(1.5)
+
+
+def test_outage_fields_kept_on_excluded_rows(audit_dir, monkeypatch):
+    ent = pipeline.resolve_entities(multi_options())
+    old = _now_hour() - timedelta(days=40)
+    _write_audit(audit_dir / "hourly_audit.jsonl", [_old_row(old)])
+    monkeypatch.setattr(pipeline, "fetch_statistics", lambda *a: {})
+    result = pipeline.refresh_inverter_set(SITE, ent, 365)
+    assert result["excluded_rows"] == 1
+    row = pipeline._read_audit().loc[pd.Timestamp(old)]
+    assert row["raw_grid_status"] == "outage"
+    assert row["soc_mean"] == pytest.approx(0.55)
+
+
+def test_statistics_days_caps_how_far_back_statistics_are_tried(audit_dir, monkeypatch):
+    ent = pipeline.resolve_entities(multi_options())
+    old = _now_hour() - timedelta(days=40)
+    _write_audit(audit_dir / "hourly_audit.jsonl", [_old_row(old)])
+    monkeypatch.setattr(pipeline, "fetch_statistics", lambda *a: pytest.fail("too old"))
+    result = pipeline.refresh_inverter_set(SITE, ent, 10)
+    assert result["excluded_rows"] == 1
+
+
+def test_reverted_to_master_drops_the_field(audit_dir, monkeypatch):
+    ent = pipeline.resolve_entities(default_options())
+    hour = _now_hour() - timedelta(hours=5)
+    old = _now_hour() - timedelta(days=40)
+    _write_audit(
+        audit_dir / "hourly_audit.jsonl",
+        [_old_row(old, inverter_set="abc"), _old_row(hour, inverter_set="abc")],
+    )
+    _fake_recorder(monkeypatch, {"sensor.inverter_load_power": 1000, "sensor.inverter_pv_power": 2000})
+    monkeypatch.setattr(pipeline, "fetch_statistics", lambda *a: {})
+    result = pipeline.refresh_inverter_set(SITE, ent, 365)
+    assert result == {"changed": True, "rebuilt_rows": 1, "excluded_rows": 1}
+    raw = pipeline.data_store.read_text(audit_dir / "hourly_audit.jsonl")
+    assert all("inverter_set" not in json.loads(line) for line in raw.splitlines())
+
+
+def _main_with_audit(monkeypatch, tmp_path, order, refresh):
+    import main
+    import retrain
+
+    monkeypatch.setattr(main, "DATA", tmp_path)
+    (tmp_path / "hourly_audit.jsonl").write_text("{}\n")
+    monkeypatch.setattr(main, "configuration_ready", lambda: True)
+    monkeypatch.setattr(main.pipeline, "sync_options", lambda: {})
+    monkeypatch.setattr(main, "_refresh_inverter_set", refresh)
+    monkeypatch.setattr(
+        retrain, "retrain_if_due", lambda force=False: order.append(f"retrain force={force}")
+    )
+    monkeypatch.setattr(main.pipeline, "run", lambda **kwargs: order.append("plan"))
+    main.STATE["running"] = False
+    main.STATE.pop("inverter_set_refresh", None)
+    return main
+
+
+def test_changed_set_forces_retrain_instead_of_scheduled_one(monkeypatch, tmp_path):
+    order = []
+    main = _main_with_audit(monkeypatch, tmp_path, order, lambda: True)
+    main.run_pipeline()
+    assert order == ["retrain force=True", "plan"]
+
+
+def test_unchanged_set_keeps_scheduled_retrain(monkeypatch, tmp_path):
+    order = []
+    main = _main_with_audit(monkeypatch, tmp_path, order, lambda: False)
+    main.run_pipeline()
+    assert order == ["retrain force=False", "plan"]
+
+
+def test_refresh_failure_never_blocks_the_plan(monkeypatch, tmp_path):
+    order = []
+
+    def boom():
+        raise RuntimeError("history unavailable")
+
+    main = _main_with_audit(monkeypatch, tmp_path, order, boom)
+    main.run_pipeline()
+    assert order == ["retrain force=False", "plan"]
+    assert main.STATE["inverter_set_refresh"] == {"error": "history unavailable"}
