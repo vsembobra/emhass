@@ -1609,6 +1609,126 @@ def readback_ok(entity: str, expected, step_pct: float) -> bool:
         return False
 
 
+def _read_flag(flag: dict, entity: str, opts: dict) -> dict:
+    """The grid-charge item for one inverter's entity: its state, options and target."""
+    item = {k: v for k, v in flag.items() if k not in ("current", "options", "target_state")}
+    item["entity"] = entity
+    try:
+        state = ha_get(f"/api/states/{entity}")
+        item["current"] = str(state["state"])
+        item["options"] = list((state.get("attributes") or {}).get("options") or [])
+    except Exception:
+        item["current"] = None
+    item["target_state"] = adapter.flag_state(item, opts)
+    return item
+
+
+def write_targets(
+    ent: dict,
+    programs_by_inverter: dict[str, list[dict]],
+    zone_pct: dict[int, int],
+    flags: list[dict],
+    step_pct: int,
+    opts: dict,
+    zone_reserve: dict[int, int] | None = None,
+) -> tuple[list[dict], int]:
+    """Writes that bring each listed inverter to the plan, and the count held back.
+
+    One plan: zone_pct (already clamped) and the flags' desired state are the
+    same for every inverter; whether to write is decided from that inverter's
+    own current value. Each inverter sets its own grid-charge entity, with its
+    own select options. zone_reserve is given when the write interval holds:
+    then only lifts to it and the flags that restore it go out. In
+    independent mode every message carries the inverter's name.
+    """
+    items: list[dict] = []
+    deferred = 0
+    for inverter in ent["inverters"]:
+        if inverter["name"] not in programs_by_inverter:
+            continue
+        prefix = f"{inverter['name']}: " if ent["topology"] == "independent" else ""
+        for flag in flags if inverter["tou_grid_charge"] else []:
+            entity = inverter["tou_grid_charge"][flag["n"] - 1]
+            item = flag if entity == flag["entity"] else _read_flag(flag, entity, opts)
+            label = f"заряд из сети, зона {flag['n']}"
+            wanted = item["target_state"]
+            if wanted is None:
+                items.append({"prefix": prefix, "error": f"{label}: нет подходящего варианта у {entity}"})
+                continue
+            if item["current"] == wanted:
+                continue
+            if zone_reserve is not None and not (flag.get("for_reserve") and flag["desired"]):
+                deferred += 1
+                continue
+            items.append({
+                "inverter": inverter["name"], "prefix": prefix, "n": flag["n"], "label": label,
+                "entity": entity, "service": adapter.flag_service(entity, wanted), "expected": wanted,
+                "ok": f"заряд из сети зона {flag['n']}: {wanted} ({flag['reason']})",
+            })
+        for p in programs_by_inverter[inverter["name"]]:
+            target = zone_pct.get(p["n"])
+            if target is None or abs(target - p["soc_pct"]) < step_pct:
+                continue
+            if zone_reserve is not None:
+                # Only the outage reserve is written early, and only up to it.
+                target = zone_reserve.get(p["n"], 0)
+                if target - p["soc_pct"] < step_pct:
+                    deferred += 1
+                    continue
+            entity = inverter["tou_soc"][p["n"] - 1]
+            items.append({
+                "inverter": inverter["name"], "prefix": prefix, "n": p["n"], "label": f"зона {p['n']}",
+                "entity": entity, "service": ("number", "set_value", {"entity_id": entity, "value": target}),
+                "expected": float(target),
+                "ok": f"зона {p['n']} ({p['from'][:5]}) {p['soc_pct']:.0f}→{target}%",
+            })
+    return items, deferred
+
+
+def execute_writes(
+    items: list[dict], step_pct: int, pause_s: float = 3.0, retry: bool = False
+) -> tuple[list[dict], list[str]]:
+    """Send every write, pause once, read every one back; with retry, resend
+    the unconfirmed ones once and read those back after one more pause.
+
+    HTTP 200 only means HA accepted the call. A write happens only when the
+    value moves by at least one step, so a device that ignored it is still a
+    full step away — the read-back tolerance stays below half a step. Nothing
+    is rolled back: the next run aligns again. Returns the confirmed items and
+    the errors; sent items are marked "sent".
+    """
+    errors: list[str] = []
+    pending: list[dict] = []
+    for item in items:
+        if "error" in item:
+            errors.append(item["prefix"] + item["error"])
+            continue
+        try:
+            ha_service(*item["service"])
+        except Exception:
+            errors.append(item["prefix"] + item["label"])
+            continue
+        item["sent"] = True
+        pending.append(item)
+    confirmed: list[dict] = []
+    for attempt in range(2 if retry else 1):
+        if not pending:
+            break
+        if attempt:
+            for item in pending:
+                try:
+                    ha_service(*item["service"])
+                except Exception:
+                    pass  # the read-back below reports it
+        time.sleep(pause_s)
+        missed = []
+        for item in pending:
+            (confirmed if readback_ok(item["entity"], item["expected"], step_pct) else missed).append(item)
+        pending = missed
+    errors += [f"{item['prefix']}{item['label']} (запись не подтверждена)" for item in pending]
+    return confirmed, errors
+
+
 def autonomy(
     soc: float, min_soc: float, capacity_kwh: float, discharge_efficiency: float, critical_kw: float
 ) -> float | None:
@@ -3203,9 +3323,6 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
     applied_zones: list[tuple[int, int]] = []  # confirmed zone SOC writes, for the summary
     applied_flags: list[tuple[int, str]] = []  # confirmed grid-charge writes, for the summary
     apply_errors: list[str] = []
-    # Writes waiting for read-back: (label, entity, expected, ok message);
-    # expected is a float for SOC values and "on"/"off" for switches.
-    pending: list[tuple[str, str, float | str, str]] = []
     if opts.get("apply_mode", False) and not _apply_mode_still_on():
         # Switched off while this run was computing: the off switch acts now,
         # and the report says "shadow" like any run with apply mode off.
@@ -3226,29 +3343,6 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         # Never write zones planned on a stand-in SOC or zone layout.
         apply_errors.append("запись пропущена: " + "; ".join(inverter_notes))
     elif opts.get("apply_mode", False):
-        for item in grid_charge:
-            wanted = item["target_state"]
-            if wanted is None:
-                apply_errors.append(
-                    f"заряд из сети, зона {item['n']}: нет подходящего варианта у {item['entity']}"
-                )
-                continue
-            if item["current"] == wanted:
-                continue
-            if throttled and not (item.get("for_reserve") and item["desired"]):
-                deferred += 1
-                continue
-            try:
-                ha_service(*adapter.flag_service(item["entity"], wanted))
-            except Exception:
-                apply_errors.append(f"заряд из сети, зона {item['n']}")
-                continue
-            pending.append((
-                f"заряд из сети, зона {item['n']}",
-                item["entity"],
-                wanted,
-                f"заряд из сети зона {item['n']}: {wanted} ({item['reason']})",
-            ))
         zone_pct = {}
         if optimizer_plan is not None and not optimizer_plan.get("floor_relaxed"):
             for t in optimizer_plan["zone_targets"]:
@@ -3260,64 +3354,47 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
                     zone_pct[p["n"]] = p["recommended_soc_pct"]
         min_pct = int(round(_soc_bounds(opts)[0] * 100))
         max_pct = int(round(_soc_bounds(opts)[1] * 100))
-        zone_reserve = {}
+        zone_pct = {n: min(max(int(round(v)), min_pct), max_pct) for n, v in zone_pct.items()}
+        zone_reserve = None
         if throttled:
+            zone_reserve = {}
             windows = optimize.zone_windows(programs, starts, tz)
             for p in programs:
                 if windows.get(p["n"]) is not None:
-                    zone_reserve[p["n"]] = optimize.reserve_floor_pct(
-                        reserve_floors_plan[:HORIZON_HOURS], windows[p["n"]].window,
-                        caps.soc_step_pct,
+                    zone_reserve[p["n"]] = min(
+                        optimize.reserve_floor_pct(
+                            reserve_floors_plan[:HORIZON_HOURS], windows[p["n"]].window,
+                            caps.soc_step_pct,
+                        ),
+                        max_pct,
                     )
-        for p in programs:
-            target = zone_pct.get(p["n"])
-            if target is None:
-                continue
-            target = min(max(int(round(target)), min_pct), max_pct)
-            if abs(target - p["soc_pct"]) < caps.soc_step_pct:
-                continue
-            if throttled:
-                # Only the outage reserve is written early, and only up to it.
-                reserve = min(zone_reserve.get(p["n"], 0), max_pct)
-                if reserve - p["soc_pct"] < caps.soc_step_pct:
-                    deferred += 1
-                    continue
-                target = reserve
-            try:
-                ha_service(
-                    "number",
-                    "set_value",
-                    {"entity_id": ent["tou_soc"][p["n"] - 1], "value": target},
-                )
-            except Exception:
-                apply_errors.append(f"зона {p['n']}")
-                continue
-            pending.append((
-                f"зона {p['n']}",
-                ent["tou_soc"][p["n"] - 1],
-                float(target),
-                f"зона {p['n']} ({p['from'][:5]}) {p['soc_pct']:.0f}→{target}%",
-            ))
+        # One plan for every inverter. Single and parallel write the master
+        # only (parallel slaves follow it); independent writes each inverter
+        # that is off the plan, then retries an unconfirmed write once.
+        independent = ent["topology"] == "independent"
+        items, deferred = write_targets(
+            ent,
+            programs_by_inverter if independent else {ent["inverters"][0]["name"]: programs},
+            zone_pct,
+            grid_charge,
+            caps.soc_step_pct,
+            opts,
+            zone_reserve,
+        )
         # floor_input_entity is read only (the inverter's current SOC floor,
         # shown next to the recommendation); the add-on never writes it.
-        # Read back after the inverter had a moment to propagate: HTTP 200
-        # only means HA accepted the call. A write happens only when the value
-        # moves by at least one step, so a device that ignored it is still a
-        # full step away — the tolerance must stay below half a step, or an
-        # unchanged zone would pass as applied.
-        if pending and not throttled:
+        confirmed, errors = execute_writes(items, caps.soc_step_pct, retry=independent)
+        apply_errors += errors
+        if not throttled and any(item.get("sent") for item in items):
             _save_last_apply(write_now)  # reserve lifts do not move the next full write
-        if pending:
-            time.sleep(3)
-            for label, entity, expected, ok_msg in pending:
-                if readback_ok(entity, expected, caps.soc_step_pct):
-                    applied.append(ok_msg)
-                    if label.startswith("зона "):
-                        applied_zones.append((int(label.split()[1]), round(float(expected))))
-                    else:
-                        applied_flags.append((int(label.rsplit(" ", 1)[1]), str(expected)))
-                else:
-                    apply_errors.append(f"{label} (запись не подтверждена)")
+        for item in confirmed:
+            applied.append(item["prefix"] + item["ok"])
+            # The summary is for the whole set: one entry per zone.
+            if item["label"].startswith("зона "):
+                if item["n"] not in [n for n, _ in applied_zones]:
+                    applied_zones.append((item["n"], round(float(item["expected"]))))
+            elif item["n"] not in [n for n, _ in applied_flags]:
+                applied_flags.append((item["n"], str(item["expected"])))
 
     hold_until = (
         datetime.fromisoformat(regime["series_until_utc"]).astimezone(tz).date().isoformat()
