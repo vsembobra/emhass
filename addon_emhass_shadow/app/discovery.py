@@ -288,7 +288,11 @@ def _soc_value(states: dict, entity) -> float | None:
 
 
 def shared_battery_hint(candidates: list[dict], states: dict) -> dict:
-    """Whether the candidates look like one battery: close SOC, equal known capacity."""
+    """Whether the candidates look like one battery: close SOC, equal known capacity.
+
+    When they do not, "reason" says why: soc_missing (a SOC unreadable),
+    soc_differs or capacity_differs.
+    """
     soc = {}
     for candidate in candidates:
         entity = candidate["found"].get("entity_battery_soc")
@@ -299,12 +303,15 @@ def shared_battery_hint(candidates: list[dict], states: dict) -> dict:
         if math.isfinite(value):
             soc[candidate["id"]] = value
     capacities = {c["found"]["capacity_kwh"] for c in candidates if c["found"].get("capacity_kwh")}
-    shared = (
-        len(soc) == len(candidates)
-        and max(soc.values()) - min(soc.values()) <= SOC_SHARED_PP
-        and len(capacities) <= 1
-    )
-    return {"shared": bool(candidates) and shared, "soc": soc}
+    if not candidates:
+        return {"shared": False, "soc": soc}
+    if len(soc) < len(candidates):
+        return {"shared": False, "soc": soc, "reason": "soc_missing"}
+    if max(soc.values()) - min(soc.values()) > SOC_SHARED_PP:
+        return {"shared": False, "soc": soc, "reason": "soc_differs"}
+    if len(capacities) > 1:
+        return {"shared": False, "soc": soc, "reason": "capacity_differs"}
+    return {"shared": True, "soc": soc}
 
 
 def _default_master(candidates: list[dict]) -> dict:
@@ -326,24 +333,29 @@ def _resolve_master(candidates: list[dict], master_id: str | None) -> dict:
     return master
 
 
+def _entity(value) -> str:
+    return str(value or "").strip().lower()
+
+
 def _match_extras(others: list[dict], stored_extras: list | None) -> list[dict | None]:
     """The stored extra each candidate is the same inverter as, or None.
 
-    Same inverter = the same battery SOC entity, else the same load power entity.
+    Same inverter = the same battery SOC entity, else the same load power
+    entity (entity ids compared without case or surrounding spaces).
     """
     stored = [e for e in stored_extras or [] if isinstance(e, dict)]
     taken: set[int] = set()
     matches: list[dict | None] = [None] * len(others)
     for key in ("entity_battery_soc", "entity_load_power"):
         for index, candidate in enumerate(others):
-            entity = str(candidate["found"].get(key) or "").strip()
+            entity = _entity(candidate["found"].get(key))
             if matches[index] is not None or not entity:
                 continue
             for position, extra in enumerate(stored):
-                same = str(extra.get(key) or "").strip() == entity
+                same = _entity(extra.get(key)) == entity
                 if position not in taken and same:
                     # a stored extra that names another SOC is another inverter
-                    other_soc = str(extra.get("entity_battery_soc") or "").strip()
+                    other_soc = _entity(extra.get("entity_battery_soc"))
                     if key == "entity_load_power" and other_soc:
                         continue
                     taken.add(position)
@@ -353,17 +365,23 @@ def _match_extras(others: list[dict], stored_extras: list | None) -> list[dict |
 
 
 def removed_extras(
-    candidates: list[dict], master_id: str | None, stored_extras: list | None
+    candidates: list[dict], master_id: str | None, stored_extras: list | None, lang: str = "ru"
 ) -> list[str]:
-    """Names of the stored extras that no selected inverter is the same one as."""
+    """Names of the stored extras that no selected inverter is the same one as.
+
+    The master counts too: an extra chosen as the new master stays in the
+    set. An extra without a name is called by its default "Инвертор N".
+    """
     master = _resolve_master(candidates, master_id)
     others = [c for c in candidates if c is not master]
-    matched = _match_extras(others, stored_extras)
+    matched = _match_extras([master, *others], stored_extras)
     kept = {id(extra) for extra in matched if extra is not None}
+    base = "Инвертор" if lang != "en" else "Inverter"
+    stored = [e for e in stored_extras or [] if isinstance(e, dict)]
     return [
-        str(e.get("name") or "")
-        for e in stored_extras or []
-        if isinstance(e, dict) and id(e) not in kept
+        str(e.get("name") or "").strip() or f"{base} {position + 2}"  # the master is inverter 1
+        for position, e in enumerate(stored)
+        if id(e) not in kept
     ]
 
 

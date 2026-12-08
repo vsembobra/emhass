@@ -624,3 +624,43 @@ def test_discovery_preview_endpoint(tmp_path, monkeypatch):
         server.shutdown()
         server.server_close()
     assert saved == []
+
+
+def test_new_master_that_was_a_stored_extra_is_not_removed():
+    a, b = _cand("a", "A", "sensor.a_soc"), _cand("b", "B", "sensor.b_soc")
+    stored = [{"name": "Гараж", "entity_battery_soc": "sensor.b_soc"}]
+    # b, the old extra, becomes the master: it stays in the set.
+    assert discovery.removed_extras([a, b], "b", stored) == []
+    assert discovery.removed_extras([b], "", stored) == []
+    by_load = [{"name": "Гараж", "entity_battery_soc": "", "entity_load_power": "sensor.b_load"}]
+    assert discovery.removed_extras([a, b], "b", by_load) == []
+    assert discovery.removed_extras([a], "", stored) == ["Гараж"]
+
+
+def test_removed_extra_without_a_name_gets_its_default_name():
+    a = _cand("a", "A", "sensor.a_soc")
+    stored = [{"name": "Гараж", "entity_battery_soc": "sensor.x_soc"}, {"name": " ", "entity_battery_soc": "sensor.y_soc"}]
+    assert discovery.removed_extras([a], "", stored) == ["Гараж", "Инвертор 3"]
+    assert discovery.removed_extras([a], "", stored, lang="en") == ["Гараж", "Inverter 3"]
+
+
+def test_extras_match_entities_ignoring_case_and_spaces():
+    a, b = _cand("a", "A", "sensor.a_soc"), _cand("b", "B", "sensor.b_soc")
+    stored = [{"name": "Гараж", "entity_battery_soc": " Sensor.B_SOC "}]
+    assert discovery.set_options([a, b], "a", "parallel", stored)["extra_inverters"][0]["name"] == "Гараж"
+    assert discovery.removed_extras([a, b], "a", stored) == []
+    by_load = [{"name": "Дом", "entity_battery_soc": "", "entity_load_power": "SENSOR.b_load"}]
+    assert discovery.removed_extras([a, b], "a", by_load) == []
+
+
+def test_shared_battery_hint_says_why_not_shared():
+    a = _cand("a", "A", "sensor.a_soc", capacity_kwh=30.0)
+    b = _cand("b", "B", "sensor.b_soc")
+    far = {"sensor.a_soc": {"state": "55"}, "sensor.b_soc": {"state": "70"}}
+    assert discovery.shared_battery_hint([a, b], far)["reason"] == "soc_differs"
+    unknown = {"sensor.a_soc": {"state": "55"}, "sensor.b_soc": {"state": "unavailable"}}
+    assert discovery.shared_battery_hint([a, b], unknown)["reason"] == "soc_missing"
+    b2 = _cand("b", "B", "sensor.b_soc", capacity_kwh=12.0)
+    states = {"sensor.a_soc": {"state": "55"}, "sensor.b_soc": {"state": "56"}}
+    assert discovery.shared_battery_hint([a, b2], states)["reason"] == "capacity_differs"
+    assert "reason" not in discovery.shared_battery_hint([a, b], states)

@@ -844,18 +844,27 @@ async def _ws_statistics(start: datetime, end: datetime, ids: list[str]) -> dict
 
 
 DISCOVERY_REGISTRY_TIMEOUT_S = 15.0
+DISCOVERY_BUDGET_S = 30.0
+DISCOVERY_DEVICES_TIMEOUT_S = 5.0
 
 
 def search_entities() -> dict:
-    """Explicit preview only; at most 15 + 10 + 5 seconds of HA reads."""
+    """Explicit preview only; at most DISCOVERY_BUDGET_S of HA reads in all.
+
+    The entity registry, states and config share the budget. The device
+    registry (only for the inverter names) gets what is left of it, at most
+    DISCOVERY_DEVICES_TIMEOUT_S, and never fails the search.
+    """
     import asyncio
 
     import aiohttp
 
     async def preview():
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + DISCOVERY_BUDGET_S
         # Total budget includes authentication, reads and parsing. Socket-idle
         # timeouts alone could wait indefinitely on a slow streaming response.
-        async with asyncio.timeout(30):
+        async with asyncio.timeout_at(deadline):
             registry = await asyncio.wait_for(
                 _ws_request({"type": "config/entity_registry/list"}, timeout=10),
                 timeout=DISCOVERY_REGISTRY_TIMEOUT_S,
@@ -876,17 +885,18 @@ def search_entities() -> dict:
                     core = None
             if not isinstance(registry, list) or not isinstance(rows, list):
                 raise ValueError("Home Assistant returned an invalid registry or state list")
-            try:  # only for the inverter names; the search works without it
-                devices = await asyncio.wait_for(
-                    _ws_request({"type": "config/device_registry/list"}, timeout=10),
-                    timeout=DISCOVERY_REGISTRY_TIMEOUT_S,
-                )
-            except Exception:
-                devices = None
-            states = {s["entity_id"]: s for s in rows if isinstance(s, dict) and s.get("entity_id")}
-            return discovery.discover(
-                registry, states, core if isinstance(core, dict) else None, devices=devices
+        # Outside the budget's block: its expiry here would cancel the search.
+        try:  # only for the inverter names; the search works without it
+            devices = await asyncio.wait_for(
+                _ws_request({"type": "config/device_registry/list"}, timeout=DISCOVERY_DEVICES_TIMEOUT_S),
+                timeout=max(0.0, min(deadline - loop.time(), DISCOVERY_DEVICES_TIMEOUT_S)),
             )
+        except Exception:
+            devices = None
+        states = {s["entity_id"]: s for s in rows if isinstance(s, dict) and s.get("entity_id")}
+        return discovery.discover(
+            registry, states, core if isinstance(core, dict) else None, devices=devices
+        )
 
     return asyncio.run(preview())
 
@@ -2959,9 +2969,7 @@ def discovery_preview(
             if ru
             else f"The topology changes: «{label.get(old, old)}» → «{label.get(new, new)}»"
         )
-    removed = discovery.removed_extras(candidates, master_id, stored) if proposed["extra_inverters"] else [
-        str(e.get("name") or "") for e in stored if isinstance(e, dict)
-    ]
+    removed = discovery.removed_extras(candidates, master_id, stored, lang)
     if removed:
         warnings.append(
             f"Будут удалены дополнительные инверторы: {', '.join(removed)} — история нагрузки и PV пересоберётся для нового набора"

@@ -357,3 +357,50 @@ def test_search_asks_for_device_names_and_survives_their_failure(monkeypatch):
         server.shutdown()
         server.server_close()
     assert "config/device_registry/list" in asked
+
+
+def test_hanging_device_names_never_fail_the_search(monkeypatch):
+    """The device registry gets only what is left of the budget (at most a few
+    seconds); when it hangs, the search still returns its candidates."""
+    import asyncio
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "test")
+    entries = [
+        {"platform": "solarman", "config_entry_id": "E1", "device_id": "D1",
+         "entity_id": "sensor.one_soc", "unique_id": "E1_battery_sensor"},
+    ]
+    states = [{"entity_id": "sensor.one_soc", "state": "55", "attributes": {"friendly_name": "Дом SOC"}}]
+
+    async def ws(command, timeout=180):
+        if command["type"] == "config/device_registry/list":
+            await asyncio.sleep(3600)
+        await asyncio.sleep(0.5)  # the entity registry uses most of the budget
+        return entries
+
+    class HA(BaseHTTPRequestHandler):
+        def do_GET(self):
+            data = json.dumps(states if self.path.endswith("/states") else {}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), HA)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(pipeline, "HA_BASE", f"http://127.0.0.1:{server.server_address[1]}")
+    monkeypatch.setattr(pipeline, "_ws_request", ws)
+    monkeypatch.setattr(pipeline, "DISCOVERY_BUDGET_S", 1.0)
+    try:
+        started = time.monotonic()
+        result = pipeline.search_entities()
+        assert time.monotonic() - started < 3
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert [c["label"] for c in result["candidates"]] == ["Дом SOC"]
