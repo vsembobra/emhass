@@ -2390,6 +2390,19 @@ def outage_load_observations(audit: pd.DataFrame) -> list[LoadObservation]:
     ]
 
 
+def cold_start_kw(audit: pd.DataFrame) -> float:
+    """Load kept by the minimum-autonomy reserve: 0.9 quantile of critical load.
+
+    Rows kept from another inverter set (load_filter "inverter_set") hold
+    only part of today's sum: they would undersize the reserve.
+    """
+    rows = audit
+    if "load_filter" in audit:
+        rows = audit[audit["load_filter"] != "inverter_set"]
+    critical = rows["critical_load_kw"].dropna()
+    return float(critical.quantile(0.9)) if len(critical) else 0.5
+
+
 def _fallback_load_prediction(audit: pd.DataFrame, starts: pd.DatetimeIndex, tz) -> pd.DataFrame:
     """Persistence forecast for fresh installs before the models exist.
 
@@ -3164,7 +3177,6 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
     if opts.get("_soh_identified"):
         soh, soh_source = 1.0, "identified"
 
-    critical = audit["critical_load_kw"].dropna()
     memory = policy.memory_days(opts)
     settings = ReserveSettings(
         nominal_capacity_kwh=opts["capacity_kwh"],
@@ -3172,7 +3184,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         floor_soc=_soc_bounds(opts)[0],
         max_soc=_soc_bounds(opts)[1],
         discharge_efficiency=opts["discharge_efficiency"],
-        cold_start_kw=float(critical.quantile(0.9)) if len(critical) else 0.5,
+        cold_start_kw=cold_start_kw(audit),
         # Minimum autonomy: a reserve kept even with no outage series (0 = none).
         cold_start_hours=min(20.0, max(0.0, float(opts.get("reserve_cold_start_hours", 0.0)))),
         window_days=memory,

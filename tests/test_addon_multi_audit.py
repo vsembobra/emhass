@@ -418,3 +418,21 @@ def test_outage_reserve_skips_rows_of_an_older_inverter_set():
     # Audits written before the field existed keep every outage row.
     old = pipeline.outage_load_observations(audit.drop(columns="load_filter"))
     assert [o.kw for o in old] == [0.4, 1.2, 1.1]
+
+
+def test_cold_start_load_skips_rows_of_an_older_inverter_set():
+    """The minimum-autonomy load is a real value: rows of another set hold a partial sum."""
+    index = pd.date_range("2026-12-01T00:00Z", periods=3, freq="h")
+    audit = pd.DataFrame(
+        {
+            "critical_load_kw": [0.2, 1.0, 1.0],
+            "load_filter": ["inverter_set", "keep", "keep"],
+        },
+        index=index,
+    )
+    assert pipeline.cold_start_kw(audit) == pytest.approx(1.0)
+    # Audits written before the field existed keep every row.
+    assert pipeline.cold_start_kw(audit.drop(columns="load_filter")) == pytest.approx(
+        float(pd.Series([0.2, 1.0, 1.0]).quantile(0.9))
+    )
+    assert pipeline.cold_start_kw(audit.iloc[:1]) == 0.5
