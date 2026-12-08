@@ -3,6 +3,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 ADDON = Path(__file__).resolve().parent.parent / "addon_emhass_shadow"
 sys.path.insert(0, str(ADDON / "src"))
 sys.path.insert(0, str(ADDON / "app"))
@@ -127,3 +129,38 @@ def test_audit_entities_multi_adds_extras_once_and_skips_constants():
         assert result.count(entity) == 1
     assert "0" not in result
     assert result.count("sensor.inverter_pv_power") == 1
+
+
+def test_fingerprint_ignores_the_order_of_extra_inverters():
+    third = {
+        **EXTRA, "name": "Инвертор 3", "entity_load_power": "sensor.i3_load",
+        "entity_pv_power": "sensor.i3_pv", "entity_battery_power": "sensor.i3_batt",
+        "entity_export_counter": "sensor.i3_export", "entity_battery_soc": "sensor.i3_soc",
+        "tou_soc_entity_template": "number.i3_program_{n}_soc",
+        "tou_time_entity_template": "time.i3_program_{n}_time",
+    }
+    opts = multi_options()
+    forward = {**opts, "extra_inverters": [opts["extra_inverters"][0], third]}
+    backward = {**opts, "extra_inverters": [third, opts["extra_inverters"][0]]}
+    a = pipeline.inverter_set_fingerprint(pipeline.resolve_entities(forward))
+    b = pipeline.inverter_set_fingerprint(pipeline.resolve_entities(backward))
+    assert a is not None and a == b
+    changed = {**backward, "extra_inverters": [{**third, "entity_pv_power": "sensor.i3_pv2"}, backward["extra_inverters"][1]]}
+    assert pipeline.inverter_set_fingerprint(pipeline.resolve_entities(changed)) != a
+
+
+@pytest.mark.parametrize("word", ["none", "None", " NONE "])
+def test_none_in_extra_templates_means_not_set(word):
+    ent = pipeline.resolve_entities(
+        multi_options(
+            tou_soc_entity_template=word,
+            tou_time_entity_template=word,
+            tou_grid_charge_entity_template=word,
+        )
+    )
+    extra = ent["inverters"][1]
+    assert extra["tou_soc"] == [] and extra["tou_time"] == [] and extra["tou_grid_charge"] == []
+    # Zones set, flag "none": the zones stay, no flag entity named "none".
+    ent = pipeline.resolve_entities(multi_options(tou_grid_charge_entity_template=word))
+    assert len(ent["inverters"][1]["tou_soc"]) == 6
+    assert ent["inverters"][1]["tou_grid_charge"] == []

@@ -26,6 +26,7 @@ B_TEMPLATES = {
     "tou_soc_entity_template": "number.b_program_{n}_soc",
     "tou_time_entity_template": "select.b_program_{n}_time",
 }
+B_POWER = {"entity_pv_power": "sensor.b_pv"}  # an extra inverter needs a power sensor
 
 
 def test_defaults_are_single_and_empty():
@@ -87,10 +88,10 @@ def test_parallel_without_extras_rejected():
 
 
 def test_independent_requires_equal_zone_templates():
-    extra = {"name": "B", **B_TEMPLATES}
+    extra = {"name": "B", **B_TEMPLATES, **B_POWER}
     ok = {"inverter_topology": "independent", "extra_inverters": [extra], **TEMPLATES}
     settings_lists.check_topology(ok)
-    bad = {**ok, "extra_inverters": [{"name": "B", "tou_time_entity_template": "select.b_{n}"}]}
+    bad = {**ok, "extra_inverters": [{"name": "B", "tou_time_entity_template": "select.b_{n}", **B_POWER}]}
     with pytest.raises(ValueError):
         settings_lists.check_topology(bad)
     no_master = {"inverter_topology": "independent", "extra_inverters": [extra]}
@@ -161,7 +162,7 @@ def test_extra_array_cannot_reuse_master_array_name():
 def test_independent_needs_flag_templates_on_all_inverters_or_none():
     flag = "tou_grid_charge_entity_template"
     base = {"inverter_topology": "independent", **TEMPLATES}
-    extra = {"name": "B", **B_TEMPLATES}
+    extra = {"name": "B", **B_TEMPLATES, **B_POWER}
     settings_lists.check_topology({**base, "extra_inverters": [extra]})  # none
     settings_lists.check_topology(
         {**base, flag: "switch.a_{n}", "extra_inverters": [{**extra, flag: "switch.b_{n}"}]}
@@ -181,18 +182,18 @@ def test_independent_rejects_zone_entities_shared_by_two_inverters():
     """A copied row with the master's templates would write the master twice."""
     base = {"inverter_topology": "independent", "tou_zones": 6, **TEMPLATES}
     with pytest.raises(ValueError, match="Сущность number.inv_program_1_soc указана у двух инверторов"):
-        settings_lists.check_topology({**base, "extra_inverters": [{"name": "B", **TEMPLATES}]})
-    mixed = {"name": "B", **B_TEMPLATES, "tou_time_entity_template": "select.inv_program_{n}_time"}
+        settings_lists.check_topology({**base, "extra_inverters": [{"name": "B", **TEMPLATES, **B_POWER}]})
+    mixed = {"name": "B", **B_TEMPLATES, **B_POWER, "tou_time_entity_template": "select.inv_program_{n}_time"}
     with pytest.raises(ValueError, match="Entity select.inv_program_1_time is set on two inverters"):
         settings_lists.check_topology({**base, "extra_inverters": [mixed]}, lang="en")
     flag = "tou_grid_charge_entity_template"
-    same_flag = {**base, flag: "switch.a_{n}", "extra_inverters": [{"name": "B", **B_TEMPLATES, flag: "switch.a_{n}"}]}
+    same_flag = {**base, flag: "switch.a_{n}", "extra_inverters": [{"name": "B", **B_TEMPLATES, **B_POWER, flag: "switch.a_{n}"}]}
     with pytest.raises(ValueError, match=r"switch.a_1 указана у двух инверторов \(tou_grid_charge_entity_template\)"):
         settings_lists.check_topology(same_flag)
-    settings_lists.check_topology({**base, "extra_inverters": [{"name": "B", **B_TEMPLATES}]})
+    settings_lists.check_topology({**base, "extra_inverters": [{"name": "B", **B_TEMPLATES, **B_POWER}]})
     # Parallel slaves follow the master: their zone templates are never used.
     settings_lists.check_topology(
-        {**base, "inverter_topology": "parallel", "extra_inverters": [{"name": "B", **TEMPLATES}]}
+        {**base, "inverter_topology": "parallel", "extra_inverters": [{"name": "B", **TEMPLATES, **B_POWER}]}
     )
 
 
@@ -210,3 +211,18 @@ def test_runtime_reports_shared_zone_entities(fake_site):  # noqa: F811
         "number.inverter_program_1_soc указана у двух инверторов" in n
         for n in report["data"]["inverter_state_fallback"]
     )
+
+
+@pytest.mark.parametrize("topology", ["parallel", "independent"])
+def test_extra_inverter_without_power_sensor_rejected(topology):
+    extra = {"name": "B", **B_TEMPLATES, "entity_battery_soc": "sensor.b_soc", "entity_export_counter": "sensor.b_export"}
+    opts = {"inverter_topology": topology, **TEMPLATES, "extra_inverters": [extra]}
+    with pytest.raises(ValueError, match="У инвертора «B» не задан ни один датчик мощности"):
+        settings_lists.check_topology(opts)
+    with pytest.raises(ValueError, match="Inverter «B» has no power sensor"):
+        settings_lists.check_topology(opts, lang="en")
+    with pytest.raises(ValueError, match="не задан ни один датчик мощности"):
+        settings_lists.check_topology({**opts, "extra_inverters": [{**extra, "entity_pv_power": "none"}]})
+    for key in ("entity_load_power", "entity_pv_power", "entity_battery_power", "entity_grid_power"):
+        settings_lists.check_topology({**opts, "extra_inverters": [{**extra, key: "sensor.b_power"}]})
+    settings_lists.check_topology({**opts, "extra_inverters": [{**extra, "entity_grid_power": "0"}]})

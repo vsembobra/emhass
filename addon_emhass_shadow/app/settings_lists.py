@@ -64,6 +64,12 @@ INVERTER_ENTITY_KEYS = (
     "entity_export_counter",
     "entity_battery_soc",
 )
+POWER_SENSOR_KEYS = (
+    "entity_load_power",
+    "entity_pv_power",
+    "entity_battery_power",
+    "entity_grid_power",
+)
 INVERTER_TEMPLATE_KEYS = (
     "tou_soc_entity_template",
     "tou_time_entity_template",
@@ -189,6 +195,17 @@ def check_topology(opts: dict, lang: str = "ru") -> None:
             if ru
             else "Parallel and independent topologies need at least one extra inverter"
         )
+    for extra in extras:
+        # An inverter with no power sensor adds nothing to the sums but
+        # changes the set, and a changed set rebuilds the history.
+        if not any(
+            str(extra.get(key) or "").strip().lower() not in ("", "none") for key in POWER_SENSOR_KEYS
+        ):
+            raise ValueError(
+                f"У инвертора «{extra.get('name')}» не задан ни один датчик мощности"
+                if ru
+                else f"Inverter «{extra.get('name')}» has no power sensor"
+            )
     inverters = [{**opts, "name": opts.get("inverter_name", MASTER_INVERTER_NAME)}, *extras]
     if topology == "independent":
         for inverter in inverters:

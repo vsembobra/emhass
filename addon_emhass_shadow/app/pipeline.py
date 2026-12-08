@@ -119,10 +119,14 @@ def sum_parts(values: list) -> float | None:
 
 
 def inverter_set_fingerprint(ent: dict) -> str | None:
-    """Identity of the summed sensor set, None for a single inverter."""
+    """Identity of the summed sensor set, None for a single inverter.
+
+    Sorted, so reordering the extra inverters keeps the set (and its history).
+    """
     if len(ent["inverters"]) <= 1:
         return None
-    payload = json.dumps([ent["sum_sensors"], ent["export_counters"]], sort_keys=True)
+    sensors = {field: sorted(map(list, pairs)) for field, pairs in ent["sum_sensors"].items()}
+    payload = json.dumps([sensors, sorted(ent["export_counters"])], sort_keys=True)
     return hashlib.sha1(payload.encode()).hexdigest()[:12]
 
 
@@ -130,6 +134,12 @@ def _role_pairs(ent: dict, field: str) -> list[tuple[str, float]]:
     """Sensors summed into one audit field (the master's pair when none are listed)."""
     pairs = ent.get("sum_sensors", {}).get(field)
     return list(pairs) if pairs else [ent["mean_sensors"][field]]
+
+
+def _extra_template(extra: dict, key: str) -> str:
+    """An extra inverter's zone template; "none" (any case) means not set."""
+    text = str(extra.get(key) or "")
+    return "" if text.strip().lower() == "none" else text
 
 
 def _extra_zone_entities(template: str, zones: range) -> list[str]:
@@ -173,9 +183,9 @@ def resolve_entities(opts: dict) -> dict:
         counter = str(extra.get("entity_export_counter") or "").strip()
         if counter:
             export_counters.append(counter)
-        soc_tpl = str(extra.get("tou_soc_entity_template") or "")
-        time_tpl = str(extra.get("tou_time_entity_template") or "")
-        charge_tpl = str(extra.get("tou_grid_charge_entity_template") or "")
+        soc_tpl = _extra_template(extra, "tou_soc_entity_template")
+        time_tpl = _extra_template(extra, "tou_time_entity_template")
+        charge_tpl = _extra_template(extra, "tou_grid_charge_entity_template")
         tou_soc = _extra_zone_entities(soc_tpl, zones) if soc_tpl and time_tpl else []
         tou_time = _extra_zone_entities(time_tpl, zones) if tou_soc else []
         inverters.append(
