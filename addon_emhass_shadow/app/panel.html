@@ -440,6 +440,8 @@ const I18N = {
     learn_shift_load: "сдвиг {v} кВт·ч/сутки", learn_corridor: ", коридор ×{lo}/×{hi}",
     learn_collecting: "копит данные ({n} пар)", learn_coverage: "охват P10–P90 {a} → {b}",
     learn_drift: "Дрейф моделей", learn_drift_state: "переобучение раньше срока",
+    learn_nowcast: "Солнце сейчас", learn_nowcast_val: "×{r} к прогнозу: {a} из {f} кВт·ч",
+    learn_nowcast_state: "замер {time}, действует 4 ч с затуханием",
     learn_battery: "Батарея", learn_battery_ok: "{kwh} кВт·ч, КПД цикла {eff}",
     learn_battery_cycles: "по {n} циклам", learn_battery_since: " с {date} (смена батареи)",
     learn_battery_change: "смена батареи {date} — копит циклы новой",
@@ -611,6 +613,8 @@ const I18N = {
     learn_shift_load: "shift {v} kWh/day", learn_corridor: ", corridor ×{lo}/×{hi}",
     learn_collecting: "collecting data ({n} pairs)", learn_coverage: "P10–P90 coverage {a} → {b}",
     learn_drift: "Model drift", learn_drift_state: "retraining ahead of schedule",
+    learn_nowcast: "Sun right now", learn_nowcast_val: "×{r} of the forecast: {a} of {f} kWh",
+    learn_nowcast_state: "measured {time}, fades out over 4 h",
     learn_battery: "Battery", learn_battery_ok: "{kwh} kWh, cycle efficiency {eff}",
     learn_battery_cycles: "from {n} cycles", learn_battery_since: " since {date} (battery change)",
     learn_battery_change: "battery changed {date} — collecting cycles of the new one",
@@ -1375,6 +1379,10 @@ function renderLearning(r) {
       : t("learn_collecting", {n: c.pairs}),
       c.active ? t("learn_coverage", {a: share(c.coverage_raw), b: share(c.coverage_calibrated)}) : "—"]);
   }
+  const nc = sl.pv_nowcast;
+  if (nc) rows.push([t("learn_nowcast"),
+    t("learn_nowcast_val", {r: nc.ratio.toFixed(2), a: nc.actual_kwh.toFixed(1), f: nc.forecast_kwh.toFixed(1)}),
+    t("learn_nowcast_state", {time: new Date(nc.measured_utc).toLocaleTimeString(locale(), {hour: "2-digit", minute: "2-digit"})})]);
   if (sl.drift && sl.drift.drift) rows.push([t("learn_drift"), esc(pick(sl.drift, "reasons").join(", ")), t("learn_drift_state")]);
   const hw = (d.hardware || {}).learned;
   if (hw) {

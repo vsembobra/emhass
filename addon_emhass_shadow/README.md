@@ -300,6 +300,13 @@ Each hour receives quality flags:
   solar P50, and adjust the P10–P90 interval to achieve about 80% coverage.
   The correction is tied to the model version and starts accumulating
   again after a model update.
+- **Solar right now (nowcast).** The latest two complete daylight hours
+  are compared with what was forecast for them, and the ratio scales the
+  solar forecast for the next four hours, fading linearly to no correction.
+  It catches cloud the weather model missed. It is measured at most once in
+  four hours; replans in between keep the same measurement. Hours where the
+  inverter throttled solar for lack of a sink are not measured, and the
+  ratio is bounded to 0.2–1.5.
 - **Drift.** Bias above 25% or interval coverage below 60% over a week
   triggers retraining ahead of schedule.
 - **Retraining** (`retrain_interval_days`). A new model

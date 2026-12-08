@@ -37,6 +37,7 @@ def test_single_report_matches_baseline(fake_site):  # noqa: F811
         report = pipeline.run()
     for key in NEW_KEYS:
         report["data"].pop(key)
+    report["data"]["self_learning"].pop("pv_nowcast")  # added in 0.23.0
     got = _normalised(json.loads(json.dumps(report, default=str)), str(fake_site["data"]))
     assert got == json.loads(BASELINE.read_text(encoding="utf-8"))
 

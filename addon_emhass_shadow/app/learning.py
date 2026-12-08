@@ -465,3 +465,119 @@ def self_correct(
     }
     calibrations = {target: fit_calibration(pairs[target], target, tz) for target in TARGETS}
     return calibrations, drift_status(pairs, now)
+
+
+# -- nowcast: short-range PV correction from the latest measured hours -------
+#
+# The calibration above is a two-week average per hour of day: it cannot see
+# a cloud deck the weather model missed today. The nowcast compares the
+# latest complete daylight hours with what was forecast for them and scales
+# the next hours by that ratio, fading linearly to no correction four hours
+# after the measurement. It is measured at most once in four hours, so the
+# routine replans in between keep the same measurement (still fading from
+# when it was taken) and the plan does not chase every passing cloud. Hours
+# where the inverter throttled PV for lack of a sink are never measured: their
+# output is below what the array could give.
+
+NOWCAST_HOURS = 4  # a measurement steers this many hours and is then renewed
+NOWCAST_LOOKBACK_HOURS = 2  # latest complete hours compared
+NOWCAST_MIN_EXPECTED_KWH = 0.2  # below this dawn noise would decide the ratio
+NOWCAST_BOUNDS = (0.2, 1.5)
+
+
+def _forecast_before(log: list[dict], start: pd.Timestamp) -> float | None:
+    """PV P50 of the latest run issued before ``start`` began, before any nowcast.
+
+    Its self-corrected value when logged (raw P50 for entries older than the
+    self-correction log), so a new measurement never compounds an older one.
+    """
+    key = start.isoformat()
+    best = None
+    for entry in log:
+        issue = pd.Timestamp(entry["issue_utc"]).tz_convert(UTC)
+        if issue > start or key not in entry.get("starts_utc", []):
+            continue
+        if best is None or issue > best[0]:
+            best = (issue, entry)
+    if best is None:
+        return None
+    entry = best[1]
+    index = entry["starts_utc"].index(key)
+    values = (
+        entry.get("pv_p50_before_nowcast")
+        or entry.get("pv_p50_used")
+        or (entry.get("pv") or {}).get("p50")
+        or []
+    )
+    return float(values[index]) if index < len(values) else None
+
+
+def nowcast_measure(log: list[dict], audit: pd.DataFrame, now: datetime) -> dict | None:
+    """Actual / forecast PV over the latest complete clean daylight hours."""
+    actual = actual_series(audit, "pv").dropna()
+    if actual.empty:
+        return None
+    actual.index = pd.DatetimeIndex(actual.index).tz_convert(UTC)
+    hour = pd.Timestamp(now).tz_convert(UTC).floor("h")
+    hours, measured, expected = [], 0.0, 0.0
+    for back in range(NOWCAST_LOOKBACK_HOURS, 0, -1):
+        start = hour - pd.Timedelta(hours=back)
+        if start not in actual.index:
+            continue
+        forecast = _forecast_before(log, start)
+        if forecast is None:
+            continue
+        hours.append(start.isoformat())
+        measured += float(actual[start])
+        expected += forecast
+    if not hours or expected < NOWCAST_MIN_EXPECTED_KWH:
+        return None
+    ratio = float(np.clip(measured / expected, *NOWCAST_BOUNDS))
+    return {
+        "measured_utc": pd.Timestamp(now).tz_convert(UTC).isoformat(),
+        "ratio": round(ratio, 4),
+        "hours_utc": hours,
+        "actual_kwh": round(measured, 3),
+        "forecast_kwh": round(expected, 3),
+    }
+
+
+def nowcast_factors(nowcast: dict | None, starts: pd.DatetimeIndex) -> np.ndarray:
+    """Per-hour PV factor: the ratio fading linearly over NOWCAST_HOURS."""
+    starts = pd.DatetimeIndex(starts).tz_convert(UTC)
+    if not nowcast:
+        return np.ones(len(starts))
+    base = pd.Timestamp(nowcast["measured_utc"]).tz_convert(UTC).floor("h")
+    lead = np.asarray((starts - base) / pd.Timedelta(hours=1), dtype=float)
+    weight = np.clip(1.0 - lead / NOWCAST_HOURS, 0.0, 1.0)
+    weight[lead < 0] = 0.0
+    return 1.0 + (float(nowcast["ratio"]) - 1.0) * weight
+
+
+def apply_nowcast(
+    nowcast: dict | None, p10, p50, p90, starts: pd.DatetimeIndex
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Scale the whole P10/P50/P90 band of the near hours by the nowcast."""
+    factor = nowcast_factors(nowcast, starts)
+    return tuple(np.clip(np.asarray(v, dtype=float) * factor, 0.0, None) for v in (p10, p50, p90))
+
+
+def nowcast_state(
+    path: Path, log: list[dict], audit: pd.DataFrame, now: datetime
+) -> dict | None:
+    """The nowcast in force: the stored one while under four hours old, else a
+    fresh measurement (stored). None when neither is available; a failed
+    measurement is not stored, so the next run tries again."""
+    now_utc = pd.Timestamp(now).tz_convert(UTC)
+    try:
+        stored = json.loads(Path(path).read_text(encoding="utf-8"))
+        age = now_utc - pd.Timestamp(stored["measured_utc"]).tz_convert(UTC)
+        if pd.Timedelta(0) <= age < pd.Timedelta(hours=NOWCAST_HOURS):
+            return stored
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    fresh = nowcast_measure(log, audit, now)
+    if fresh is not None:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(json.dumps(fresh, ensure_ascii=False), encoding="utf-8")
+    return fresh

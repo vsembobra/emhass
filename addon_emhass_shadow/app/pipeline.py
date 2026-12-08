@@ -3369,6 +3369,25 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         calibrations, drift = {}, {}
         self_learning_error = _failure(exc)
 
+    # Nowcast: the latest clean daylight hours against their forecast steer
+    # the next four hours (fading), measured at most once in four hours.
+    # Curtailed hours never count. Never let it break the plan.
+    pv_p50_before_nowcast = list(pv_p50)
+    pv_nowcast = None
+    try:
+        pv_nowcast = learning.nowcast_state(
+            weather_models.scoped(DATA / "pv_nowcast.json", model),
+            learning.read_forecast_log(DATA / "forecast_log.jsonl"),
+            audit,
+            issue,
+        )
+        if pv_nowcast is not None:
+            n10, n50, n90 = learning.apply_nowcast(pv_nowcast, pv_p10, pv_p50, pv_p90, starts_plan)
+            pv_p10, pv_p50, pv_p90 = n10.tolist(), n50.tolist(), n90.tolist()
+    except Exception as exc:
+        pv_nowcast = None
+        self_learning_error = self_learning_error or _failure(exc)
+
     pv_day = pv_day2 = None
     if weather is not None:
         pv_day = {
@@ -3526,6 +3545,9 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
                     # What the plan used (after self-correction), for the
                     # day-ahead sensors.
                     "pv_p50_used": [round(float(v), 3) for v in pv_p50],
+                    # Self-corrected but before the nowcast: what the next
+                    # nowcast is measured against, so it never compounds.
+                    "pv_p50_before_nowcast": [round(float(v), 3) for v in pv_p50_before_nowcast],
                     "pv_p10_used": [round(float(v), 3) for v in pv_p10],
                     "pv_p90_used": [round(float(v), 3) for v in pv_p90],
                     "load_p50_used": [
@@ -4153,6 +4175,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
                 "load": calibrations["load"].to_dict() if "load" in calibrations else None,
                 "pv": calibrations["pv"].to_dict() if "pv" in calibrations else None,
                 "drift": drift or None,
+                "pv_nowcast": pv_nowcast,
             },
         },
         "weather_hour": weather_hour(weather, issue),
