@@ -273,10 +273,23 @@ def test_throttled_reserve_lift_is_decided_per_inverter(site):
         site["states"][f"{SLAVE}{n}_soc"] = "10"  # below the new reserve
     site["events"].clear()
     report = pipeline.run()
-    assert not _writes(site, MASTER), report["notification"]
-    slave = _writes(site, SLAVE)
-    assert slave and all(float(v) > 10 for v in slave.values())
+    # 100 % against 10 %: the inverters disagree on every zone, so each zone
+    # goes to the plan on both at once, not only up to the reserve.
+    master, slave = _zone_values(_writes(site, MASTER), MASTER), _zone_values(_writes(site, SLAVE), SLAVE)
+    assert slave and all(float(v) > 10 for v in slave.values()), report["notification"]
+    assert master and all(slave[n] == v for n, v in master.items())  # one plan
+    assert set(slave) - set(master) == {n for n, v in slave.items() if v == 100}  # master already there
+    assert sum("— выравниваю" in line for line in report["summary"].splitlines()) == 6
     assert pipeline._last_apply_utc() == first
+    # Zones that agree keep the throttle: the reserve lift is decided per inverter.
+    ent = pipeline.resolve_entities(pipeline.options())
+    programs = {
+        0: [{"n": 1, "from": "00:00", "soc_pct": 100.0}],
+        1: [{"n": 1, "from": "00:00", "soc_pct": 10.0}],
+    }
+    items, deferred = pipeline.write_targets(ent, programs, {1: 30}, [], 5, pipeline.options(), {1: 25})
+    assert [(i["entity"], i["expected"]) for i in items] == [(f"{SLAVE}1_soc", 25.0)]
+    assert deferred == 1
 
 
 def _skipped(report) -> bool:
@@ -357,3 +370,59 @@ def test_duplicate_names_block_writes_at_runtime(site):
     assert not [e for e in site["events"] if e[0] == "write"]
     assert "Названия инверторов должны быть разными" in report["data"]["inverter_state_fallback"]
     assert _skipped(report)
+
+
+def test_throttled_run_aligns_a_lagging_inverter(site):
+    """A zone the inverters disagree on is written at once; agreeing zones wait."""
+    _independent(site)
+    pipeline.run()  # the full write
+    first = pipeline._last_apply_utc()
+    targets = _zone_values(_writes(site, MASTER), MASTER)
+    assert targets
+    lagging, target = max(targets.items(), key=lambda kv: kv[1])
+    site["states"][f"{SLAVE}{lagging}_soc"] = str(target - 10)  # unconfirmed or set by hand
+    agreeing = next(n for n in range(1, 7) if n != lagging and int(targets.get(n, 100)) <= 85)
+    for prefix in (MASTER, SLAVE):
+        site["states"][f"{prefix}{agreeing}_soc"] = str(int(targets.get(agreeing, 30)) + 10)
+    site["events"].clear()
+    report = pipeline.run()
+    assert not _writes(site, MASTER), report["notification"]
+    assert _writes(site, SLAVE) == {f"{SLAVE}{lagging}_soc": target}
+    assert report["apply_deferred"]["count"] >= 2  # the agreeing zone on both inverters
+    line = (
+        f"зона {lagging}: у инверторов разные значения "
+        f"(Инвертор 1: {target:g}%, Инвертор 2: {target - 10:g}%) — выравниваю"
+    )
+    assert f"• {line}" in report["summary"].splitlines()
+    assert f"• {line}" in report["notification"].splitlines()
+    assert line not in report["data"]["inverter_state_fallback"]
+    assert not report["advisory"]["apply_errors"]
+    assert pipeline._last_apply_utc() == first  # the throttle window is unchanged
+
+
+def test_throttled_run_aligns_a_flag_set_by_hand(site):
+    _independent_switches(site)
+    pipeline.run()  # the full write
+    assert site["states"]["switch.i2_program_3_charging"] == "off"
+    site["states"]["switch.i2_program_3_charging"] = "on"
+    site["events"].clear()
+    report = pipeline.run()
+    assert not _writes(site, "switch.inverter_"), report["notification"]
+    assert _writes(site, "switch.i2_") == {"switch.i2_program_3_charging": "turn_off"}
+    assert (
+        "• зона 3: у инверторов разные значения (Инвертор 1: off, Инвертор 2: on) — выравниваю"
+        in report["summary"].splitlines()
+    )
+
+
+def test_agreeing_inverters_stay_throttled(site):
+    _independent(site)
+    pipeline.run()
+    for n in range(1, 7):
+        site["states"][f"{MASTER}{n}_soc"] = "95"
+        site["states"][f"{SLAVE}{n}_soc"] = "95"
+    site["events"].clear()
+    report = pipeline.run()
+    assert not [e for e in site["events"] if e[0] == "write"], report["notification"]
+    assert report["apply_deferred"]["count"] > 0
+    assert "выравниваю" not in report["summary"]

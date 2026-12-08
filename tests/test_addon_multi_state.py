@@ -63,20 +63,21 @@ def test_divergence_needs_two_runs(fake_site):  # noqa: F811
     _setup(fake_site, "parallel")
     fake_site["states"]["sensor.i2_soc"] = "70"
     ent = pipeline.resolve_entities(pipeline.options())
-    assert pipeline.shared_battery_check(ent) == []
+    assert pipeline.shared_battery_check(ent, 10.0) == []
     assert _checks(fake_site) == {"divergent_runs": 1}
-    assert pipeline.shared_battery_check(ent) == ["похоже, батареи раздельные: SOC 60% и 70%"]
+    assert pipeline.shared_battery_check(ent, 10.0) == ["похоже, батареи раздельные: SOC 60% и 70%"]
     assert _checks(fake_site) == {"divergent_runs": 2}
     fake_site["states"]["sensor.i2_soc"] = "62"
-    assert pipeline.shared_battery_check(ent) == []
+    assert pipeline.shared_battery_check(ent, 10.0) == []
     assert _checks(fake_site) == {"divergent_runs": 0}
 
 
 def test_divergence_threshold_is_strict(fake_site):  # noqa: F811
     _setup(fake_site, "parallel")
+    _battery_power(fake_site, "0", "0")  # idle: the bare threshold
     fake_site["states"]["sensor.i2_soc"] = "63"
     ent = pipeline.resolve_entities(pipeline.options())
-    pipeline.shared_battery_check(ent)
+    pipeline.shared_battery_check(ent, 10.0)
     assert _checks(fake_site) == {"divergent_runs": 0}
 
 
@@ -84,9 +85,9 @@ def test_unavailable_slave_soc_does_not_count(fake_site):  # noqa: F811
     _setup(fake_site, "parallel")
     ent = pipeline.resolve_entities(pipeline.options())
     fake_site["states"]["sensor.i2_soc"] = "80"
-    pipeline.shared_battery_check(ent)
+    pipeline.shared_battery_check(ent, 10.0)
     fake_site["states"]["sensor.i2_soc"] = "unavailable"
-    assert pipeline.shared_battery_check(ent) == []
+    assert pipeline.shared_battery_check(ent, 10.0) == []
     assert _checks(fake_site) == {"divergent_runs": 1}
 
 
@@ -114,5 +115,46 @@ def test_divergence_counter_write_failure_never_crashes(fake_site, monkeypatch):
         raise OSError("disk full")
 
     monkeypatch.setattr(pipeline.data_store, "write_json", fail)
-    assert pipeline.shared_battery_check(ent) == []
+    assert pipeline.shared_battery_check(ent, 10.0) == []
     assert _checks(fake_site) is None
+
+
+def _battery_power(site, master_w: str, extra_w: str) -> None:
+    site["states"]["sensor.inverter_battery_power"] = master_w
+    site["states"]["sensor.i2_batt"] = extra_w
+
+
+def test_divergence_tolerates_sensor_lag_at_high_power(fake_site):  # noqa: F811
+    """Two SOC sensors polled minutes apart differ by more at 12 kW."""
+    _setup(fake_site, "parallel")
+    _battery_power(fake_site, "6000", "6000")  # 12 kW on 10 kWh: +10 pp
+    fake_site["states"]["sensor.i2_soc"] = "68"  # 8 pp from the master
+    ent = pipeline.resolve_entities(pipeline.options())
+    for _ in range(2):
+        assert pipeline.shared_battery_check(ent, 10.0) == []
+    assert _checks(fake_site) == {"divergent_runs": 0}
+    _battery_power(fake_site, "-6000", "-6000")  # charging: the sign does not matter
+    assert pipeline.shared_battery_check(ent, 10.0) == []
+    assert _checks(fake_site) == {"divergent_runs": 0}
+
+
+def test_idle_divergence_counts(fake_site):  # noqa: F811
+    _setup(fake_site, "parallel")
+    _battery_power(fake_site, "0", "0")
+    fake_site["states"]["sensor.i2_soc"] = "65"  # 5 pp, battery idle
+    ent = pipeline.resolve_entities(pipeline.options())
+    assert pipeline.shared_battery_check(ent, 10.0) == []
+    assert _checks(fake_site) == {"divergent_runs": 1}
+    assert pipeline.shared_battery_check(ent, 10.0) == ["похоже, батареи раздельные: SOC 60% и 65%"]
+
+
+def test_unknown_battery_power_skips_the_check(fake_site):  # noqa: F811
+    _setup(fake_site, "parallel")
+    _battery_power(fake_site, "0", "0")
+    fake_site["states"]["sensor.i2_soc"] = "70"
+    ent = pipeline.resolve_entities(pipeline.options())
+    pipeline.shared_battery_check(ent, 10.0)
+    assert _checks(fake_site) == {"divergent_runs": 1}
+    _battery_power(fake_site, "0", "unavailable")
+    assert pipeline.shared_battery_check(ent, 10.0) == []
+    assert _checks(fake_site) == {"divergent_runs": 1}  # unchanged

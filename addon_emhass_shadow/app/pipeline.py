@@ -1647,6 +1647,55 @@ def readback_ok(entity: str, expected, step_pct: float) -> bool:
         return False
 
 
+def _inverter_flag(flag: dict, entity: str, zone: dict | None, opts: dict) -> dict:
+    """The plan's flag item for one inverter's own grid-charge entity."""
+    if entity == flag["entity"]:
+        return flag  # the master's own entity, read with the plan
+    item = {**flag, "entity": entity, "current": zone["grid_charge"], "options": zone["grid_charge_options"]}
+    item["target_state"] = adapter.flag_state(item, opts)
+    return item
+
+
+def misaligned_zones(
+    ent: dict,
+    programs_by_inverter: dict[int, list[dict]],
+    flags: list[dict],
+    step_pct: int,
+    opts: dict,
+) -> dict[int, str]:
+    """Zones whose inverters disagree (independent topology), with the values.
+
+    A zone SOC at least one step apart between two inverters, or a
+    grid-charge flag on the plan on one inverter and off it on another (the
+    states themselves may be spelled differently: a switch and a select).
+    """
+    if ent["topology"] != "independent" or len(programs_by_inverter) < 2:
+        return {}
+    names = {i: ent["inverters"][i]["name"] for i in programs_by_inverter}
+    zones = {i: {p["n"]: p for p in programs} for i, programs in programs_by_inverter.items()}
+    result: dict[int, str] = {}
+    for n in sorted({n for by_n in zones.values() for n in by_n}):
+        socs = {
+            i: by_n[n]["soc_pct"]
+            for i, by_n in zones.items()
+            if n in by_n and by_n[n]["soc_pct"] is not None
+        }
+        if len(socs) > 1 and max(socs.values()) - min(socs.values()) >= step_pct:
+            result[n] = ", ".join(f"{names[i]}: {v:g}%" for i, v in socs.items())
+    for flag in flags:
+        if flag["n"] in result:
+            continue
+        items = {
+            i: _inverter_flag(
+                flag, ent["inverters"][i]["tou_grid_charge"][flag["n"] - 1], zones[i].get(flag["n"]), opts
+            )
+            for i in programs_by_inverter
+        }
+        if len({item["current"] == item["target_state"] for item in items.values()}) > 1:
+            result[flag["n"]] = ", ".join(f"{names[i]}: {item['current']}" for i, item in items.items())
+    return result
+
+
 def write_targets(
     ent: dict,
     programs_by_inverter: dict[int, list[dict]],
@@ -1655,6 +1704,7 @@ def write_targets(
     step_pct: int,
     opts: dict,
     zone_reserve: dict[int, int] | None = None,
+    aligned: set[int] | frozenset[int] = frozenset(),
 ) -> tuple[list[dict], int]:
     """Writes that bring each listed inverter to the plan, and the count held back.
 
@@ -1663,7 +1713,8 @@ def write_targets(
     own current value. Each inverter sets its own grid-charge entity, with its
     own select options (a slave's flag state comes from its zone read).
     zone_reserve is given when the write interval holds:
-    then only lifts to it and the flags that restore it go out. In
+    then only lifts to it and the flags that restore it go out, except in
+    the `aligned` zones (inverters that disagree), written as unthrottled. In
     independent mode every message carries the inverter's name.
     programs_by_inverter is keyed by the inverter's position in
     ent["inverters"]: names are labels only and may repeat.
@@ -1677,14 +1728,7 @@ def write_targets(
         zones = {p["n"]: p for p in programs_by_inverter[index]}
         for flag in flags:
             entity = inverter["tou_grid_charge"][flag["n"] - 1]
-            item = flag  # the master's own entity, read with the plan
-            if entity != flag["entity"]:
-                zone = zones[flag["n"]]
-                item = {
-                    **flag, "entity": entity, "current": zone["grid_charge"],
-                    "options": zone["grid_charge_options"],
-                }
-                item["target_state"] = adapter.flag_state(item, opts)
+            item = _inverter_flag(flag, entity, zones.get(flag["n"]), opts)
             label = f"заряд из сети, зона {flag['n']}"
             wanted = item["target_state"]
             if wanted is None:
@@ -1692,7 +1736,11 @@ def write_targets(
                 continue
             if item["current"] == wanted:
                 continue
-            if zone_reserve is not None and not (flag.get("for_reserve") and flag["desired"]):
+            if (
+                zone_reserve is not None
+                and flag["n"] not in aligned
+                and not (flag.get("for_reserve") and flag["desired"])
+            ):
                 deferred += 1
                 continue
             items.append({
@@ -1704,7 +1752,7 @@ def write_targets(
             target = zone_pct.get(p["n"])
             if target is None or abs(target - p["soc_pct"]) < step_pct:
                 continue
-            if zone_reserve is not None:
+            if zone_reserve is not None and p["n"] not in aligned:
                 # Only the outage reserve is written early, and only up to it.
                 target = zone_reserve.get(p["n"], 0)
                 if target - p["soc_pct"] < step_pct:
@@ -1718,6 +1766,14 @@ def write_targets(
                 "ok": f"зона {p['n']} ({p['from'][:5]}) {p['soc_pct']:.0f}→{target}%",
             })
     return items, deferred
+
+
+def _misaligned_lines(misaligned: dict[int, str]) -> list[str]:
+    """Informative lines: the zones aligned early (they never block a write)."""
+    return [
+        f"• зона {n}: у инверторов разные значения ({values}) — выравниваю"
+        for n, values in sorted(misaligned.items())
+    ]
 
 
 def execute_writes(
@@ -2297,6 +2353,7 @@ def inverter_programs(ent: dict) -> tuple[dict[int, list[dict]], list[str]]:
 
 INVERTER_CHECKS = "inverter_checks.json"
 SOC_DIVERGENCE_PP = 3.0
+SOC_POLL_LAG_H = 5 / 60  # two inverters' SOC sensors are read up to this far apart
 
 
 def inverter_report(
@@ -2354,8 +2411,23 @@ def pv_arrays_report(opts: dict) -> list[dict]:
     ]
 
 
-def shared_battery_check(ent: dict) -> list[str]:
-    """Warn when the inverters' SOCs keep disagreeing: probably separate batteries."""
+def _battery_power_kw(ent: dict) -> float | None:
+    """Current battery power of the whole set (kW, raw sign); None when any part is unknown."""
+    parts = []
+    for entity, scale in ent["sum_sensors"]["battery_power_kw_raw_sign"]:
+        manual = _plain_number(entity)
+        reading = manual if manual is not None else (_state_number(entity) if entity else None)
+        parts.append(None if reading is None else reading * scale)
+    return sum_parts(parts)
+
+
+def shared_battery_check(ent: dict, capacity_kwh: float) -> list[str]:
+    """Warn when the inverters' SOCs keep disagreeing: probably separate batteries.
+
+    The sensors are polled at different moments: at high battery power the
+    SOC moves between two reads, so the tolerance grows with it. With the
+    battery power unknown the check skips this run (counter unchanged).
+    """
     master = ent["inverters"][0]
     master_soc = _state_number(master["soc"]) if master["soc"] else None
     if master_soc is None:
@@ -2367,7 +2439,11 @@ def shared_battery_check(ent: dict) -> list[str]:
             readable.append(value)
     if not readable:
         return []
-    diverging = [v for v in readable if abs(v - master_soc) > SOC_DIVERGENCE_PP]
+    power_kw = _battery_power_kw(ent)
+    if power_kw is None or capacity_kwh <= 0:
+        return []
+    tolerance = SOC_DIVERGENCE_PP + abs(power_kw) / capacity_kwh * 100.0 * SOC_POLL_LAG_H
+    diverging = [v for v in readable if abs(v - master_soc) > tolerance]
     path = DATA / INVERTER_CHECKS
     try:
         count = int(data_store.read_json(path)["divergent_runs"])
@@ -3388,7 +3464,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
     elif ent["topology"] == "parallel":
         programs_by_inverter = {0: programs}
     if ent["topology"] != "single":
-        inverter_notes += shared_battery_check(ent)
+        inverter_notes += shared_battery_check(ent, float(opts["capacity_kwh"]))
     recommend_zone_socs(
         programs, floors, reserve_floors_plan[:HORIZON_HOURS], starts, tz, caps.soc_step_pct
     )
@@ -3543,6 +3619,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
     )
     next_apply_utc = last_apply + timedelta(hours=interval_h) if throttled else None
     deferred = 0
+    misaligned: dict[int, str] = {}  # zone -> values of inverters that disagree
     if opts.get("apply_mode", False) and inverter_notes:
         # Never write zones planned on a stand-in SOC or zone layout.
         apply_errors.append("запись пропущена: " + "; ".join(inverter_notes))
@@ -3576,6 +3653,13 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         # only (parallel slaves follow it); independent writes each inverter
         # that is off the plan, then retries an unconfirmed write once.
         independent = ent["topology"] == "independent"
+        if throttled and independent:
+            # Inverters on one battery that disagree on a zone (a write left
+            # unconfirmed, a zone changed by hand) are aligned now, not after
+            # the write interval.
+            misaligned = misaligned_zones(
+                ent, programs_by_inverter, grid_charge, caps.soc_step_pct, opts
+            )
         items, deferred = write_targets(
             ent,
             programs_by_inverter if independent else {0: programs},
@@ -3584,6 +3668,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             caps.soc_step_pct,
             opts,
             zone_reserve,
+            set(misaligned),
         )
         # floor_input_entity is read only (the inverter's current SOC floor,
         # shown next to the recommendation); the add-on never writes it.
@@ -3749,6 +3834,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             lines.append("• Инвертор: все целевые SOC совпадают с текущими — записей не было")
         if deferred:
             lines.append(deferred_line(deferred, next_apply_utc, tz, interval_h))
+        lines += _misaligned_lines(misaligned)
         if apply_errors:
             lines.append(f"• Ошибка записи: {', '.join(apply_errors)}")
     if models_learning:
@@ -3827,6 +3913,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             summary.append(f"• Записал: {'; '.join(written)}")
         if deferred:
             summary.append(deferred_line(deferred, next_apply_utc, tz, interval_h))
+        summary += _misaligned_lines(misaligned)
         if apply_errors:
             summary.append(f"• ⚠️ Не удалось записать: {', '.join(apply_errors)}")
     else:
