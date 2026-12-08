@@ -289,11 +289,12 @@
       <label id="discovery-single"><span data-i18n="discovery_device">Инвертор</span> <select id="discovery-device" onchange="renderDiscoveryPreview()"></select></label>
       <div id="discovery-multi" hidden>
         <div id="discovery-list"></div>
-        <label><span data-i18n="discovery_topology">Схема</span> <select id="discovery-topology"><option value="parallel" data-i18n="discovery_parallel">Параллельно</option><option value="independent" data-i18n="discovery_independent">Независимо</option></select></label>
+        <label><span data-i18n="discovery_topology">Схема</span> <select id="discovery-topology" onchange="renderDiscoveryPreview()"><option value="parallel" data-i18n="discovery_parallel">Параллельно</option><option value="independent" data-i18n="discovery_independent">Независимо</option></select></label>
         <div class="sub" data-i18n="discovery_topology_note">Параллельно — настройки меняются на мастере и применяются к обоим; независимо — аддон пишет в каждый.</div>
         <div class="sub" id="discovery-shared-warning" hidden data-i18n="discovery_separate">Похоже, батареи раздельные — такой вариант не поддерживается.</div>
       </div>
       <table><tbody id="discovery-values"></tbody></table>
+      <div class="sub" id="discovery-warnings" role="alert" style="color: var(--warn)" hidden></div>
       <button id="discovery-save" onclick="saveDiscovery()" disabled data-i18n="discovery_save">Сохранить найденные настройки</button>
     </div>
   </div>
@@ -351,7 +352,7 @@ const I18N = {
     fld_entity_battery_power: "Батарея", fld_entity_grid_power: "Сеть", fld_entity_export_counter: "Счётчик экспорта",
     fld_entity_battery_soc: "SOC батареи",
     arr_total: "Всего панелей: {v} кВтп (с основным полем)",
-    inv_available: "доступен", inv_unavailable: "недоступен",
+    inv_available: "доступен", inv_unavailable: "недоступен", inv_blocked: "запись заблокирована",
     entities_other: "Другие сущности",
     save_failed: "Не сохранилось: ", saved_rejected: "Сохранено, но эти ключи отклонены: ",
     card_rec: "Рекомендуемый пол SOC", card_load: "Нагрузка, 24 ч",
@@ -467,6 +468,7 @@ const I18N = {
     discovery_save: "Сохранить найденные настройки", discovery_saved: "Найденные настройки сохранены. Проверьте обязательные сенсоры ниже.",
     discovery_error: "Поиск не выполнен: ",
     discovery_topology: "Схема", discovery_parallel: "Параллельно", discovery_independent: "Независимо", discovery_master: "мастер",
+    discovery_single: "Один инвертор", discovery_extras: "Дополнительные инверторы", discovery_preview_failed: "Предпросмотр не получен: ",
     discovery_topology_note: "Параллельно — настройки меняются на мастере и применяются к обоим; независимо — аддон пишет в каждый.",
     discovery_separate: "Похоже, батареи раздельные — такой вариант не поддерживается.",
     choice_auto: "Auto — подбор Open-Meteo", choice_ecmwf: "ECMWF — IFS HRES",
@@ -518,7 +520,7 @@ const I18N = {
     fld_entity_battery_power: "Battery", fld_entity_grid_power: "Grid", fld_entity_export_counter: "Export counter",
     fld_entity_battery_soc: "Battery SOC",
     arr_total: "Total panels: {v} kWp (including the main array)",
-    inv_available: "available", inv_unavailable: "unavailable",
+    inv_available: "available", inv_unavailable: "unavailable", inv_blocked: "writes blocked",
     entities_other: "Other entities",
     save_failed: "Save failed: ", saved_rejected: "Saved, but these keys were rejected: ",
     card_rec: "Recommended SOC floor", card_load: "Load, 24 h",
@@ -634,6 +636,7 @@ const I18N = {
     discovery_save: "Save discovered settings", discovery_saved: "Discovered settings saved. Check the required sensors below.",
     discovery_error: "Search failed: ",
     discovery_topology: "Topology", discovery_parallel: "Parallel", discovery_independent: "Independent", discovery_master: "master",
+    discovery_single: "Single inverter", discovery_extras: "Extra inverters", discovery_preview_failed: "Preview failed: ",
     discovery_topology_note: "Parallel: settings change on the master and apply to both; independent: the add-on writes to each.",
     discovery_separate: "The batteries look separate — this setup is not supported.",
     choice_auto: "Auto — Open-Meteo selection", choice_ecmwf: "ECMWF — IFS HRES",
@@ -908,12 +911,51 @@ function discoveryChoice() {
   return value === "" ? null : discoveryCandidates[Number(value)];
 }
 
-function renderDiscoveryPreview() {
+function discoveryBody(candidate) {
+  const checked = discoveryCandidates.length >= 2 ? discoveryChecked() : [];
+  return checked.length >= 2
+    ? {candidate_ids: checked.map(c => c.id), master_id: candidate.id, topology: document.getElementById("discovery-topology").value, lang: LANG}
+    : {candidate_id: candidate.id, lang: LANG};
+}
+
+// The preview is what saving stores (the server computes it): topology,
+// extra inverters, summed limits, and what the save would drop.
+let discoveryPreviewSeq = 0;
+async function renderDiscoveryPreview() {
   const candidate = discoveryChoice();
-  document.getElementById("discovery-save").disabled = !candidate;
-  document.getElementById("discovery-values").innerHTML = Object.entries((candidate || {}).options || {})
-    .map(([key, value]) => "<tr><td>" + esc(pick((candidate.labels || {})[key] || {label: key}, "label")) +
-      "</td><td>" + esc(String(value)) + "</td></tr>").join("");
+  const seq = ++discoveryPreviewSeq;
+  const values = document.getElementById("discovery-values");
+  const warnings = document.getElementById("discovery-warnings");
+  document.getElementById("discovery-save").disabled = true;
+  values.innerHTML = "";
+  warnings.hidden = true;
+  if (!candidate) return;
+  try {
+    const response = await fetch("api/discovery/preview", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(discoveryBody(candidate)), signal: AbortSignal.timeout(15000),
+    });
+    const result = await response.json();
+    if (seq !== discoveryPreviewSeq) return;
+    if (!response.ok || result.error) throw new Error(result.error || response.status);
+    const topologies = {single: t("discovery_single"), parallel: t("discovery_parallel"), independent: t("discovery_independent")};
+    values.innerHTML = Object.entries(result.options).map(([key, value]) => {
+      const label = key === "inverter_topology" ? t("discovery_topology")
+        : key === "extra_inverters" ? t("discovery_extras")
+        : pick((candidate.labels || {})[key] || {label: key}, "label");
+      const text = key === "inverter_topology" ? (topologies[value] || value)
+        : key === "extra_inverters" ? (value.map(e => e.name).join(", ") || "—")
+        : String(value);
+      return "<tr><td>" + esc(label) + "</td><td>" + esc(text) + "</td></tr>";
+    }).join("");
+    warnings.innerHTML = result.warnings.map(w => "<div>⚠️ " + esc(w) + "</div>").join("");
+    warnings.hidden = !result.warnings.length;
+    document.getElementById("discovery-save").disabled = false;
+  } catch (error) {
+    if (seq !== discoveryPreviewSeq) return;
+    warnings.textContent = t("discovery_preview_failed") + error.message;
+    warnings.hidden = false;
+  }
 }
 
 async function saveDiscovery() {
@@ -922,13 +964,9 @@ async function saveDiscovery() {
   const button = document.getElementById("discovery-save");
   button.disabled = true;
   try {
-    const checked = discoveryCandidates.length >= 2 ? discoveryChecked() : [];
-    const body = checked.length >= 2
-      ? {candidate_ids: checked.map(c => c.id), master_id: candidate.id, topology: document.getElementById("discovery-topology").value, lang: LANG}
-      : {candidate_id: candidate.id, lang: LANG};
     const response = await fetch("api/discovery/apply", {
       method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(body), signal: AbortSignal.timeout(35000),
+      body: JSON.stringify(discoveryBody(candidate)), signal: AbortSignal.timeout(35000),
     });
     const result = await response.json();
     if (!response.ok || result.error) throw new Error(result.error || response.status);

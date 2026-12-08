@@ -277,3 +277,83 @@ def test_throttled_reserve_lift_is_decided_per_inverter(site):
     slave = _writes(site, SLAVE)
     assert slave and all(float(v) > 10 for v in slave.values())
     assert pipeline._last_apply_utc() == first
+
+
+def _skipped(report) -> bool:
+    return any(e.startswith("запись пропущена") for e in report["advisory"]["apply_errors"])
+
+
+def test_supervisor_options_with_blank_extra_templates_still_plan(site):
+    """Options saved in the Supervisor tab skip the panel's topology check."""
+    _setup(site, "independent", tou_soc_entity_template="", tou_time_entity_template="")
+    site["setup"](apply_mode=True)
+    report = pipeline.run()
+    assert report["advisory"]["programs"]
+    assert report["advisory"]["optimizer"] is not None
+    assert not [e for e in site["events"] if e[0] == "write"]
+    notes = report["data"]["inverter_state_fallback"]
+    assert any("не задан tou_soc_entity_template" in n for n in notes)
+    assert _skipped(report)
+    assert "в инвертор ничего не записано" in report["summary"]
+
+
+def test_supervisor_options_single_with_extras_block_writes(site):
+    _setup(site, "single")
+    site["setup"](apply_mode=True)
+    report = pipeline.run()
+    assert report["advisory"]["programs"]
+    assert not [e for e in site["events"] if e[0] == "write"]
+    notes = report["data"]["inverter_state_fallback"]
+    assert any("«Один инвертор» не допускает" in n for n in notes)
+    assert _skipped(report)
+
+
+def test_inverter_programs_never_raise_on_missing_templates(fake_site):  # noqa: F811
+    _setup(fake_site, "independent", tou_soc_entity_template="", tou_time_entity_template="")
+    ent = pipeline.resolve_entities(pipeline.options())
+    programs, notes = pipeline.inverter_programs(ent)
+    assert programs[1] == []
+    assert notes == ["Инвертор 2: зоны недоступны (шаблоны зон не заданы или неверны)"]
+
+
+def test_supervisor_options_with_malformed_extra_template_still_plan(site):
+    _setup(site, "independent", tou_soc_entity_template="number.i2_{zone}_soc")
+    site["setup"](apply_mode=True)
+    report = pipeline.run()
+    assert report["advisory"]["programs"]
+    assert not [e for e in site["events"] if e[0] == "write"]
+    assert "Инвертор 2: зоны недоступны (шаблоны зон не заданы или неверны)" in (
+        report["data"]["inverter_state_fallback"]
+    )
+    assert _skipped(report)
+
+
+def test_duplicate_names_keep_each_inverters_programs(fake_site):  # noqa: F811
+    _setup(fake_site, "independent", name="Инвертор 1")
+    fake_site["states"]["time.i2_program_3_time"] = "09:00:00"
+    ent = pipeline.resolve_entities(pipeline.options())
+    programs, notes = pipeline.inverter_programs(ent)
+    assert list(programs) == [0, 1]
+    assert programs[0][2]["from"].startswith("10:00")
+    assert programs[1][2]["from"].startswith("09:00")
+    assert notes == ["зона 3: 10:00 у Инвертор 1, 09:00 у Инвертор 1"]
+
+
+def test_duplicate_names_write_targets_decided_per_inverter(fake_site):  # noqa: F811
+    _setup(fake_site, "independent", name="Инвертор 1")
+    ent = pipeline.resolve_entities(pipeline.options())
+    programs, _ = pipeline.inverter_programs(ent)
+    for p in programs[1]:
+        p["soc_pct"] = 50.0  # the slave is on the plan, the master (30 %) is not
+    items, deferred = pipeline.write_targets(ent, programs, {1: 50}, [], 5, pipeline.options())
+    assert [i["entity"] for i in items] == [f"{MASTER}1_soc"]
+    assert deferred == 0
+
+
+def test_duplicate_names_block_writes_at_runtime(site):
+    _setup(site, "independent", name="Инвертор 1")
+    site["setup"](apply_mode=True)
+    report = pipeline.run()
+    assert not [e for e in site["events"] if e[0] == "write"]
+    assert "Названия инверторов должны быть разными" in report["data"]["inverter_state_fallback"]
+    assert _skipped(report)

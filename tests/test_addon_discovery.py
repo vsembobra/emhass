@@ -2,6 +2,7 @@
 
 import json
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -450,3 +451,96 @@ def test_apply_set_saves_extras_and_rejects_invalid_topology(tmp_path, monkeypat
     c = _cand("c", "C", "sensor.c_soc", grid_charge=False)
     with pytest.raises(ValueError):
         pipeline.apply_discovery_set([a, c], "a", "independent")
+
+
+def _current_set(tmp_path, monkeypatch, **stored):
+    monkeypatch.setattr(pipeline, "DATA", tmp_path)
+    (tmp_path / "options.json").write_text(json.dumps(stored))
+    return (tmp_path / "options.json").read_text()
+
+
+def test_discovery_preview_shows_the_full_result_and_saves_nothing(tmp_path, monkeypatch):
+    original = _current_set(tmp_path, monkeypatch)
+    a = _cand("a", "A", "sensor.a_soc", max_charge_kw=5.0, max_discharge_kw=6.0)
+    b = _cand("b", "B", "sensor.b_soc", max_charge_kw=4.0, max_discharge_kw=7.5)
+    preview = pipeline.discovery_preview([a, b], "a", "parallel")
+    opts = preview["options"]
+    assert opts == discovery.set_options([a, b], "a", "parallel")
+    assert opts["inverter_topology"] == "parallel"
+    assert [e["name"] for e in opts["extra_inverters"]] == ["B"]
+    assert (opts["max_charge_kw"], opts["max_discharge_kw"]) == (9.0, 13.5)
+    assert preview["warnings"] == ["Схема сменится: «Один инвертор» → «Параллельно»"]
+    assert (tmp_path / "options.json").read_text() == original
+
+
+def test_discovery_preview_warns_when_extras_would_be_removed(tmp_path, monkeypatch):
+    _current_set(
+        tmp_path,
+        monkeypatch,
+        inverter_topology="independent",
+        extra_inverters=[{"name": "Инвертор 2"}, {"name": "Инвертор 3"}],
+    )
+    a = _cand("a", "A", "sensor.a_soc")
+    single = pipeline.discovery_preview([a], "", "single")
+    assert single["options"]["inverter_topology"] == "single"
+    assert single["options"]["extra_inverters"] == []
+    assert single["warnings"] == [
+        "Схема сменится: «Независимо» → «Один инвертор»",
+        "Будут удалены дополнительные инверторы: Инвертор 2, Инвертор 3 — история нагрузки и PV пересоберётся для нового набора",
+    ]
+    en = pipeline.discovery_preview([a], "", "single", "en")["warnings"]
+    assert en[1].startswith("Saving removes the extra inverters: Инвертор 2, Инвертор 3")
+    b = _cand("b", "Инвертор 2", "sensor.b_soc")
+    kept = pipeline.discovery_preview([a, b], "a", "independent")
+    assert kept["warnings"] == [
+        "Будут удалены дополнительные инверторы: Инвертор 3 — история нагрузки и PV пересоберётся для нового набора"
+    ]
+
+
+def test_discovery_preview_endpoint(tmp_path, monkeypatch):
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    import main
+
+    _current_set(tmp_path, monkeypatch, inverter_topology="parallel", extra_inverters=[{"name": "Old"}])
+    monkeypatch.setattr(main, "DATA", tmp_path)
+    saved = []
+    monkeypatch.setattr(pipeline, "_post_options", lambda opts: saved.append(opts))
+    a = _cand("a", "A", "sensor.a_soc")
+    b = _cand("b", "B", "sensor.b_soc")
+
+    class Done:
+        def status(self):
+            return {"running": False, "result": {"candidates": [a, b]}, "error": None}
+
+    monkeypatch.setattr(main, "SEARCH", Done())
+    server = ThreadingHTTPServer(("127.0.0.1", 0), main.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+
+    def post(body):
+        request = urllib.request.Request(
+            base + "/api/discovery/preview",
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return json.load(response)
+
+    try:
+        one = post({"candidate_id": "b"})
+        assert one["options"]["entity_battery_soc"] == "sensor.b_soc"
+        assert one["options"]["extra_inverters"] == []
+        assert len(one["warnings"]) == 2
+        both = post({"candidate_ids": ["a", "b"], "master_id": "a", "topology": "independent", "lang": "en"})
+        assert both["options"]["inverter_topology"] == "independent"
+        assert both["warnings"][0] == "The topology changes: «Parallel» → «Independent»"
+        with pytest.raises(urllib.error.HTTPError) as error:
+            post({"candidate_id": "zzz"})
+        assert error.value.code == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert saved == []

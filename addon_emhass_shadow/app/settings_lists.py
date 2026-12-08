@@ -79,6 +79,21 @@ def _is_number(text: str) -> bool:
         return False
 
 
+def _zone_entities(template: str, zones: range) -> set[str]:
+    try:
+        return {template.format(n=n) for n in zones}
+    except (KeyError, IndexError, ValueError):
+        return {template}
+
+
+def _duplicate(text: str, key: str, ru: bool) -> ValueError:
+    return ValueError(
+        f"Сущность {text} указана у двух инверторов ({key})"
+        if ru
+        else f"Entity {text} is set on two inverters ({key})"
+    )
+
+
 def _name(row: dict, error: str, lang: str) -> str:
     name = row.get("name")
     if not isinstance(name, str) or not name.strip():
@@ -195,6 +210,20 @@ def check_topology(opts: dict, lang: str = "ru") -> None:
                 if ru
                 else "Independent topology: set the grid-charge flag template on every inverter or on none"
             )
+        # A copied row with unchanged templates would read and write the
+        # master's zones twice while the real inverter drifts.
+        zones = range(1, max(1, int(opts.get("tou_zones") or 6)) + 1)
+        for key in INVERTER_TEMPLATE_KEYS:
+            seen: set[str] = set()
+            for inverter in inverters:
+                text = str(inverter.get(key) or "").strip().lower()
+                if not text or text == "none":
+                    continue
+                entities = _zone_entities(text, zones)
+                shared = sorted(entities & seen)
+                if shared:
+                    raise _duplicate(shared[0], key, ru)
+                seen |= entities
     for key in INVERTER_ENTITY_KEYS:
         seen = set()
         for inverter in inverters:
@@ -202,11 +231,7 @@ def check_topology(opts: dict, lang: str = "ru") -> None:
             if not text or text == "none" or _is_number(text):
                 continue
             if text in seen:
-                raise ValueError(
-                    f"Сущность {text} указана у двух инверторов ({key})"
-                    if ru
-                    else f"Entity {text} is set on two inverters ({key})"
-                )
+                raise _duplicate(text, key, ru)
             seen.add(text)
     for names, what_ru, what_en in (
         ([i["name"] for i in inverters], "инверторов", "inverter"),

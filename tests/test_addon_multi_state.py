@@ -37,7 +37,7 @@ def test_zone_time_mismatch_blocks_writes(fake_site):  # noqa: F811
     fake_site["states"]["time.i2_program_3_time"] = "09:00:00"
     ent = pipeline.resolve_entities(pipeline.options())
     programs, notes = pipeline.inverter_programs(ent)
-    assert set(programs) == {"Инвертор 1", "Инвертор 2"}
+    assert set(programs) == {0, 1}  # by position: names may repeat
     assert notes == ["зона 3: 10:00 у Инвертор 1, 09:00 у Инвертор 2"]
     fake_site["setup"](apply_mode=True)
     report = pipeline.run()
@@ -103,3 +103,16 @@ def test_parallel_reads_only_master_programs(fake_site):  # noqa: F811
     report = pipeline.run()
     assert list(report["advisory"]["programs_by_inverter"]) == ["Инвертор 1"]
     assert not any("зона 3" in n or "Инвертор 2" in n for n in report["data"]["inverter_state_fallback"])
+
+
+def test_divergence_counter_write_failure_never_crashes(fake_site, monkeypatch):  # noqa: F811
+    _setup(fake_site, "parallel")
+    fake_site["states"]["sensor.i2_soc"] = "70"
+    ent = pipeline.resolve_entities(pipeline.options())
+
+    def fail(path, value):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pipeline.data_store, "write_json", fail)
+    assert pipeline.shared_battery_check(ent) == []
+    assert _checks(fake_site) is None

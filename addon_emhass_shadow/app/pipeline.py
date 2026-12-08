@@ -132,6 +132,15 @@ def _role_pairs(ent: dict, field: str) -> list[tuple[str, float]]:
     return list(pairs) if pairs else [ent["mean_sensors"][field]]
 
 
+def _extra_zone_entities(template: str, zones: range) -> list[str]:
+    """An extra inverter's zone entities; none for a template that cannot be
+    expanded (options saved in the Supervisor tab skip the panel's check)."""
+    try:
+        return [template.format(n=n) for n in zones]
+    except (KeyError, IndexError, ValueError):
+        return []
+
+
 def resolve_entities(opts: dict) -> dict:
     """Entity map: every HA entity id comes from the add-on options.
 
@@ -167,13 +176,15 @@ def resolve_entities(opts: dict) -> dict:
         soc_tpl = str(extra.get("tou_soc_entity_template") or "")
         time_tpl = str(extra.get("tou_time_entity_template") or "")
         charge_tpl = str(extra.get("tou_grid_charge_entity_template") or "")
+        tou_soc = _extra_zone_entities(soc_tpl, zones) if soc_tpl and time_tpl else []
+        tou_time = _extra_zone_entities(time_tpl, zones) if tou_soc else []
         inverters.append(
             {
                 "name": extra.get("name", ""),
                 "soc": str(extra.get("entity_battery_soc") or "").strip(),
-                "tou_soc": [soc_tpl.format(n=n) for n in zones] if soc_tpl and time_tpl else [],
-                "tou_time": [time_tpl.format(n=n) for n in zones] if soc_tpl and time_tpl else [],
-                "tou_grid_charge": [charge_tpl.format(n=n) for n in zones] if charge_tpl.strip() else [],
+                "tou_soc": tou_soc if tou_time else [],
+                "tou_time": tou_time,
+                "tou_grid_charge": _extra_zone_entities(charge_tpl, zones) if charge_tpl.strip() else [],
             }
         )
     return {
@@ -1611,7 +1622,7 @@ def readback_ok(entity: str, expected, step_pct: float) -> bool:
 
 def write_targets(
     ent: dict,
-    programs_by_inverter: dict[str, list[dict]],
+    programs_by_inverter: dict[int, list[dict]],
     zone_pct: dict[int, int],
     flags: list[dict],
     step_pct: int,
@@ -1627,14 +1638,16 @@ def write_targets(
     zone_reserve is given when the write interval holds:
     then only lifts to it and the flags that restore it go out. In
     independent mode every message carries the inverter's name.
+    programs_by_inverter is keyed by the inverter's position in
+    ent["inverters"]: names are labels only and may repeat.
     """
     items: list[dict] = []
     deferred = 0
-    for inverter in ent["inverters"]:
-        if inverter["name"] not in programs_by_inverter:
+    for index, inverter in enumerate(ent["inverters"]):
+        if index not in programs_by_inverter:
             continue
         prefix = f"{inverter['name']}: " if ent["topology"] == "independent" else ""
-        zones = {p["n"]: p for p in programs_by_inverter[inverter["name"]]}
+        zones = {p["n"]: p for p in programs_by_inverter[index]}
         for flag in flags:
             entity = inverter["tou_grid_charge"][flag["n"] - 1]
             item = flag  # the master's own entity, read with the plan
@@ -1660,7 +1673,7 @@ def write_targets(
                 "entity": entity, "service": adapter.flag_service(entity, wanted), "expected": wanted,
                 "ok": f"заряд из сети зона {flag['n']}: {wanted} ({flag['reason']})",
             })
-        for p in programs_by_inverter[inverter["name"]]:
+        for p in programs_by_inverter[index]:
             target = zone_pct.get(p["n"])
             if target is None or abs(target - p["soc_pct"]) < step_pct:
                 continue
@@ -2216,18 +2229,23 @@ def _read_zones(inverter: dict) -> tuple[list[dict], list[int], list[int]]:
     return programs, missing, flag_missing
 
 
-def inverter_programs(ent: dict) -> tuple[dict[str, list[dict]], list[str]]:
-    """Every inverter's live zones by name, plus notes (independent topology).
+def inverter_programs(ent: dict) -> tuple[dict[int, list[dict]], list[str]]:
+    """Every inverter's live zones by its position in ent["inverters"], plus
+    notes (independent topology). Names are labels only and may repeat.
 
     No stand-ins: an unreadable zone or grid-charge flag is a note, flags
     must be set on every inverter or none, and zone start times must equal
-    the master's, since the add-on only writes zone SOCs and flags.
+    the master's, since the add-on only writes zone SOCs and flags. An
+    inverter without zone templates (options saved outside the panel) is
+    an unreadable-zones note too.
     """
-    by_name: dict[str, list[dict]] = {}
+    by_index: dict[int, list[dict]] = {}
     notes: list[str] = []
-    for inverter in ent["inverters"]:
+    for index, inverter in enumerate(ent["inverters"]):
         programs, missing, flag_missing = _read_zones(inverter)
-        by_name[inverter["name"]] = programs
+        by_index[index] = programs
+        if not inverter["tou_soc"]:
+            notes.append(f"{inverter['name']}: зоны недоступны (шаблоны зон не заданы или неверны)")
         if missing:
             notes.append(f"{inverter['name']}: зоны {missing} недоступны")
         if len(flag_missing) == 1:
@@ -2238,16 +2256,16 @@ def inverter_programs(ent: dict) -> tuple[dict[str, list[dict]], list[str]]:
         # The save check forbids it; options edited elsewhere skip that check.
         notes.append("шаблон флага заряда из сети задан не у всех инверторов")
     master = ent["inverters"][0]
-    master_zones = by_name[master["name"]]
+    master_zones = by_index[0]
     unreadable = ("", "unavailable", "unknown")
-    for inverter in ent["inverters"][1:]:
-        for mine, theirs in zip(master_zones, by_name[inverter["name"]], strict=True):
+    for index, inverter in enumerate(ent["inverters"][1:], start=1):
+        for mine, theirs in zip(master_zones, by_index[index]):
             if mine["from"] in unreadable or theirs["from"] in unreadable:
                 continue
             a, b = mine["from"][:5], theirs["from"][:5]
             if a != b:
                 notes.append(f"зона {mine['n']}: {a} у {master['name']}, {b} у {inverter['name']}")
-    return by_name, notes
+    return by_index, notes
 
 
 INVERTER_CHECKS = "inverter_checks.json"
@@ -2255,10 +2273,17 @@ SOC_DIVERGENCE_PP = 3.0
 
 
 def inverter_report(
-    opts: dict, ent: dict, notes: list[str], master_stand_in: bool
+    opts: dict, ent: dict, notes: list[str], master_notes: list[str]
 ) -> list[dict]:
-    """Per-inverter status for the report: availability, notes, live summed readings."""
+    """Per-inverter status for the report: availability, notes, live summed readings.
+
+    master_notes are the master's stand-in notes (it is then unavailable).
+    A note that names no inverter (zone-time mismatch, SOC divergence, an
+    invalid set) blocks every write: each non-master inverter shows it.
+    """
     extras = opts.get("extra_inverters") or []
+    prefixes = tuple(f"{inverter['name']}:" for inverter in ent["inverters"])
+    shared = [n for n in notes if n not in master_notes and not n.startswith(prefixes)]
     result = []
     for index, inverter in enumerate(ent["inverters"]):
         mine = [n for n in notes if n.startswith(f"{inverter['name']}:")]
@@ -2273,8 +2298,8 @@ def inverter_report(
         result.append(
             {
                 "name": inverter["name"],
-                "available": not mine and not (index == 0 and master_stand_in),
-                "notes": mine,
+                "available": not mine and not (index == 0 and master_notes),
+                "notes": mine + (shared if index else []),
                 "values": values,
             }
         )
@@ -2322,7 +2347,10 @@ def shared_battery_check(ent: dict) -> list[str]:
     except (OSError, ValueError, KeyError, TypeError):
         count = 0
     count = count + 1 if diverging else 0
-    data_store.write_json(path, {"divergent_runs": count})
+    try:
+        data_store.write_json(path, {"divergent_runs": count})
+    except Exception as exc:  # a lost counter only delays the warning by a run
+        _failure(exc)
     if count < 2:
         return []
     return [f"похоже, батареи раздельные: SOC {master_soc:g}% и {v:g}%" for v in diverging]
@@ -2345,6 +2373,21 @@ def _failure(exc: BaseException) -> str:
 
     traceback.print_exception(exc)
     return f"{type(exc).__name__}: {exc}"[:300]
+
+
+def outage_load_observations(audit: pd.DataFrame) -> list[LoadObservation]:
+    """Critical load measured during outages, for sizing the outage reserve.
+
+    Rows kept from another inverter set (load_filter "inverter_set") hold
+    only part of today's sum: they would undersize the reserve.
+    """
+    return [
+        LoadObservation(at.to_pydatetime(), float(row["critical_load_kw"]))
+        for at, row in audit.iterrows()
+        if row["grid_quality"] in ("recorded_outage", "low_grid_voltage")
+        and pd.notna(row["critical_load_kw"])
+        and row.get("load_filter") != "inverter_set"
+    ]
 
 
 def _fallback_load_prediction(audit: pd.DataFrame, starts: pd.DatetimeIndex, tz) -> pd.DataFrame:
@@ -2717,6 +2760,47 @@ def apply_discovery_set(
 ) -> dict:
     """Save several reviewed inverters on one battery (master + extra_inverters)."""
     return update_options(discovery.set_options(candidates, master_id, topology), lang=lang)
+
+
+_TOPOLOGY_LABELS = {
+    "single": ("Один инвертор", "Single inverter"),
+    "parallel": ("Параллельно", "Parallel"),
+    "independent": ("Независимо", "Independent"),
+}
+
+
+def discovery_preview(
+    candidates: list[dict], master_id: str | None, topology: str, lang: str = "ru"
+) -> dict:
+    """What saving this discovery choice would store, and what it would drop.
+
+    Saving replaces the whole inverter set, so an owner with extra inverters
+    who saves one found inverter loses them; the warnings say so first.
+    Nothing is saved here.
+    """
+    proposed = discovery.set_options(candidates, master_id, topology)
+    current = options()
+    ru = lang != "en"
+    warnings = []
+    old = str(current.get("inverter_topology") or "single")
+    new = proposed["inverter_topology"]
+    if old != new:
+        label = {k: v[0 if ru else 1] for k, v in _TOPOLOGY_LABELS.items()}
+        warnings.append(
+            f"Схема сменится: «{label.get(old, old)}» → «{label.get(new, new)}»"
+            if ru
+            else f"The topology changes: «{label.get(old, old)}» → «{label.get(new, new)}»"
+        )
+    kept = {e["name"] for e in proposed["extra_inverters"]}
+    removed = [str(e.get("name") or "") for e in current.get("extra_inverters") or []]
+    removed = [name for name in removed if name not in kept]
+    if removed:
+        warnings.append(
+            f"Будут удалены дополнительные инверторы: {', '.join(removed)} — история нагрузки и PV пересоберётся для нового набора"
+            if ru
+            else f"Saving removes the extra inverters: {', '.join(removed)} — load and PV history is rebuilt for the new set"
+        )
+    return {"options": proposed, "warnings": warnings}
 
 
 ENTITY_CHECK_LABELS = {
@@ -3099,12 +3183,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         site_timezone=site["time_zone"],
     )
     events = load_outage_events()
-    observations = [
-        LoadObservation(at.to_pydatetime(), float(row["critical_load_kw"]))
-        for at, row in audit.iterrows()
-        if row["grid_quality"] in ("recorded_outage", "low_grid_voltage")
-        and pd.notna(row["critical_load_kw"])
-    ]
+    observations = outage_load_observations(audit)
     plan = calculate_reserve(issue, events, observations, settings)
     # Outage series or quiet: only a live series earns an outage reserve.
     regime = policy.outage_regime(events, issue, memory)
@@ -3246,13 +3325,19 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         except Exception:
             floor_warning = f"сущность порога SOC ({floor_entity}) недоступна"
     battery_now, programs, inverter_notes = inverter_state(ent, audit, issue)
-    master_stand_in = bool(inverter_notes)
-    programs_by_inverter: dict[str, list[dict]] | None = None
+    master_notes = list(inverter_notes)
+    try:
+        # The panel checks this on save; the Supervisor's Configuration tab
+        # does not. An invalid set still plans, but writes nothing.
+        settings_lists.check_topology(opts)
+    except ValueError as exc:
+        inverter_notes.append(str(exc))
+    programs_by_inverter: dict[int, list[dict]] | None = None
     if ent["topology"] == "independent":
         programs_by_inverter, extra_notes = inverter_programs(ent)
         inverter_notes += extra_notes
     elif ent["topology"] == "parallel":
-        programs_by_inverter = {ent["inverters"][0]["name"]: programs}
+        programs_by_inverter = {0: programs}
     if ent["topology"] != "single":
         inverter_notes += shared_battery_check(ent)
     recommend_zone_socs(
@@ -3444,7 +3529,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         independent = ent["topology"] == "independent"
         items, deferred = write_targets(
             ent,
-            programs_by_inverter if independent else {ent["inverters"][0]["name"]: programs},
+            programs_by_inverter if independent else {0: programs},
             zone_pct,
             grid_charge,
             caps.soc_step_pct,
@@ -3785,7 +3870,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             "optimizer_error": optimizer_error,
             "inverter_state_fallback": inverter_notes,
             "topology": ent["topology"],
-            "inverters": inverter_report(opts, ent, inverter_notes, master_stand_in),
+            "inverters": inverter_report(opts, ent, inverter_notes, master_notes),
             "pv_arrays": pv_arrays_report(opts),
             "self_learning_error": self_learning_error,
             "battery_soh": round(soh, 4),
@@ -3860,7 +3945,15 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             "current_floor_soc": current_floor,
             "delta_pp": delta_pp,
             "programs": programs,
-            **({"programs_by_inverter": programs_by_inverter} if programs_by_inverter else {}),
+            **(
+                {
+                    "programs_by_inverter": {
+                        ent["inverters"][i]["name"]: p for i, p in programs_by_inverter.items()
+                    }
+                }
+                if programs_by_inverter
+                else {}
+            ),
             "would_raise_zones": would_raise,
             "deferrable": flexible,
             "grid_charge": grid_charge,

@@ -11,6 +11,7 @@ sys.path.insert(0, str(ADDON / "app"))
 import pipeline  # noqa: E402
 
 from tests.fixture_clock import fixture_clock  # noqa: E402
+from tests.test_addon_multi_entities import EXTRA  # noqa: E402
 from tests.test_addon_multi_state import _setup  # noqa: E402
 from tests.test_addon_pipeline_run import fake_site  # noqa: E402, F401
 
@@ -68,8 +69,44 @@ def test_multi_report_fields_present(fake_site):  # noqa: F811
     assert two["values"]["critical_load_kw"] is None  # no entity configured
     assert two["values"]["grid_power_kw_raw_sign"] == 0.0  # manual constant "0"
     assert one["available"] is True and one["notes"] == []
-    assert two["available"] is True  # the zone mismatch note names no inverter prefix
+    # The zone mismatch blocks every write: shown on each non-master inverter.
+    assert two["available"] is True
+    assert two["notes"] == ["зона 3: 10:00 у Инвертор 1, 09:00 у Инвертор 2"]
     assert any("зона 3" in n for n in data["inverter_state_fallback"])
+
+
+def test_set_level_notes_reach_every_non_master_inverter(fake_site):  # noqa: F811
+    _setup(fake_site, "parallel")
+    fake_site["setup"](
+        extra_inverters=[
+            {**EXTRA, "name": "Инвертор 2"},
+            {**EXTRA, "name": "Инвертор 3", "entity_load_power": "sensor.i3_load",
+             "entity_pv_power": "sensor.i3_pv", "entity_battery_power": "sensor.i3_batt",
+             "entity_export_counter": "sensor.i3_export", "entity_battery_soc": "sensor.i3_soc"},
+        ]
+    )
+    ent = pipeline.resolve_entities(pipeline.options())
+    notes = [
+        "SOC батареи (sensor.inverter_battery) недоступен — взят из аудита за 10:00 UTC",
+        "похоже, батареи раздельные: SOC 60% и 70%",
+        "Инвертор 3: зоны [2] недоступны",
+    ]
+    one, two, three = pipeline.inverter_report(pipeline.options(), ent, notes, notes[:1])
+    assert one["available"] is False and one["notes"] == []
+    assert two["available"] is True
+    assert two["notes"] == ["похоже, батареи раздельные: SOC 60% и 70%"]
+    assert three["available"] is False
+    assert three["notes"] == [
+        "Инвертор 3: зоны [2] недоступны",
+        "похоже, батареи раздельные: SOC 60% и 70%",
+    ]
+
+
+def test_panel_marks_inverter_with_notes_as_not_available():
+    js = (ADDON / "app" / "panel_ui.js").read_text(encoding="utf-8")
+    html = (ADDON / "app" / "panel.html").read_text(encoding="utf-8")
+    assert "inv_blocked" in js
+    assert html.count("inv_blocked:") == 2  # Russian and English
 
 
 def test_inverter_with_prefixed_note_is_unavailable(fake_site):  # noqa: F811

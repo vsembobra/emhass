@@ -570,7 +570,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = self.path.split("?")[0].rstrip("/")
-        if path.endswith("/api/discovery/apply"):
+        if path.endswith("/api/discovery/apply") or path.endswith("/api/discovery/preview"):
+            # preview returns what apply would save (and what it would drop) without saving.
+            save = path.endswith("/apply")
             try:
                 length = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(length) or b"{}")
@@ -579,22 +581,26 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(409, {"error": "Search is still running"})
                     return
                 candidates = (status["result"] or {}).get("candidates", [])
+                lang = body.get("lang") or "ru"
                 ids = body.get("candidate_ids")
                 if isinstance(ids, list) and len(ids) >= 2:
                     chosen = [next((c for c in candidates if c["id"] == i), None) for i in ids]
                     if None in chosen or len(set(map(str, ids))) != len(ids):
                         self._json(400, {"error": "Select inverters from the completed search"})
                         return
-                    self._json(200, pipeline.apply_discovery_set(
-                        chosen, body.get("master_id") or "", str(body.get("topology") or ""),
-                        body.get("lang") or "ru",
+                    selection = (chosen, body.get("master_id") or "", str(body.get("topology") or ""))
+                    self._json(200, (pipeline.apply_discovery_set if save else pipeline.discovery_preview)(
+                        *selection, lang
                     ))
                     return
                 candidate = next((c for c in candidates if c["id"] == body.get("candidate_id")), None)
                 if candidate is None:
                     self._json(400, {"error": "Select an inverter from the completed search"})
                     return
-                self._json(200, pipeline.apply_discovery(candidate, body.get("lang") or "ru"))
+                if save:
+                    self._json(200, pipeline.apply_discovery(candidate, lang))
+                else:
+                    self._json(200, pipeline.discovery_preview([candidate], "", "single", lang))
             except ValueError as error:
                 self._json(400, {"error": str(error)})
             except Exception:

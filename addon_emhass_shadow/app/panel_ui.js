@@ -106,7 +106,9 @@ function renderOverview() {
   if (lastStatus.running) items.push(`<span>${esc(t('st_running'))}</span>`);
   const inverters = lastReport?.data?.inverters || [];
   if (inverters.length > 1 || inverters.some(i=>!i.available)) {
-    items.push(...inverters.map(i=>`<span class='${i.available ? 'ok' : 'warning'}'>${esc(i.name)}: ${esc(t(i.available ? 'inv_available' : 'inv_unavailable'))}${i.notes.length ? ' ('+esc(i.notes.map(n=>n.replace(i.name+': ','')).join('; '))+')' : ''}</span>`));
+    // Available but with notes: a set-level check (e.g. zone times) blocks writes.
+    const invState = i => !i.available ? 'inv_unavailable' : i.notes.length ? 'inv_blocked' : 'inv_available';
+    items.push(...inverters.map(i=>`<span class='${invState(i) === 'inv_available' ? 'ok' : 'warning'}'>${esc(i.name)}: ${esc(t(invState(i)))}${i.notes.length ? ' ('+esc(i.notes.map(n=>n.replace(i.name+': ','')).join('; '))+')' : ''}</span>`));
   }
   document.getElementById('health').innerHTML = items.join('');
   const alerts = [];

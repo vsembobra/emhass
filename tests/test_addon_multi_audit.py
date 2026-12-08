@@ -397,3 +397,24 @@ def test_refresh_failure_never_blocks_the_plan(monkeypatch, tmp_path):
     assert main.STATE["inverter_set_refresh"] == {"error": "history unavailable"}
     assert main.RUNS[-1]["inverter_set_refresh"] == {"error": "history unavailable"}
 
+
+
+def test_outage_reserve_skips_rows_of_an_older_inverter_set():
+    """A row kept from another set holds a partial critical load: never size the reserve on it."""
+    index = pd.date_range("2026-12-01T00:00Z", periods=4, freq="h")
+    audit = pd.DataFrame(
+        {
+            "grid_quality": ["recorded_outage", "recorded_outage", "low_grid_voltage", "normal"],
+            "critical_load_kw": [0.4, 1.2, 1.1, 2.0],
+            "load_filter": ["inverter_set", "grid_quality", "keep", "keep"],
+        },
+        index=index,
+    )
+    observations = pipeline.outage_load_observations(audit)
+    assert [(o.start, o.kw) for o in observations] == [
+        (index[1].to_pydatetime(), 1.2),
+        (index[2].to_pydatetime(), 1.1),
+    ]
+    # Audits written before the field existed keep every outage row.
+    old = pipeline.outage_load_observations(audit.drop(columns="load_filter"))
+    assert [o.kw for o in old] == [0.4, 1.2, 1.1]

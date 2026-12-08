@@ -15,9 +15,16 @@ import options_meta  # noqa: E402
 import pipeline  # noqa: E402
 import settings_lists  # noqa: E402
 
+from tests.test_addon_multi_state import _setup  # noqa: E402
+from tests.test_addon_pipeline_run import fake_site  # noqa: E402, F401
+
 TEMPLATES = {
     "tou_soc_entity_template": "number.inv_program_{n}_soc",
     "tou_time_entity_template": "select.inv_program_{n}_time",
+}
+B_TEMPLATES = {
+    "tou_soc_entity_template": "number.b_program_{n}_soc",
+    "tou_time_entity_template": "select.b_program_{n}_time",
 }
 
 
@@ -80,7 +87,7 @@ def test_parallel_without_extras_rejected():
 
 
 def test_independent_requires_equal_zone_templates():
-    extra = {"name": "B", **TEMPLATES}
+    extra = {"name": "B", **B_TEMPLATES}
     ok = {"inverter_topology": "independent", "extra_inverters": [extra], **TEMPLATES}
     settings_lists.check_topology(ok)
     bad = {**ok, "extra_inverters": [{"name": "B", "tou_time_entity_template": "select.b_{n}"}]}
@@ -154,7 +161,7 @@ def test_extra_array_cannot_reuse_master_array_name():
 def test_independent_needs_flag_templates_on_all_inverters_or_none():
     flag = "tou_grid_charge_entity_template"
     base = {"inverter_topology": "independent", **TEMPLATES}
-    extra = {"name": "B", **TEMPLATES}
+    extra = {"name": "B", **B_TEMPLATES}
     settings_lists.check_topology({**base, "extra_inverters": [extra]})  # none
     settings_lists.check_topology(
         {**base, flag: "switch.a_{n}", "extra_inverters": [{**extra, flag: "switch.b_{n}"}]}
@@ -168,3 +175,38 @@ def test_independent_needs_flag_templates_on_all_inverters_or_none():
         settings_lists.check_topology(slave_only, lang="en")
     # Parallel slaves follow the master: only the master's template matters.
     settings_lists.check_topology({**master_only, "inverter_topology": "parallel"})
+
+
+def test_independent_rejects_zone_entities_shared_by_two_inverters():
+    """A copied row with the master's templates would write the master twice."""
+    base = {"inverter_topology": "independent", "tou_zones": 6, **TEMPLATES}
+    with pytest.raises(ValueError, match="Сущность number.inv_program_1_soc указана у двух инверторов"):
+        settings_lists.check_topology({**base, "extra_inverters": [{"name": "B", **TEMPLATES}]})
+    mixed = {"name": "B", **B_TEMPLATES, "tou_time_entity_template": "select.inv_program_{n}_time"}
+    with pytest.raises(ValueError, match="Entity select.inv_program_1_time is set on two inverters"):
+        settings_lists.check_topology({**base, "extra_inverters": [mixed]}, lang="en")
+    flag = "tou_grid_charge_entity_template"
+    same_flag = {**base, flag: "switch.a_{n}", "extra_inverters": [{"name": "B", **B_TEMPLATES, flag: "switch.a_{n}"}]}
+    with pytest.raises(ValueError, match=r"switch.a_1 указана у двух инверторов \(tou_grid_charge_entity_template\)"):
+        settings_lists.check_topology(same_flag)
+    settings_lists.check_topology({**base, "extra_inverters": [{"name": "B", **B_TEMPLATES}]})
+    # Parallel slaves follow the master: their zone templates are never used.
+    settings_lists.check_topology(
+        {**base, "inverter_topology": "parallel", "extra_inverters": [{"name": "B", **TEMPLATES}]}
+    )
+
+
+def test_runtime_reports_shared_zone_entities(fake_site):  # noqa: F811
+    _setup(
+        fake_site,
+        "independent",
+        tou_soc_entity_template="number.inverter_program_{n}_soc",
+        tou_time_entity_template="time.inverter_program_{n}_time",
+    )
+    fake_site["setup"](apply_mode=True)
+    report = pipeline.run()
+    assert not [s for s in fake_site["services"] if s[1] in ("set_value", "select_option", "turn_on", "turn_off")]
+    assert any(
+        "number.inverter_program_1_soc указана у двух инверторов" in n
+        for n in report["data"]["inverter_state_fallback"]
+    )
