@@ -9,7 +9,7 @@ description: >-
   хуже, определяет ёмкость батареи и ориентацию панелей. По умолчанию
   только советует; с «Применять план к инвертору» пишет цели в инвертор.
 
-version: "0.22.0"
+version: "0.22.1"
 slug: emhass_shadow
 init: false
 arch:
@@ -132,13 +132,13 @@ translations:
         description: Auto — автоматический подбор; ECMWF — IFS HRES; ICON и GFS — Seamless. История и обучение каждой модели хранятся отдельно.
       latitude:
         name: Широта
-        description: Координата объекта, например 44.94892. Нужна для расчёта высоты солнца и погоды. Можно заполнить кнопкой «Автоматический поиск» или вручную.
+        description: Широта объекта в градусах. Нужна для расчёта высоты солнца и погоды. Пустое поле — берётся расположение дома из настроек Home Assistant.
       longitude:
         name: Долгота
-        description: Координата объекта, например 34.10887. Можно заполнить кнопкой «Автоматический поиск» или вручную.
+        description: Долгота объекта в градусах. Пустое поле — берётся расположение дома из настроек Home Assistant.
       time_zone:
         name: Часовой пояс
-        description: Имя из базы IANA, например Europe/Istanbul. Все окна и зоны считаются по местному времени. Можно заполнить кнопкой «Автоматический поиск» или вручную.
+        description: Имя из базы IANA, например Europe/Berlin. Все окна и зоны считаются по местному времени. Пустое поле — берётся часовой пояс из настроек Home Assistant.
       capacity_kwh:
         name: Ёмкость батареи, кВт·ч
         description: "Полная номинальная ёмкость АКБ. Например 32 для 32 кВт·ч. Кнопка «Автоматический поиск» предлагает значение из настроек инвертора — Battery Capacity (А·ч) × 51,2 В."
@@ -150,7 +150,7 @@ translations:
         description: 0 = лежат горизонтально, 90 = вертикально. Например 26.
       panel_azimuth_deg:
         name: Азимут панелей, градусы
-        description: "Куда смотрят панели: 180 = строго на юг, 90 = восток, 270 = запад. 15° западнее юга = 195. Проверка по часу пика: при 180° пик в солнечный полдень, а он по местным часам часто не в 12:00 (в Стамбуле около 12:50 зимой и 13:05 летом); пик раньше полудня — панели восточнее юга. После изменения модель солнца переобучается на новой ориентации."
+        description: "Куда смотрят панели: 180 = строго на юг, 90 = восток, 270 = запад. 15° западнее юга = 195. Проверка по часу пика: при 180° пик в солнечный полдень, а он по местным часам часто не в 12:00; пик раньше полудня — панели восточнее юга. После изменения модель солнца переобучается на новой ориентации."
       min_soc_pct:
         name: Минимальный SOC, %
         description: Абсолютное дно разряда в процентах (25 = не разряжать ниже 25%). Резерв отключений может держать пол выше — этот параметр лишь жёсткая нижняя граница.
@@ -317,13 +317,13 @@ translations:
         description: Auto uses automatic selection; ECMWF uses IFS HRES; ICON and GFS use Seamless. Each selection has separate history and training.
       latitude:
         name: Latitude
-        description: Site coordinate, e.g. 44.94892. Used for solar geometry and weather. Use Automatic search or enter the value manually.
+        description: Site latitude in degrees. Used for solar geometry and weather. Left empty, the home location from the Home Assistant settings is used.
       longitude:
         name: Longitude
-        description: Site coordinate, e.g. 34.10887. Use Automatic search or enter the value manually.
+        description: Site longitude in degrees. Left empty, the home location from the Home Assistant settings is used.
       time_zone:
         name: Time zone
-        description: IANA name, e.g. Europe/Istanbul. All windows and zones use local time. Use Automatic search or enter the value manually.
+        description: IANA name, e.g. Europe/Berlin. All windows and zones use local time. Left empty, the time zone from the Home Assistant settings is used.
       capacity_kwh:
         name: Battery capacity, kWh
         description: "Full nominal battery capacity, e.g. 32. Automatic search can suggest it from the inverter settings — Battery Capacity (Ah) × 51.2 V."
@@ -335,7 +335,7 @@ translations:
         description: 0 = flat, 90 = vertical. E.g. 26.
       panel_azimuth_deg:
         name: Panel azimuth, degrees
-        description: "Facing direction: 180 = due south, 90 = east, 270 = west. 15 degrees west of south = 195. Check against the hour of peak output: at 180 it peaks at solar noon, which on local clocks is often not 12:00 (around 12:50 in winter and 13:05 in summer in Istanbul); a peak before solar noon means the panels face east of south. A change retrains the PV model on the new orientation."
+        description: "Facing direction: 180 = due south, 90 = east, 270 = west. 15 degrees west of south = 195. Check against the hour of peak output: at 180 it peaks at solar noon, which on local clocks is often not 12:00; a peak before solar noon means the panels face east of south. A change retrains the PV model on the new orientation."
       min_soc_pct:
         name: Minimum SOC, %
         description: Absolute discharge floor in percent (25 = never discharge below 25%). The outage reserve may hold the floor higher — this is only the hard lower bound.

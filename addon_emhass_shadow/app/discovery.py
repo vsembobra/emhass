@@ -66,6 +66,7 @@ SETTING_ITEMS = {
     "device": "device_sensor",
 }
 LOCATION_KEYS = ("latitude", "longitude", "time_zone")
+HA_LOCATION_FILE = "ha_location.json"  # Home Assistant's location, kept for the runs
 AUTO_KEYS = (
     *ENTITY_ITEMS,
     *ZONE_ITEMS,
@@ -456,38 +457,72 @@ def _unset(value) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
-def effective(stored: dict, discovered: dict | None) -> dict:
-    """Only explicit settings and defaults; legacy search caches are ignored."""
+def effective(stored: dict, discovered: dict | None, ha_location: dict | None = None) -> dict:
+    """Explicit settings over defaults; legacy search caches are ignored.
+
+    The site location has no built-in default: left unset, it is Home
+    Assistant's own (``ha_location``, as :func:`save_ha_location` kept it).
+    """
     opts = dict(options_meta.DEFAULTS)
     for key, value in stored.items():
         if key in AUTO_KEYS and _unset(value):
             continue  # left empty: default, never a discovery result
         opts[key] = value
+    for key in LOCATION_KEYS:
+        if _unset(opts.get(key)) and not _unset((ha_location or {}).get(key)):
+            opts[key] = ha_location[key]
     for key in AUTO_KEYS:
         if isinstance(opts.get(key), str) and opts[key].strip().lower() == NONE:
             opts[key] = ""
     return opts
 
 
-def sources(stored: dict, discovered: dict | None) -> dict[str, str]:
-    """Where each option's value comes from: "manual", a discovery source or "default"."""
+def sources(
+    stored: dict, discovered: dict | None, ha_location: dict | None = None
+) -> dict[str, str]:
+    """Where each option's value comes from: "manual", Home Assistant or "default"."""
     out = {}
     for key in options_meta.DEFAULTS:
         if key in stored and not (key in AUTO_KEYS and _unset(stored[key])):
             out[key] = "manual"
+        elif key in LOCATION_KEYS and not _unset((ha_location or {}).get(key)):
+            out[key] = CORE
         else:
             out[key] = "default"
     return out
 
 
+def ha_location(data_dir: Path) -> dict:
+    """The site location Home Assistant last gave; {} before the first answer."""
+    try:
+        saved = json.loads((data_dir / HA_LOCATION_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return _location(saved) if isinstance(saved, dict) else {}
+
+
+def save_ha_location(data_dir: Path, core: dict | None) -> dict:
+    """Keep the location from Home Assistant's /api/config for the runs.
+
+    Returns what was kept; a config without a location keeps the last one.
+    """
+    found = _location(core if isinstance(core, dict) else None)
+    if found:
+        tmp = data_dir / (HA_LOCATION_FILE + ".tmp")
+        tmp.write_text(json.dumps(found), encoding="utf-8")
+        tmp.replace(data_dir / HA_LOCATION_FILE)
+    return found
+
+
 def load_options(data_dir: Path) -> dict:
-    """Effective options from explicit settings, without a search or cache."""
+    """Effective options from explicit settings and Home Assistant's location."""
     stored = json.loads((data_dir / "options.json").read_text())
-    return effective(stored, None)
+    return effective(stored, None, ha_location(data_dir))
 
 
 def missing_required(opts: dict) -> list[str]:
-    return [key for key in REQUIRED_KEYS if not str(opts.get(key) or "").strip()]
+    keys = (*REQUIRED_KEYS, *LOCATION_KEYS)
+    return [key for key in keys if not str(opts.get(key) or "").strip()]
 
 
 def compact(stored: dict, discovered: dict) -> tuple[dict, list[str]]:

@@ -152,7 +152,7 @@ def test_options_view_covers_groups_and_values():
         "capacity_kwh": 32.0,
         "apply_mode": False,
         "day_zone_strategy": "ladder",
-        "latitude": 44.94892,
+        "latitude": 41.0,
     }
     groups = options_meta.options_view(opts)
     keys = [item["key"] for group in groups for item in group["items"]]

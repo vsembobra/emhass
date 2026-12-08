@@ -86,7 +86,16 @@ def options() -> dict:
 
 
 def option_sources() -> dict[str, str]:
-    return discovery.sources(stored_options(), None)
+    return discovery.sources(stored_options(), None, discovery.ha_location(DATA))
+
+
+def refresh_ha_location() -> dict:
+    """Keep Home Assistant's home location for options left unset; {} on failure."""
+    try:
+        return discovery.save_ha_location(DATA, ha_get("/api/config", 5))
+    except Exception as error:  # offline core: the last kept location stays
+        print(f"Home Assistant location not read: {error}", flush=True)
+        return {}
 
 
 def _plain_number(value) -> float | None:

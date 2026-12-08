@@ -31,7 +31,8 @@ def _normalised(value, root: str):
 
 
 def test_single_report_matches_baseline(fake_site):  # noqa: F811
-    # The baseline is this fixture run on 0.21.1 (commit e0601764) at the fixed clock.
+    # The baseline is this fixture run on 0.21.1 (commit e0601764) at the fixed clock,
+    # re-recorded on 0.21.1 at the made-up site location when the built-in one was removed.
     with fixture_clock():
         report = pipeline.run()
     for key in NEW_KEYS:

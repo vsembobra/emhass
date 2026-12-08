@@ -664,3 +664,58 @@ def test_shared_battery_hint_says_why_not_shared():
     states = {"sensor.a_soc": {"state": "55"}, "sensor.b_soc": {"state": "56"}}
     assert discovery.shared_battery_hint([a, b2], states)["reason"] == "capacity_differs"
     assert "reason" not in discovery.shared_battery_hint([a, b], states)
+
+
+# -- site location -------------------------------------------------------------
+
+
+def test_no_built_in_site_location():
+    for key in discovery.LOCATION_KEYS:
+        assert options_meta.DEFAULTS[key] is None
+
+
+def test_an_unset_location_comes_from_home_assistant():
+    opts = discovery.effective({"min_soc_pct": 25.0}, None, CORE)
+    assert {key: opts[key] for key in discovery.LOCATION_KEYS} == CORE
+    sources = discovery.sources({"min_soc_pct": 25.0}, None, CORE)
+    assert all(sources[key] == discovery.CORE for key in discovery.LOCATION_KEYS)
+    assert not set(discovery.missing_required(opts)) & set(discovery.LOCATION_KEYS)
+
+
+def test_the_owners_location_wins_over_home_assistant():
+    stored = {"latitude": 1.5, "longitude": 2.5, "time_zone": "UTC"}
+    opts = discovery.effective(stored, None, CORE)
+    assert opts["latitude"] == 1.5 and opts["longitude"] == 2.5 and opts["time_zone"] == "UTC"
+    sources = discovery.sources(stored, None, CORE)
+    assert all(sources[key] == "manual" for key in discovery.LOCATION_KEYS)
+
+
+def test_an_empty_stored_location_still_takes_home_assistants():
+    opts = discovery.effective({"latitude": "", "time_zone": " "}, None, CORE)
+    assert opts["latitude"] == CORE["latitude"] and opts["time_zone"] == CORE["time_zone"]
+    assert discovery.sources({"latitude": ""}, None, CORE)["latitude"] == discovery.CORE
+
+
+def test_without_any_location_the_run_asks_for_one():
+    opts = discovery.effective({}, None, None)
+    missing = discovery.missing_required(opts)
+    assert all(key in missing for key in discovery.LOCATION_KEYS)
+
+
+def test_load_options_uses_the_saved_home_assistant_location(tmp_path):
+    (tmp_path / "options.json").write_text(json.dumps({"min_soc_pct": 25.0}))
+    assert discovery.load_options(tmp_path)["latitude"] is None
+    assert discovery.save_ha_location(tmp_path, {**CORE, "unit_system": {}}) == CORE
+    opts = discovery.load_options(tmp_path)
+    assert {key: opts[key] for key in discovery.LOCATION_KEYS} == CORE
+    # A config without a location keeps the last one Home Assistant gave.
+    assert discovery.save_ha_location(tmp_path, {"latitude": 0, "longitude": 0}) == {}
+    assert discovery.load_options(tmp_path)["longitude"] == CORE["longitude"]
+
+
+def test_clearing_a_location_field_hands_it_back_to_home_assistant():
+    filtered, cleared, _, errors = pipeline._check_changes(
+        {"latitude": "", "time_zone": "  "}, "ru"
+    )
+    assert not errors and not filtered
+    assert sorted(cleared) == ["latitude", "time_zone"]

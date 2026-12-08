@@ -31,11 +31,15 @@ SEARCH = DiscoverySearch(lambda: pipeline.search_entities())
 
 
 def configuration_ready() -> bool:
+    pipeline.refresh_ha_location()
     missing = discovery.missing_required(pipeline.options())
     STATE["configuration_missing"] = missing
     if missing:
         labels = [options_meta.OPTION_META[key]["label"] for key in missing]
-        STATE["last_error"] = "Настройте обязательные сенсоры в панели или нажмите «Автоматический поиск»: " + ", ".join(labels)
+        STATE["last_error"] = "Не хватает обязательных настроек: " + ", ".join(labels) + (
+            ". Задайте их в панели или нажмите «Автоматический поиск»; расположение"
+            " и часовой пояс можно указать в настройках Home Assistant."
+        )
     return not missing
 
 
@@ -362,7 +366,7 @@ def scheduler() -> None:
     while True:
         try:
             opts = pipeline.options()
-            tz = ZoneInfo(opts["time_zone"])
+            tz = ZoneInfo(opts.get("time_zone") or "UTC")  # unset: runs wait for it anyway
             hour, minute = (int(part) for part in opts["run_time"].split(":"))
             now = datetime.now(tz)
             target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
@@ -782,6 +786,7 @@ def main() -> None:
         # Atomic migration leaves legacy data readable; a full disk must not
         # prevent the panel from opening or the last good model from running.
         print(f"storage compaction deferred: {error}", flush=True)
+    pipeline.refresh_ha_location()
     threading.Thread(target=scheduler, daemon=True).start()
     threading.Thread(target=grid_watcher, daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)

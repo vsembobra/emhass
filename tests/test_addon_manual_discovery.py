@@ -146,7 +146,12 @@ def test_empty_configuration_waits_without_bootstrap_or_auto_search(monkeypatch,
     monkeypatch.setattr(pipeline, "bootstrap", unexpected)
     monkeypatch.setattr(pipeline, "run", unexpected)
     monkeypatch.setattr(main.retrain, "retrain_if_due", unexpected)
-    monkeypatch.setattr(pipeline, "ha_get", unexpected)
+    def config_only(path, timeout=180):
+        if path != "/api/config":  # the home location is the one read allowed
+            unexpected()
+        return {}
+
+    monkeypatch.setattr(pipeline, "ha_get", config_only)
     monkeypatch.setitem(main.STATE, "running", False)
     monkeypatch.setitem(main.STATE, "last_error", None)
     main.run_pipeline()

@@ -544,7 +544,11 @@ the file that Supervisor updates only at startup.
 Groups:
 
 - **Site:** `latitude`, `longitude`, `time_zone`, `panel_kwp`,
-  `panel_tilt_deg`, `panel_azimuth_deg`.
+  `panel_tilt_deg`, `panel_azimuth_deg`. The add-on has no built-in location:
+  left empty, latitude, longitude and time zone come from the Home Assistant
+  settings (home location and time zone), marked “auto · Home Assistant” in
+  the panel. Values you enter win. Without a location in either place, the
+  add-on does not plan and asks for one.
 - **Battery and inverter:** `capacity_kwh`, `min_soc_pct`, `max_soc_pct`,
   `charge_efficiency`, `discharge_efficiency`, `max_charge_kw` (for grid
   charging, the grid-charge current limit), `max_discharge_kw`,

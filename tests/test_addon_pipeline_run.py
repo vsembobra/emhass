@@ -26,6 +26,10 @@ def default_options() -> dict:
     config = yaml.safe_load((ADDON / "config.yaml").read_text(encoding="utf-8"))
     return {
         **pipeline.options_meta.DEFAULTS, **config["options"],
+        # A made-up site: the add-on itself has no built-in location.
+        "latitude": 41.0,
+        "longitude": 29.0,
+        "time_zone": "Europe/Istanbul",
         "floor_input_entity": "input_number.deye_soc_backup",
         "entity_load_power": "sensor.inverter_load_power",
         "entity_critical_load_power": "sensor.inverter_load_ups_power",

@@ -20,7 +20,7 @@ INFO = {
     "version": "0.20.2",
     "ingress": True,
     "ingress_panel": False,
-    "options": {"latitude": 44.9},
+    "options": {"latitude": 41.0},
 }
 
 
@@ -59,7 +59,7 @@ def test_addon_info_reports_instance_and_sidebar_state(supervisor):
         "ingress_panel": False,
     }
     # The shared info read still feeds the options sync.
-    assert pipeline.supervisor_options() == {"latitude": 44.9}
+    assert pipeline.supervisor_options() == {"latitude": 41.0}
 
 
 def test_set_sidebar_link_posts_only_ingress_panel(supervisor):

@@ -193,7 +193,12 @@ def test_bootstrap_pulls_recorder_outages_and_statistics(monkeypatch):
 def test_fresh_install_bootstraps_then_trains_then_plans(monkeypatch, tmp_path):
     order = []
     monkeypatch.setattr(main, "DATA", tmp_path)
-    monkeypatch.setattr(pipeline, "options", lambda: dict.fromkeys(main.discovery.REQUIRED_KEYS, "sensor.configured"))
+    configured = {
+        **dict.fromkeys(main.discovery.REQUIRED_KEYS, "sensor.configured"),
+        "latitude": 41.0, "longitude": 29.0, "time_zone": "UTC",
+    }
+    monkeypatch.setattr(pipeline, "options", lambda: dict(configured))
+    monkeypatch.setattr(pipeline, "refresh_ha_location", dict)
     monkeypatch.setattr(
         pipeline, "bootstrap", lambda opts: order.append("bootstrap") or {"at": "x"}
     )

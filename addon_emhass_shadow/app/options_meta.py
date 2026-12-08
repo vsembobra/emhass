@@ -21,9 +21,10 @@ import settings_lists
 # owner's decisions); the rest stay optional in the schema, are applied from
 # here. Sensor bindings are empty until the owner explicitly saves them.
 DEFAULTS = {
-    "latitude": 44.94892,
-    "longitude": 34.10887,
-    "time_zone": "Europe/Istanbul",
+    # No built-in site: unset, the location is Home Assistant's own.
+    "latitude": None,
+    "longitude": None,
+    "time_zone": None,
     "capacity_kwh": 32.0,
     "panel_kwp": 7.0,
     "open_meteo_model": "auto",
@@ -153,22 +154,22 @@ OPTION_META = {
         "type": "float", "min": -90, "max": 90, "step": 0.00001,
         "label": "Широта",
         "label_en": "Latitude",
-        "hint": "Координата объекта, например 44.94892. Нужна для расчёта высоты солнца и погоды. Можно заполнить кнопкой «Автоматический поиск» или вручную.",
-        "hint_en": "Site coordinate, e.g. 44.94892. Used for solar geometry and weather. Use Automatic search or enter the value manually.",
+        "hint": "Широта объекта в градусах. Нужна для расчёта высоты солнца и погоды. Пустое поле — берётся расположение дома из настроек Home Assistant.",
+        "hint_en": "Site latitude in degrees. Used for solar geometry and weather. Left empty, the home location from the Home Assistant settings is used.",
     },
     "longitude": {
         "type": "float", "min": -180, "max": 180, "step": 0.00001,
         "label": "Долгота",
         "label_en": "Longitude",
-        "hint": "Координата объекта, например 34.10887. Можно заполнить кнопкой «Автоматический поиск» или вручную.",
-        "hint_en": "Site coordinate, e.g. 34.10887. Use Automatic search or enter the value manually.",
+        "hint": "Долгота объекта в градусах. Пустое поле — берётся расположение дома из настроек Home Assistant.",
+        "hint_en": "Site longitude in degrees. Left empty, the home location from the Home Assistant settings is used.",
     },
     "time_zone": {
         "type": "str",
         "label": "Часовой пояс",
         "label_en": "Time zone",
-        "hint": "Имя из базы IANA, например Europe/Istanbul. Все окна и зоны считаются по местному времени. Можно заполнить кнопкой «Автоматический поиск» или вручную.",
-        "hint_en": "IANA name, e.g. Europe/Istanbul. All windows and zones use local time. Use Automatic search or enter the value manually.",
+        "hint": "Имя из базы IANA, например Europe/Berlin. Все окна и зоны считаются по местному времени. Пустое поле — берётся часовой пояс из настроек Home Assistant.",
+        "hint_en": "IANA name, e.g. Europe/Berlin. All windows and zones use local time. Left empty, the time zone from the Home Assistant settings is used.",
     },
     "history_backfill_days": {
         "type": "int", "min": 0, "max": 60, "unit": "дн.",
@@ -252,8 +253,8 @@ OPTION_META = {
         "type": "float", "min": 0, "max": 360, "step": 1, "unit": "°",
         "label": "Азимут панелей",
         "label_en": "Panel azimuth",
-        "hint": "Куда смотрят панели: 180 = строго на юг, 90 = восток, 270 = запад. 15° западнее юга = 195. Проверка по часу пика: при 180° пик в солнечный полдень, а он по местным часам часто не в 12:00 (в Стамбуле около 12:50 зимой и 13:05 летом); пик раньше полудня — панели восточнее юга. После изменения модель солнца переобучается на новой ориентации.",
-        "hint_en": "Facing direction: 180 = due south, 90 = east, 270 = west. 15 degrees west of south = 195. Check against the hour of peak output: at 180 it peaks at solar noon, which on local clocks is often not 12:00 (around 12:50 in winter and 13:05 in summer in Istanbul); a peak before solar noon means the panels face east of south. A change retrains the PV model on the new orientation.",
+        "hint": "Куда смотрят панели: 180 = строго на юг, 90 = восток, 270 = запад. 15° западнее юга = 195. Проверка по часу пика: при 180° пик в солнечный полдень, а он по местным часам часто не в 12:00; пик раньше полудня — панели восточнее юга. После изменения модель солнца переобучается на новой ориентации.",
+        "hint_en": "Facing direction: 180 = due south, 90 = east, 270 = west. 15 degrees west of south = 195. Check against the hour of peak output: at 180 it peaks at solar noon, which on local clocks is often not 12:00; a peak before solar noon means the panels face east of south. A change retrains the PV model on the new orientation.",
     },
     # --- Plan ---------------------------------------------------------------
     "run_time": {
@@ -706,8 +707,8 @@ def _time_zone(text: str, label: str, lang: str) -> str:
     try:
         ZoneInfo(text)
     except (ZoneInfoNotFoundError, ValueError):
-        _fail(label, text, "неизвестный часовой пояс, пример: Europe/Istanbul",
-              "unknown time zone, e.g. Europe/Istanbul", lang)
+        _fail(label, text, "неизвестный часовой пояс, пример: Europe/Berlin",
+              "unknown time zone, e.g. Europe/Berlin", lang)
     return text
 
 

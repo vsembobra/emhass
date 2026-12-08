@@ -21,7 +21,7 @@ import retrain  # noqa: E402
 from emhass.load_quantiles import LoadQuantileBundle  # noqa: E402
 
 MODELS = {"auto": None, "ecmwf": "ecmwf_ifs", "icon": "icon_seamless", "gfs": "gfs_seamless"}
-SITE = {"latitude": 44.95, "longitude": 34.11}
+SITE = {"latitude": 41.0, "longitude": 29.0}
 
 
 def _options(tmp_path, model):
