@@ -2254,6 +2254,54 @@ INVERTER_CHECKS = "inverter_checks.json"
 SOC_DIVERGENCE_PP = 3.0
 
 
+def inverter_report(
+    opts: dict, ent: dict, notes: list[str], master_stand_in: bool
+) -> list[dict]:
+    """Per-inverter status for the report: availability, notes, live summed readings."""
+    extras = opts.get("extra_inverters") or []
+    result = []
+    for index, inverter in enumerate(ent["inverters"]):
+        mine = [n for n in notes if n.startswith(f"{inverter['name']}:")]
+        source = opts if index == 0 else extras[index - 1]
+        values: dict[str, float | None] = {}
+        for field in SUMMED_FIELDS:
+            key, scale = MEAN_SENSOR_FIELDS[field]
+            entity = str(source.get(key) or "").strip()
+            manual = _plain_number(entity)
+            reading = manual if manual is not None else (_state_number(entity) if entity else None)
+            values[field] = None if reading is None else round(reading * scale, 4)
+        result.append(
+            {
+                "name": inverter["name"],
+                "available": not mine and not (index == 0 and master_stand_in),
+                "notes": mine,
+                "values": values,
+            }
+        )
+    return result
+
+
+def pv_arrays_report(opts: dict) -> list[dict]:
+    first = {
+        "name": settings_lists.MASTER_ARRAY_NAME,
+        "kwp": float(opts["panel_kwp"]),
+        "tilt_deg": float(opts["panel_tilt_deg"]),
+        "azimuth_deg": float(opts["panel_azimuth_deg"]),
+    }
+    return [
+        first,
+        *(
+            {
+                "name": a["name"],
+                "kwp": float(a["kwp"]),
+                "tilt_deg": float(a["tilt_deg"]),
+                "azimuth_deg": float(a["azimuth_deg"]),
+            }
+            for a in opts.get("extra_pv_arrays") or []
+        ),
+    ]
+
+
 def shared_battery_check(ent: dict) -> list[str]:
     """Warn when the inverters' SOCs keep disagreeing: probably separate batteries."""
     master = ent["inverters"][0]
@@ -3198,6 +3246,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         except Exception:
             floor_warning = f"сущность порога SOC ({floor_entity}) недоступна"
     battery_now, programs, inverter_notes = inverter_state(ent, audit, issue)
+    master_stand_in = bool(inverter_notes)
     programs_by_inverter: dict[str, list[dict]] | None = None
     if ent["topology"] == "independent":
         programs_by_inverter, extra_notes = inverter_programs(ent)
@@ -3735,6 +3784,9 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             "load_fallback_reason": load_fallback_reason,
             "optimizer_error": optimizer_error,
             "inverter_state_fallback": inverter_notes,
+            "topology": ent["topology"],
+            "inverters": inverter_report(opts, ent, inverter_notes, master_stand_in),
+            "pv_arrays": pv_arrays_report(opts),
             "self_learning_error": self_learning_error,
             "battery_soh": round(soh, 4),
             "battery_soh_source": soh_source,
