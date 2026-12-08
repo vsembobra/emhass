@@ -426,3 +426,45 @@ def test_agreeing_inverters_stay_throttled(site):
     assert not [e for e in site["events"] if e[0] == "write"], report["notification"]
     assert report["apply_deferred"]["count"] > 0
     assert "выравниваю" not in report["summary"]
+
+
+def test_failed_alignment_waits_for_the_next_full_write(site):
+    """An inverter that rejects the aligned write is not retried on every
+    throttled run: only the next full write tries it again."""
+    _independent(site)
+    pipeline.run()  # the full write
+    first = pipeline._last_apply_utc()
+    targets = _zone_values(_writes(site, MASTER), MASTER)
+    assert targets
+    lagging, target = max(targets.items(), key=lambda kv: kv[1])
+    entity = f"{SLAVE}{lagging}_soc"
+    site["states"][entity] = str(target - 10)
+    site["ignore"][entity] = 100  # the device never takes the value
+    report = pipeline.run()
+    assert report["advisory"]["apply_errors"] == [f"Инвертор 2: зона {lagging} (запись не подтверждена)"]
+    site["events"].clear()
+    report = pipeline.run()
+    assert entity not in _writes(site, SLAVE), report["notification"]
+    assert not report["advisory"]["apply_errors"]
+    assert "выравниваю" not in report["summary"]
+    # The next full write tries every zone again and forgets the failure.
+    pipeline._save_last_apply(first - pipeline.timedelta(hours=13))
+    site["events"].clear()
+    pipeline.run()
+    assert entity in _writes(site, SLAVE)
+    assert not pipeline.data_store.exists(site["data"] / pipeline.ALIGNMENT_FAILURES)
+
+
+def test_misaligned_zone_with_nothing_to_write_prints_no_line(site):
+    _independent(site)
+    pipeline.run()  # the full write
+    targets = {n: int(float(site["states"][f"{MASTER}{n}_soc"])) for n in range(1, 7)}
+    n, target = min(targets.items(), key=lambda kv: kv[1])
+    # Six points apart (more than one 5 % step), each within a step of the plan.
+    site["states"][f"{MASTER}{n}_soc"] = str(target - 3)
+    site["states"][f"{SLAVE}{n}_soc"] = str(target + 3)
+    site["events"].clear()
+    report = pipeline.run()
+    assert not [e for e in site["events"] if e[0] == "write"], report["notification"]
+    assert "выравниваю" not in report["summary"]
+    assert "выравниваю" not in report["notification"]

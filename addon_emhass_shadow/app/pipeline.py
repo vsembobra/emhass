@@ -1741,7 +1741,7 @@ def write_targets(
             label = f"заряд из сети, зона {flag['n']}"
             wanted = item["target_state"]
             if wanted is None:
-                items.append({"prefix": prefix, "error": f"{label}: нет подходящего варианта у {entity}"})
+                items.append({"prefix": prefix, "n": flag["n"], "error": f"{label}: нет подходящего варианта у {entity}"})
                 continue
             if item["current"] == wanted:
                 continue
@@ -3187,6 +3187,27 @@ def _save_last_apply(at: datetime) -> None:
     tmp.replace(DATA / APPLY_STATE)
 
 
+ALIGNMENT_FAILURES = "alignment_failures.json"
+
+
+def _alignment_failures(last_apply: datetime) -> dict:
+    """Zones whose aligned write failed since the last full write (zone -> plan target)."""
+    try:
+        stored = data_store.read_json(DATA / ALIGNMENT_FAILURES)
+        if stored["last_full_write_utc"] != last_apply.isoformat():
+            return {}  # left from before the last full write
+        return {int(n): target for n, target in stored["zones"].items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def _save_alignment_failures(last_apply: datetime, zones: dict) -> None:
+    data_store.write_json(
+        DATA / ALIGNMENT_FAILURES,
+        {"last_full_write_utc": last_apply.isoformat(), "zones": {str(n): t for n, t in zones.items()}},
+    )
+
+
 def _apply_mode_still_on() -> bool:
     """apply_mode as saved right now (the run's copy is read at its start)."""
     try:
@@ -3711,13 +3732,20 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         # only (parallel slaves follow it); independent writes each inverter
         # that is off the plan, then retries an unconfirmed write once.
         independent = ent["topology"] == "independent"
+        failed_alignment: dict = {}
         if throttled and independent:
             # Inverters on one battery that disagree on a zone (a write left
             # unconfirmed, a zone changed by hand) are aligned now, not after
-            # the write interval.
-            misaligned = misaligned_zones(
-                ent, programs_by_inverter, grid_charge, caps.soc_step_pct, opts
-            )
+            # the write interval. A zone whose aligned write the inverter
+            # rejected waits for the next full write, not every run.
+            failed_alignment = _alignment_failures(last_apply)
+            misaligned = {
+                n: values
+                for n, values in misaligned_zones(
+                    ent, programs_by_inverter, grid_charge, caps.soc_step_pct, opts
+                ).items()
+                if n not in failed_alignment
+            }
         items, deferred = write_targets(
             ent,
             programs_by_inverter if independent else {0: programs},
@@ -3730,10 +3758,22 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         )
         # floor_input_entity is read only (the inverter's current SOC floor,
         # shown next to the recommendation); the add-on never writes it.
+        # The line says "aligning" only for zones that had something to write.
+        misaligned = {n: v for n, v in misaligned.items() if any(item.get("n") == n for item in items)}
         confirmed, errors = execute_writes(items, caps.soc_step_pct, retry=independent)
         apply_errors += errors
         if not throttled and any(item.get("sent") for item in items):
             _save_last_apply(write_now)  # reserve lifts do not move the next full write
+        if not throttled:
+            data_store.remove(DATA / ALIGNMENT_FAILURES)  # a full write tries every zone again
+        else:
+            failed = {
+                item["n"]: item["expected"]
+                for item in items
+                if item.get("n") in misaligned and "error" not in item and item not in confirmed
+            }
+            if failed:
+                _save_alignment_failures(last_apply, {**failed_alignment, **failed})
         for item in confirmed:
             applied.append(item["prefix"] + item["ok"])
             # The summary is for the whole set: one entry per zone.
