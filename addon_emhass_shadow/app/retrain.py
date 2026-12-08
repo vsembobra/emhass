@@ -19,6 +19,7 @@ lets the retrain run before its interval.
 
 import json
 import os
+import shutil
 import time
 import urllib.parse
 import urllib.request
@@ -130,6 +131,28 @@ def _audit_frame() -> pd.DataFrame:
     audit = audit[~audit.index.duplicated(keep="last")]
     full = pd.date_range(audit.index[0], audit.index[-1], freq="h", tz=UTC)
     return audit.reindex(full)
+
+
+def _write_inverter_set(directory: Path, site: dict | None) -> None:
+    """Record the inverter set a promoted bundle learned (see pipeline.bundle_inverter_set)."""
+    payload = {"inverter_set": (site or {}).get("inverter_set")}
+    (directory / pipeline.MODEL_SET_FILE).write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _other_set(final: Path, site: dict | None) -> bool:
+    """Whether the live bundle learned another inverter set than the current one."""
+    return pipeline.bundle_inverter_set(final) != (site or {}).get("inverter_set")
+
+
+def _set_aside(final: Path, site: dict | None) -> None:
+    """A live bundle of another inverter set that could not be replaced goes
+    aside (<name>.other_set): the plan then runs on the fallback forecast."""
+    if not (final / "bundle.json").exists() or not _other_set(final, site):
+        return
+    aside = final.with_name(final.name + ".other_set")
+    if aside.exists():
+        shutil.rmtree(aside)
+    final.rename(aside)
 
 
 def _swap_in(tmp: Path, final: Path) -> None:
@@ -303,10 +326,25 @@ def _retrain_load(
     holdout and must score no worse than the live model on it. Only then is
     the model refitted on ALL history (the freshest weeks included) and
     swapped in, carrying the challenger's out-of-sample calibration offsets.
+    A live model of another inverter set is no champion: it is replaced by a
+    fit on the rows there are, or set aside when no fit is possible.
     """
     final = weather_models.scoped(MODELS, weather_models.selected(site)) / "load_quantiles_v1"
     final.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        return _fit_load(final, audit, site, weather)
+    except Exception:
+        _set_aside(final, site)
+        raise
+
+
+def _fit_load(
+    final: Path, audit: pd.DataFrame, site: dict | None, weather: pd.DataFrame | None
+) -> dict:
     champion = _try_load(LoadQuantileBundle.load, final)
+    other_set = champion is not None and _other_set(final, site)
+    if other_set:
+        champion = None  # learned part of today's sums: not a fair champion
     config = challenger_config(champion, site)
     seasonal = champion.seasonal if champion else None
     grid = pd.DataFrame(index=audit.index)
@@ -324,6 +362,8 @@ def _retrain_load(
     start = _holdout_start(grid.index, champion.trained_until if champion else None)
     pre, holdout = grid.loc[: start - HOUR], grid.loc[start:]
     result = {"train_rows": int(grid["load_kw"].notna().sum()), "holdout_from": start.isoformat()}
+    if other_set:
+        result["inverter_set_changed"] = True
     comparable = (
         pre["load_kw"].notna().sum() >= 48 and holdout["load_kw"].notna().sum() >= MIN_HOLDOUT_ROWS
     )
@@ -361,6 +401,7 @@ def _retrain_load(
         bundle.calibrated_until = challenger.calibrated_until
     tmp = final.with_name(final.name + ".new")
     bundle.save(tmp)
+    _write_inverter_set(tmp, site)
     smoke = LoadQuantileBundle.load(tmp)
     smoke.predict(grid.loc[grid.index[-24:]])
     _swap_in(tmp, final)
@@ -470,16 +511,25 @@ def _retrain_pv(audit: pd.DataFrame, site: dict, weather: pd.DataFrame | None = 
     """Champion/challenger retrain of the PV model (see _retrain_load)."""
     final = weather_models.scoped(MODELS, weather_models.selected(site)) / pipeline.PV_MODEL
     final.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        return _fit_pv(final, audit, site, weather)
+    except Exception:
+        _set_aside(final, site)
+        raise
+
+
+def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame | None) -> dict:
     champion = _try_load(PvQuantileBundle.load, final)
-    moved = champion is not None and geometry_changed(champion.geometry, site)
-    if champion is not None and not moved:
+    other_set = champion is not None and _other_set(final, site)
+    moved = champion is not None and not other_set and geometry_changed(champion.geometry, site)
+    if champion is not None and not moved and not other_set:
         geometry = champion.geometry  # reuse confirmed site geometry
         ratio_max = champion.ratio_max
         min_clearsky = champion.min_clearsky_kw
     else:
-        # Fresh install, or the owner corrected the panels in the settings:
-        # build on the settings' geometry. The old model's features describe
-        # another array, so it is not a fair champion: the rebuilt one wins.
+        # Fresh install, the owner corrected the panels in the settings, or
+        # the model learned another inverter set: build on the settings'
+        # geometry. The old model is not a fair champion: the rebuilt one wins.
         geometry = configured_geometry(site)
         ratio_max = 1.2
         min_clearsky = 0.1
@@ -507,6 +557,8 @@ def _retrain_pv(audit: pd.DataFrame, site: dict, weather: pd.DataFrame | None = 
     }
     if moved:
         result["geometry_changed"] = True
+    if other_set:
+        result["inverter_set_changed"] = True
     comparable = (
         pre["pv_measured_kw"].notna().sum() >= 48
         and holdout["pv_measured_kw"].notna().sum() >= MIN_HOLDOUT_ROWS // 2
@@ -547,6 +599,7 @@ def _retrain_pv(audit: pd.DataFrame, site: dict, weather: pd.DataFrame | None = 
             pass
     tmp = final.with_name(final.name + ".new")
     bundle.save(tmp)
+    _write_inverter_set(tmp, site)
     smoke = PvQuantileBundle.load(tmp)
     smoke.predict(frame.loc[frame.index[-24:]])
     _swap_in(tmp, final)
@@ -564,6 +617,15 @@ def _panel_key(site: dict) -> list:
     if site.get("extra_pv_arrays"):
         key.append(site["extra_pv_arrays"])
     return key
+
+
+def _inverter_set(opts: dict) -> str | None:
+    """The current inverter set (None: the master alone, or options too
+    incomplete to resolve, where the plan cannot run either)."""
+    try:
+        return pipeline.inverter_set_fingerprint(pipeline.resolve_entities(opts))
+    except Exception:
+        return None
 
 
 def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
@@ -599,6 +661,7 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
             "time_zone": opts.get("time_zone"),
             "load_holidays": opts.get("load_holidays", ""),
             "open_meteo_model": model,
+            "inverter_set": _inverter_set(opts),
         }
     # A new PV input contract (pipeline.PV_MODEL) leaves no usable PV model
     # after an upgrade: retrain once, right away, whatever the schedule says.

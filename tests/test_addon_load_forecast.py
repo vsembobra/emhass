@@ -157,3 +157,22 @@ def test_hour_between_audit_end_and_issue_is_kept_on_grid():
     bundle = RecordingBundle()
     out = pipeline.forecast_load(bundle, audit, STARTS_PLAN, ISSUE, _weather())
     assert list(out.index) == list(STARTS_PLAN)
+
+
+def test_rows_of_another_inverter_set_never_feed_the_lags():
+    """Kept rows of an older set hold the master's load only: a partial sum."""
+    audit = _audit(temp=5.0)
+    audit["load_filter"] = "keep"
+    old = audit.index >= ISSUE - pd.Timedelta(hours=24)
+    audit.loc[old, "load_filter"] = "inverter_set"
+    audit.loc[old, "load_kw"] = 0.1  # master only
+    bundle = RecordingBundle()
+    pipeline.forecast_load(bundle, audit, STARTS_PLAN, ISSUE, _weather())
+    _, features1 = bundle.calls[0]
+    assert features1.loc[STARTS_PLAN[:24], "load_lag_24"].isna().all()
+    assert (features1.loc[STARTS_PLAN[:24], "load_lag_168"] > 0.4).all()
+    # Single installs have no load_filter "inverter_set": nothing changes.
+    clean = _audit(temp=5.0)
+    clean["load_filter"] = "keep"
+    pipeline.forecast_load(bundle, clean, STARTS_PLAN, ISSUE, _weather())
+    assert bundle.calls[-2][1].loc[STARTS_PLAN[:24], "load_lag_24"].notna().all()

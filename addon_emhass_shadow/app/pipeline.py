@@ -130,6 +130,19 @@ def inverter_set_fingerprint(ent: dict) -> str | None:
     return hashlib.sha1(payload.encode()).hexdigest()[:12]
 
 
+# Sidecar of a saved load/PV bundle: the inverter set it was trained on.
+MODEL_SET_FILE = "inverter_set.json"
+OTHER_SET_REASON = "модель обучена на другом составе инверторов"
+
+
+def bundle_inverter_set(directory: Path) -> str | None:
+    """Inverter set a saved bundle learned; a missing sidecar is the master alone."""
+    try:
+        return json.loads((Path(directory) / MODEL_SET_FILE).read_text(encoding="utf-8"))["inverter_set"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def _role_pairs(ent: dict, field: str) -> list[tuple[str, float]]:
     """Sensors summed into one audit field (the master's pair when none are listed)."""
     pairs = ent.get("sum_sensors", {}).get(field)
@@ -1338,6 +1351,10 @@ def forecast_load(
     grid = audit.reindex(columns=["temp_air_observed_c", "load_kw"]).apply(
         pd.to_numeric, errors="coerce"
     )
+    if "load_filter" in audit:
+        # Rows kept from another inverter set hold a partial sum: as lags
+        # they would bias the forecast low for a week after a set change.
+        grid.loc[audit["load_filter"] == "inverter_set", "load_kw"] = np.nan
     # Complete UTC hourly grid: audit holes (and hours between the last audit
     # row and issue) become NaN rows, so shift(24) means 24 hours. Without it
     # the model rejects the grid and the run silently takes the fallback.
@@ -3089,8 +3106,13 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         weather, weather_name, weather_stale = None, None, True
     load_method = "model"
     load_fallback_reason = None
+    # A model of another inverter set learned part of today's sums (after an
+    # inverter is added, about half the load): the fallback is safer.
+    inverter_set = inverter_set_fingerprint(ent)
     try:
         load_bundle = LoadQuantileBundle.load(models_dir / "load_quantiles_v1")
+        if bundle_inverter_set(models_dir / "load_quantiles_v1") != inverter_set:
+            raise ValueError(OTHER_SET_REASON)
         load_prediction = forecast_load(load_bundle, audit, starts_plan, issue, weather)
     except (OSError, ValueError, KeyError) as exc:
         models_learning = True
@@ -3099,10 +3121,15 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         load_prediction = _fallback_load_prediction(audit, starts_plan, tz)
 
     pv_bundle = None
+    pv_fallback_reason = None
     try:
         pv_bundle = PvQuantileBundle.load(models_dir / PV_MODEL)
     except (OSError, ValueError):
         models_learning = True
+    if pv_bundle is not None and bundle_inverter_set(models_dir / PV_MODEL) != inverter_set:
+        pv_bundle = None
+        models_learning = True
+        pv_fallback_reason = OTHER_SET_REASON
     if weather is None:
         # No internet and no archived vintage at all: assume zero solar, the
         # conservative direction for battery planning, and say so in the report.
@@ -3889,6 +3916,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             "models_learning": models_learning,
             "load_method": load_method,
             "load_fallback_reason": load_fallback_reason,
+            **({"pv_fallback_reason": pv_fallback_reason} if pv_fallback_reason else {}),
             "optimizer_error": optimizer_error,
             "inverter_state_fallback": inverter_notes,
             "topology": ent["topology"],
