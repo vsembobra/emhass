@@ -74,6 +74,11 @@
   .entitygroup th { color: var(--accent); padding-top: 18px; text-transform: none; }
   .optinput[data-type="loads"] { max-width: none; background: transparent; border: 0; padding: 0; }
   .optinput[data-type="loads"].changed { outline: 1px solid var(--warn); outline-offset: 5px; }
+  .optinput[data-type="inverters"], .optinput[data-type="arrays"] { max-width: none; background: transparent; border: 0; padding: 0; }
+  .optinput[data-type="inverters"].changed, .optinput[data-type="arrays"].changed { outline: 1px solid var(--warn); outline-offset: 5px; }
+  .listrow { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; align-items: end; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+  .listrow label { color: var(--muted); font-size: 12px; min-width: 0; }
+  .listrow button { justify-self: start; }
   .flexload-row { display: grid; grid-template-columns: 1.5fr .8fr .8fr 1.4fr auto; gap: 8px; align-items: end; margin-bottom: 10px; }
   .flexload-row label { color: var(--muted); font-size: 12px; min-width: 0; }
   .loadinput { width: 100%; box-sizing: border-box; margin-top: 4px; background: #141821; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px; }
@@ -278,7 +283,7 @@
   </summary>
   <div style="margin:10px 0">
     <button id="discover" class="secondary" onclick="searchEntities()" data-i18n="btn_discover">Автоматический поиск</button>
-    <span class="muted" data-i18n="discovery_note">Поиск только по кнопке. Выберите один инвертор и проверьте значения перед сохранением.</span>
+    <span class="muted" data-i18n="discovery_note">Поиск только по кнопке. Выберите один или несколько инверторов на одной батарее и проверьте значения перед сохранением.</span>
     <div id="discovery-status" class="sub" role="status"></div>
     <div id="discovery-preview" hidden>
       <label id="discovery-single"><span data-i18n="discovery_device">Инвертор</span> <select id="discovery-device" onchange="renderDiscoveryPreview()"></select></label>
@@ -339,6 +344,14 @@ const I18N = {
     opts_note: "— то же, что на странице конфигурации аддона, с подсказками",
     load_name: "Название прибора", load_power: "Мощность, кВт", load_hours: "Длительность, ч",
     load_window: "Допустимое время", load_add: "Добавить прибор", load_remove: "Удалить",
+    inv_add: "Добавить инвертор", inv_remove: "Удалить инвертор", arr_add: "Добавить поле", arr_remove: "Удалить поле",
+    inv_name: "Название", arr_name: "Название", arr_kwp: "Мощность, кВтп", arr_tilt: "Наклон, °", arr_azimuth: "Азимут, °",
+    inv_tou_soc: "Шаблон SOC зоны", inv_tou_time: "Шаблон времени зоны", inv_tou_grid: "Шаблон заряда из сети",
+    fld_entity_load_power: "Нагрузка", fld_entity_critical_load_power: "Критичная нагрузка", fld_entity_pv_power: "PV",
+    fld_entity_battery_power: "Батарея", fld_entity_grid_power: "Сеть", fld_entity_export_counter: "Счётчик экспорта",
+    fld_entity_battery_soc: "SOC батареи",
+    arr_total: "Всего панелей: {v} кВтп (с основным полем)",
+    inv_available: "доступен", inv_unavailable: "недоступен",
     entities_other: "Другие сущности",
     save_failed: "Не сохранилось: ", saved_rejected: "Сохранено, но эти ключи отклонены: ",
     card_rec: "Рекомендуемый пол SOC", card_load: "Нагрузка, 24 ч",
@@ -448,7 +461,7 @@ const I18N = {
     choice_resilience: "resilience — надёжность", choice_balanced: "balanced — баланс",
     choice_economy: "economy — экономия",
     btn_discover: "Автоматический поиск", discovery_device: "Инвертор",
-    discovery_note: "Выберите один инвертор и проверьте значения. Пустые строки при сохранении очищают старые привязки, включая управление другим инвертором.",
+    discovery_note: "Выберите один или несколько инверторов на одной батарее и проверьте значения. Пустые строки при сохранении очищают старые привязки, включая управление другим инвертором.",
     discovery_searching: "Идёт поиск… Настройки не изменяются.",
     discovery_choose: "Выберите инвертор", discovery_none: "Совместимые инверторы не найдены. Заполните сущности вручную.",
     discovery_save: "Сохранить найденные настройки", discovery_saved: "Найденные настройки сохранены. Проверьте обязательные сенсоры ниже.",
@@ -498,6 +511,14 @@ const I18N = {
     opts_note: "— the same as the add-on configuration page, with hints",
     load_name: "Appliance name", load_power: "Power, kW", load_hours: "Duration, h",
     load_window: "Allowed time", load_add: "Add appliance", load_remove: "Remove",
+    inv_add: "Add inverter", inv_remove: "Remove inverter", arr_add: "Add array", arr_remove: "Remove array",
+    inv_name: "Name", arr_name: "Name", arr_kwp: "Power, kWp", arr_tilt: "Tilt, °", arr_azimuth: "Azimuth, °",
+    inv_tou_soc: "Zone SOC template", inv_tou_time: "Zone time template", inv_tou_grid: "Grid-charge template",
+    fld_entity_load_power: "Load", fld_entity_critical_load_power: "Critical load", fld_entity_pv_power: "PV",
+    fld_entity_battery_power: "Battery", fld_entity_grid_power: "Grid", fld_entity_export_counter: "Export counter",
+    fld_entity_battery_soc: "Battery SOC",
+    arr_total: "Total panels: {v} kWp (including the main array)",
+    inv_available: "available", inv_unavailable: "unavailable",
     entities_other: "Other entities",
     save_failed: "Save failed: ", saved_rejected: "Saved, but these keys were rejected: ",
     card_rec: "Recommended SOC floor", card_load: "Load, 24 h",
@@ -607,7 +628,7 @@ const I18N = {
     choice_resilience: "resilience — resilience", choice_balanced: "balanced — balanced",
     choice_economy: "economy — economy",
     btn_discover: "Automatic search", discovery_device: "Inverter",
-    discovery_note: "Select one inverter and review the values. Saving clears bindings shown as empty, including controls for another inverter.",
+    discovery_note: "Select one inverter, or several that share one battery, and review the values. Saving clears bindings shown as empty, including controls for another inverter.",
     discovery_searching: "Searching… Settings remain unchanged.",
     discovery_choose: "Select an inverter", discovery_none: "No compatible inverters found. Configure entity bindings manually.",
     discovery_save: "Save discovered settings", discovery_saved: "Discovered settings saved. Check the required sensors below.",
@@ -846,7 +867,7 @@ async function searchEntities() {
       document.getElementById("discovery-shared-warning").hidden = !multi || (((status.result || {}).shared_battery || {}).shared !== false);
       if (multi) document.getElementById("discovery-list").innerHTML = discoveryCandidates.map((c, i) =>
         "<div><label><input type='checkbox' class='dchk' value='" + i + "' onchange='renderDiscoveryPreview()'> " + esc(c.label) + "</label> " +
-        "<label class='sub'><input type='radio' name='dmaster' class='dmaster' value='" + i + "' onchange='renderDiscoveryPreview()'> " + esc(t("discovery_master")) + "</label></div>").join("");
+        "<label class='sub'><input type='radio' name='dmaster' class='dmaster' value='" + i + "' onchange='onDiscoveryMaster(this)'> " + esc(t("discovery_master")) + "</label></div>").join("");
       renderDiscoveryPreview();
       break;
     }
@@ -859,13 +880,30 @@ function discoveryChecked() {
   return [...document.querySelectorAll(".dchk:checked")].map(el => discoveryCandidates[Number(el.value)]);
 }
 
+// The backend's default master: the first chosen inverter that has zone
+// templates, otherwise the first chosen one.
+function discoveryDefaultMaster(checked) {
+  return checked.find(c => (c.found || {}).tou_soc_entity_template) || checked[0] || null;
+}
+
+// The master radio always shows the master that will be saved.
+function syncDiscoveryMaster() {
+  const checked = discoveryChecked();
+  const radio = document.querySelector(".dmaster:checked");
+  const chosen = radio ? discoveryCandidates[Number(radio.value)] : null;
+  const master = chosen && checked.includes(chosen) ? chosen : discoveryDefaultMaster(checked);
+  document.querySelectorAll(".dmaster").forEach(r => { r.checked = discoveryCandidates[Number(r.value)] === master; });
+  return master;
+}
+
+function onDiscoveryMaster(radio) {
+  const box = document.querySelector(".dchk[value='" + radio.value + "']");
+  if (box) box.checked = true;
+  renderDiscoveryPreview();
+}
+
 function discoveryChoice() {
-  if (discoveryCandidates.length >= 2) {
-    const checked = discoveryChecked();
-    const radio = document.querySelector(".dmaster:checked");
-    const master = radio && checked.includes(discoveryCandidates[Number(radio.value)]) ? discoveryCandidates[Number(radio.value)] : null;
-    return master || checked[0] || null;
-  }
+  if (discoveryCandidates.length >= 2) return syncDiscoveryMaster();
   const value = document.getElementById("discovery-device").value;
   return value === "" ? null : discoveryCandidates[Number(value)];
 }
@@ -886,7 +924,7 @@ async function saveDiscovery() {
   try {
     const checked = discoveryCandidates.length >= 2 ? discoveryChecked() : [];
     const body = checked.length >= 2
-      ? {candidate_ids: checked.map(c => c.id), master_id: document.querySelector(".dmaster:checked") ? candidate.id : "", topology: document.getElementById("discovery-topology").value, lang: LANG}
+      ? {candidate_ids: checked.map(c => c.id), master_id: candidate.id, topology: document.getElementById("discovery-topology").value, lang: LANG}
       : {candidate_id: candidate.id, lang: LANG};
     const response = await fetch("api/discovery/apply", {
       method: "POST", headers: {"Content-Type": "application/json"},
@@ -994,14 +1032,75 @@ function removeFlexibleLoad(button) {
   onOptionInput();
 }
 
+const INVERTER_FIELDS = [
+  ["name", "inv_name", "text"],
+  ["entity_load_power", "fld_entity_load_power", "text"], ["entity_critical_load_power", "fld_entity_critical_load_power", "text"],
+  ["entity_pv_power", "fld_entity_pv_power", "text"], ["entity_battery_power", "fld_entity_battery_power", "text"],
+  ["entity_grid_power", "fld_entity_grid_power", "text"], ["entity_export_counter", "fld_entity_export_counter", "text"],
+  ["entity_battery_soc", "fld_entity_battery_soc", "text"],
+  ["tou_soc_entity_template", "inv_tou_soc", "text"], ["tou_time_entity_template", "inv_tou_time", "text"],
+  ["tou_grid_charge_entity_template", "inv_tou_grid", "text"],
+];
+const ARRAY_FIELDS = [
+  ["name", "arr_name", "text"], ["kwp", "arr_kwp", "number", "min='0.1' step='any'"],
+  ["tilt_deg", "arr_tilt", "number", "min='0' max='90' step='any'"], ["azimuth_deg", "arr_azimuth", "number", "min='0' max='360' step='any'"],
+];
+const LIST_KINDS = {
+  inverters: {fields: INVERTER_FIELDS, add: "inv_add", remove: "inv_remove", blank: {}},
+  arrays: {fields: ARRAY_FIELDS, add: "arr_add", remove: "arr_remove", blank: {kwp: 1, tilt_deg: 30, azimuth_deg: 180}},
+};
+
+function normalizedListItem(kind, item) {
+  const result = {};
+  for (const [key, , type] of LIST_KINDS[kind].fields) {
+    const raw = item[key];
+    result[key] = type === "number" ? (raw === "" || raw == null ? "" : Number(raw)) : String(raw ?? "").trim();
+  }
+  return result;
+}
+
+function listRow(kind, item) {
+  const spec = LIST_KINDS[kind];
+  return "<div class='listrow'>" + spec.fields.map(([key, label, type, extra]) =>
+    "<label><span>" + esc(t(label)) + "</span><input class='loadinput' data-field='" + key + "' type='" + type + "' value='" +
+    esc(item[key] ?? "") + "' " + (extra || "") + " oninput='onOptionInput()'></label>").join("") +
+    "<button type='button' class='secondary' onclick='removeListRow(this)'>" + esc(t(spec.remove)) + "</button></div>";
+}
+
+function readList(container) {
+  const kind = container.dataset.type;
+  return [...container.querySelectorAll(".listrow")].map(row => normalizedListItem(kind, Object.fromEntries(
+    [...row.querySelectorAll(".loadinput")].map(input => [input.dataset.field, input.value])
+  )));
+}
+
+function addListRow(kind) {
+  document.getElementById("list-rows-" + kind).insertAdjacentHTML("beforeend", listRow(kind, LIST_KINDS[kind].blank));
+  onOptionInput();
+}
+
+function removeListRow(button) {
+  button.closest(".listrow").remove();
+  onOptionInput();
+}
+
+function updateArrayTotal() {
+  const box = document.getElementById("arrays-total");
+  if (!box) return;
+  const main = Number((document.getElementById("opt-panel_kwp") || {}).value);
+  const extra = readList(document.getElementById("opt-extra_pv_arrays")).reduce((sum, a) => sum + (Number(a.kwp) || 0), 0);
+  box.textContent = t("arr_total", {v: (Math.round(((Number.isFinite(main) ? main : 0) + extra) * 100) / 100).toLocaleString(LANG === "en" ? "en-US" : "ru-RU")});
+}
+
 function optionValue(element) {
   if (element.dataset.type === "loads") return readFlexibleLoads(element);
+  if (LIST_KINDS[element.dataset.type]) return readList(element);
   return element.type === "checkbox" ? element.checked : element.value.trim();
 }
 
 function optionSnapshot(element) {
   const value = optionValue(element);
-  return element.dataset.type === "loads" ? JSON.stringify(value) : typeof value === "boolean" ? (value ? "1" : "0") : value;
+  return element.dataset.type === "loads" || LIST_KINDS[element.dataset.type] ? JSON.stringify(value) : typeof value === "boolean" ? (value ? "1" : "0") : value;
 }
 
 function renderOptions(groups) {
@@ -1016,13 +1115,19 @@ function renderOptions(groups) {
         input = "<div " + attrs + " role='group' aria-labelledby='label-opt-" + item.key + "' data-original='" + esc(JSON.stringify(loads)) + "'>" +
           "<div id='flexible-load-rows'>" + loads.map(flexibleLoadRow).join("") + "</div>" +
           "<button type='button' class='secondary' onclick='addFlexibleLoad()' data-i18n='load_add'>" + esc(t("load_add")) + "</button></div>";
+      } else if (LIST_KINDS[item.type]) {
+        const rows = (item.value || []).map(v => normalizedListItem(item.type, v));
+        input = "<div " + attrs + " role='group' aria-labelledby='label-opt-" + item.key + "' data-original='" + esc(JSON.stringify(rows)) + "'>" +
+          "<div id='list-rows-" + item.type + "'>" + rows.map(r => listRow(item.type, r)).join("") + "</div>" +
+          "<button type='button' class='secondary' onclick=\"addListRow('" + item.type + "')\">" + esc(t(LIST_KINDS[item.type].add)) + "</button>" +
+          (item.type === "arrays" ? "<div class='sub' id='arrays-total'></div>" : "") + "</div>";
       } else if (item.type === "bool") {
         input = "<input type='checkbox' " + attrs + (item.value ? " checked" : "") +
           " data-original='" + (item.value ? "1" : "0") + "' onchange='onOptionInput()'>";
       } else if (item.type === "select") {
         input = "<select " + attrs + " data-original='" + esc(item.value) + "' onchange='onOptionInput()'>" +
           (item.choices || []).map(c => "<option value='" + c + "'" +
-            (c === item.value ? " selected" : "") + ">" + esc(t("choice_" + c)) + "</option>").join("") +
+            (c === item.value ? " selected" : "") + ">" + esc(choiceLabel(item, c)) + "</option>").join("") +
           "</select>";
       } else if (item.type === "float" || item.type === "int") {
         input = "<input type='number' " + attrs +
@@ -1040,7 +1145,7 @@ function renderOptions(groups) {
           v: (typeof item.effective === "number"
             ? item.effective.toLocaleString(LANG === "en" ? "en-US" : "ru-RU", {maximumFractionDigits: 3})
             : String(item.effective)) + (item.unit ? " " + unit(item.unit) : "")})) + "</div>" : "");
-      const label = item.type === "loads"
+      const label = item.type === "loads" || LIST_KINDS[item.type]
         ? "<div class='optlabel' id='label-opt-" + item.key + "'>" + esc(pick(item, "label")) + "</div>"
         : "<label class='optlabel' for='opt-" + item.key + "'>" + esc(pick(item, "label")) + "</label>";
       return "<div class='optrow' data-search='" + esc([item.key, pick(item, "label"), pick(item, "hint"), pick(g, "title")].join(" ").toLocaleLowerCase()) + "'>" + label +
@@ -1052,7 +1157,13 @@ function renderOptions(groups) {
   onOptionInput(); filterSettings();
 }
 
+function choiceLabel(item, c) {
+  const labels = (LANG === "en" && item.choice_labels_en) || item.choice_labels;
+  return (labels && labels[c]) || t("choice_" + c);
+}
+
 function onOptionInput() {
+  updateArrayTotal();
   document.querySelectorAll(".optinput").forEach(el => {
     const now = optionSnapshot(el);
     const dirty = now !== el.dataset.original;

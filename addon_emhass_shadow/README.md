@@ -29,6 +29,7 @@ its advice makes sense, the “Apply plan to inverter” switch enables control.
 - [Sensors](#sensors)
 - [Detailed logic](#detailed-logic)
 - [Settings](#settings)
+- [Several inverters and PV arrays](#several-inverters-and-pv-arrays)
 - [Dashboard](#dashboard)
 - [Safety](#safety)
 - [Compatibility and limitations](#compatibility-and-limitations)
@@ -564,6 +565,55 @@ Groups:
 - **Training:** `retrain_enabled`, `retrain_interval_days`, `autotune`,
   `load_holidays`, `history_backfill_days`, `history_statistics_days`.
 - **Other:** `deferrable_loads`, `publish_sensors`, `notifications`.
+
+---
+
+## Several inverters and PV arrays
+
+One site can have several inverters sharing **one battery**, and several
+differently oriented PV arrays. With the defaults (topology `single`, no
+extra lists) the add-on behaves exactly as before.
+
+**Topology** (`inverter_topology`):
+
+- `single`: one inverter.
+- `parallel`: the add-on writes to the master inverter only; the others follow
+  it, for example in a parallel system.
+- `independent`: the add-on writes the same zone settings to every inverter.
+  Every inverter then needs its zone templates, and the grid-charge flag
+  template must be set on all of them or none.
+
+Extra inverters go into `extra_inverters` (name, sensors and zone templates).
+The first inverter, "Инвертор 1", is the main set of settings.
+
+**How sums are formed.** Load, critical load, PV, battery and grid power are
+summed over the inverters, and so are the increments of the export counters.
+The battery capacity and SOH are never summed; the SOC, grid status, grid
+voltage, outdoor temperature and the SOC floor entity come from the master. An empty sensor field does not
+take part in the sum. If a configured sensor has no value in an hour, the sum for
+that hour is missing: there are no partial sums. Changing the set of inverters
+rebuilds the audit history of the affected rows.
+
+**What blocks writes.** The run still plans, but writes nothing and says why
+when: a zone or grid-charge flag of any inverter is unreadable; zone start
+times differ between inverters in `independent` mode (the add-on never writes
+zone times); or the inverters' SOCs differ by more than 3 percentage points for
+two runs in a row, which usually means separate batteries. Writes go out in one
+pass, followed by one read-back after a pause. In `independent` mode each
+unconfirmed value gets one retry; there is no rollback.
+
+**Discovery.** The automatic search lists every compatible inverter. Tick the
+ones that share the battery, pick the master (by default the first one with
+zone templates) and the topology, review the values and save.
+
+**PV arrays.** `extra_pv_arrays` adds arrays (name, kWp, tilt, azimuth; 180 = south, 90 = east, 270 = west) beside the main
+array ("Поле 1", from the panel settings). The clear-sky production is summed over the arrays, so
+an east plus west site gets a two-humped curve. Estimating the orientation from
+data is turned off while the site has several arrays or inverters.
+
+The report carries `data.topology`, `data.inverters` (availability, notes and the
+latest readings per inverter) and `data.pv_arrays`. The dashboard shows both
+lists in the settings and a status per inverter.
 
 ---
 

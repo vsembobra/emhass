@@ -104,6 +104,10 @@ function renderOverview() {
     `<span>${esc(s.hasReport ? t('report_time',{v:reportTime(lastReport.issue_utc)}) : t('report_missing'))}</span>`
   ];
   if (lastStatus.running) items.push(`<span>${esc(t('st_running'))}</span>`);
+  const inverters = lastReport?.data?.inverters || [];
+  if (inverters.length > 1 || inverters.some(i=>!i.available)) {
+    items.push(...inverters.map(i=>`<span class='${i.available ? 'ok' : 'warning'}'>${esc(i.name)}: ${esc(t(i.available ? 'inv_available' : 'inv_unavailable'))}${i.notes.length ? ' ('+esc(i.notes.map(n=>n.replace(i.name+': ','')).join('; '))+')' : ''}</span>`));
+  }
   document.getElementById('health').innerHTML = items.join('');
   const alerts = [];
   if (!panelOnline) alerts.push(t('connection_lost'));
@@ -215,6 +219,7 @@ function restoreEdits(edits, selector) {
     const el = [...document.querySelectorAll(selector)].find(e=>e.dataset.key === edit.key);
     if (!el) continue;
     if (el.dataset.type === 'loads') el.querySelector('#flexible-load-rows').innerHTML = edit.value.map(flexibleLoadRow).join('');
+    else if (LIST_KINDS[el.dataset.type]) el.querySelector('#list-rows-'+el.dataset.type).innerHTML = edit.value.map(row=>listRow(el.dataset.type,row)).join('');
     else if (el.type === 'checkbox') el.checked = edit.value;
     else el.value = edit.value;
   }
