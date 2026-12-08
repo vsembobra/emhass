@@ -191,3 +191,53 @@ def test_single_run_without_sidecar_uses_its_models(fake_site, monkeypatch):  # 
     assert data["load_method"] == "model" and data["load_fallback_reason"] is None
     assert "pv_fallback_reason" not in data
     assert data["models_learning"] is False
+
+
+def _scheduled_env(monkeypatch, tmp_path, last_age):
+    """retrain_if_due on the schedule: interval 7 d, last retrain last_age ago."""
+    from datetime import UTC, datetime
+
+    monkeypatch.setattr(retrain, "DATA", tmp_path)
+    monkeypatch.setattr(retrain, "STATE", tmp_path / "retrain_state.json")
+    monkeypatch.setattr(retrain, "MODELS", tmp_path / "models")
+    (tmp_path / "options.json").write_text(
+        json.dumps({"retrain_interval_days": 7, "latitude": 1, "longitude": 2}), encoding="utf-8"
+    )
+    state = {
+        "last_retrain_utc": (datetime.now(UTC) - last_age).isoformat(),
+        "models": {},
+        "pv_model_tried": pipeline.PV_MODEL,
+    }
+    (tmp_path / "retrain_state.json").write_text(json.dumps(state))
+    live = tmp_path / "models" / pipeline.PV_MODEL
+    live.mkdir(parents=True)
+    (live / "bundle.json").write_text("{}")
+    ran = []
+    monkeypatch.setattr(retrain, "_audit_frame", lambda: ran.append(True) or _audit(3))
+    monkeypatch.setattr(retrain, "_ensure_weather_history", lambda site, start: None)
+    monkeypatch.setattr(retrain, "_retrain_load", lambda a, site, w: {"status": "failed"})
+    monkeypatch.setattr(retrain, "_retrain_pv", lambda a, site, w: {"status": "kept"})
+    monkeypatch.setattr(retrain, "pv_geometry_changed", lambda models_dir, site: False)
+    return ran
+
+
+def test_set_aside_bundle_retrains_without_waiting_for_the_schedule(monkeypatch, tmp_path):
+    from datetime import timedelta
+
+    ran = _scheduled_env(monkeypatch, tmp_path, timedelta(days=2))
+    retrain.retrain_if_due()
+    assert not ran  # nothing set aside: the schedule holds
+    aside = tmp_path / "models" / f"{LOAD}.other_set"
+    aside.mkdir()
+    (aside / "bundle.json").write_text("{}")
+    retrain.retrain_if_due()
+    assert ran  # the load model of another set went aside: retrain now
+    # At most once a day: the retrain that set it aside was just now.
+    from datetime import UTC, datetime
+
+    state = retrain._load_state()
+    state["last_retrain_utc"] = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    retrain._save_state(state)
+    ran.clear()
+    retrain.retrain_if_due()
+    assert not ran

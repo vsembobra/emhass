@@ -675,13 +675,20 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     upgrade = upgrade or (
         state.get("pv_geometry_tried") != panels and pv_geometry_changed(models_dir, site)
     )
-    if not force and not upgrade and not _enabled():
+    # A bundle set aside as another inverter set's (<name>.other_set) leaves
+    # the plan on the fallback forecast: retry daily, not on the schedule.
+    set_aside = any(
+        not (models_dir / name / "bundle.json").exists()
+        and (models_dir / f"{name}.other_set" / "bundle.json").exists()
+        for name in ("load_quantiles_v1", pipeline.PV_MODEL)
+    )
+    if not force and not upgrade and not set_aside and not _enabled():
         return retrain_status(model)
     interval = _interval_days()
     last = state.get("last_retrain_utc")
     if not force and not upgrade and last:
         age = datetime.now(UTC) - datetime.fromisoformat(last)
-        due = age >= timedelta(days=interval)
+        due = age >= timedelta(days=interval) or (set_aside and age >= DRIFT_MIN_RETRAIN_GAP)
         # Drift (persistent bias or a collapsed P10-P90 band on the last week
         # of issued forecasts) retrains early, at most once a day.
         if not due and _drift_detected() and age >= DRIFT_MIN_RETRAIN_GAP:
