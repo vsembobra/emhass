@@ -272,3 +272,181 @@ def test_settings_list_only_the_owners_decisions():
     assert all(str(config["schema"][k]).endswith("?") for k in hidden)
     for lang in ("ru", "en"):
         assert set(config["translations"][lang]["configuration"]) >= set(options_meta.DEFAULTS)
+
+
+# ---- several inverters on one battery ----
+
+
+def _cand(cid, label, soc, zones=True, grid_charge=True, **found):
+    base = {
+        "entity_load_power": f"sensor.{cid}_load",
+        "entity_critical_load_power": f"sensor.{cid}_ups",
+        "entity_pv_power": f"sensor.{cid}_pv",
+        "entity_battery_power": f"sensor.{cid}_bp",
+        "entity_grid_power": f"sensor.{cid}_grid",
+        "entity_export_counter": f"sensor.{cid}_exp",
+        "entity_battery_soc": soc,
+        "entity_grid_status": f"binary_sensor.{cid}_gs",
+    }
+    if zones:
+        base |= {
+            "tou_zones": 6,
+            "tou_soc_entity_template": f"number.{cid}_p{{n}}_soc",
+            "tou_time_entity_template": f"time.{cid}_p{{n}}_time",
+        }
+        if grid_charge:
+            base["tou_grid_charge_entity_template"] = f"select.{cid}_p{{n}}_chg"
+    base.update(found)
+    return {
+        "id": cid,
+        "label": label,
+        "found": base,
+        "options": discovery.candidate_options(base),
+    }
+
+
+def test_two_candidates_make_master_and_extra():
+    a = _cand("a", "Deye A", "sensor.a_soc", capacity_kwh=31.8)
+    b = _cand("b", "Deye B", "sensor.b_soc", capacity_kwh=31.8)
+    opts = discovery.set_options([a, b], "a", "independent")
+    assert opts["entity_battery_soc"] == "sensor.a_soc"
+    assert opts["inverter_topology"] == "independent"
+    (extra,) = opts["extra_inverters"]
+    assert extra["name"] == "Deye B"
+    assert extra["entity_battery_soc"] == "sensor.b_soc"
+    assert extra["tou_soc_entity_template"] == "number.b_p{n}_soc"
+    assert extra["tou_grid_charge_entity_template"] == "select.b_p{n}_chg"
+    assert "entity_grid_status" not in extra and "entity_battery_soh" not in extra
+    # an unfound extra key is an empty string
+    c = _cand("c", "Deye C", "sensor.c_soc", zones=False)
+    assert discovery.set_options([a, c], "a", "parallel")["extra_inverters"][0][
+        "tou_soc_entity_template"
+    ] == ""
+
+
+def test_extra_names_are_unique():
+    a = _cand("a", "Инвертор 1", "sensor.a_soc")
+    b = _cand("b", "Инвертор 1", "sensor.b_soc")
+    c = _cand("c", "Инвертор 1", "sensor.c_soc")
+    d = _cand("d", "Deye", "sensor.d_soc")
+    e = _cand("e", "Deye", "sensor.e_soc")
+    opts = discovery.set_options([a, b, c, d, e], "a", "parallel")
+    assert [x["name"] for x in opts["extra_inverters"]] == [
+        "Инвертор 1 (2)",
+        "Инвертор 1 (3)",
+        "Deye",
+        "Deye (2)",
+    ]
+
+
+def test_default_master_is_candidate_with_zones():
+    a = _cand("a", "A", "sensor.a_soc", zones=False)
+    b = _cand("b", "B", "sensor.b_soc")
+    opts = discovery.set_options([a, b], "", "parallel")
+    assert opts["entity_battery_soc"] == "sensor.b_soc"
+    assert opts["extra_inverters"][0]["entity_battery_soc"] == "sensor.a_soc"
+    nozones = discovery.set_options([a, _cand("c", "C", "sensor.c_soc", zones=False)], None, "parallel")
+    assert nozones["entity_battery_soc"] == "sensor.a_soc"
+
+
+def test_summed_limits_each_capped_by_rated_power():
+    a = _cand("a", "A", "sensor.a_soc", capacity_kwh=30.0, max_charge_kw=5.0, max_discharge_kw=6.0)
+    b = _cand("b", "B", "sensor.b_soc", capacity_kwh=30.0, max_charge_kw=4.0, max_discharge_kw=7.5)
+    opts = discovery.set_options([a, b], "a", "parallel")
+    assert opts["max_charge_kw"] == 9.0
+    assert opts["max_discharge_kw"] == 13.5
+    # a missing value on one candidate leaves the master's value
+    c = _cand("c", "C", "sensor.c_soc", capacity_kwh=30.0, max_charge_kw=4.0)
+    opts = discovery.set_options([a, c], "a", "parallel")
+    assert opts["max_charge_kw"] == 9.0
+    assert opts["max_discharge_kw"] == 6.0
+
+
+def test_capacity_not_summed_limits_summed():
+    a = _cand("a", "A", "sensor.a_soc", capacity_kwh=30.0, max_charge_kw=5.0)
+    b = _cand("b", "B", "sensor.b_soc", capacity_kwh=12.0, max_charge_kw=5.0)
+    opts = discovery.set_options([a, b], "a", "parallel")
+    assert opts["capacity_kwh"] == 30.0
+    assert opts["max_charge_kw"] == 10.0
+    opts = discovery.set_options([a, b], "b", "parallel")
+    assert opts["capacity_kwh"] == 12.0
+
+
+def test_single_candidate_forces_single_topology():
+    a = _cand("a", "A", "sensor.a_soc")
+    opts = discovery.set_options([a], "a", "independent")
+    assert opts["inverter_topology"] == "single"
+    assert opts["extra_inverters"] == []
+    assert opts["entity_battery_soc"] == "sensor.a_soc"
+
+
+def test_unknown_master_is_rejected():
+    a = _cand("a", "A", "sensor.a_soc")
+    b = _cand("b", "B", "sensor.b_soc")
+    with pytest.raises(ValueError):
+        discovery.set_options([a, b], "zzz", "parallel")
+
+
+def test_shared_battery_hint_true_and_false():
+    a = _cand("a", "A", "sensor.a_soc", capacity_kwh=30.0)
+    b = _cand("b", "B", "sensor.b_soc")
+    states = {"sensor.a_soc": {"state": "55"}, "sensor.b_soc": {"state": "56.5"}}
+    hint = discovery.shared_battery_hint([a, b], states)
+    assert hint == {"shared": True, "soc": {"a": 55.0, "b": 56.5}}
+    far = {"sensor.a_soc": {"state": "55"}, "sensor.b_soc": {"state": "70"}}
+    assert discovery.shared_battery_hint([a, b], far)["shared"] is False
+    unknown = {"sensor.a_soc": {"state": "55"}, "sensor.b_soc": {"state": "unavailable"}}
+    assert discovery.shared_battery_hint([a, b], unknown)["shared"] is False
+    b2 = _cand("b", "B", "sensor.b_soc", capacity_kwh=12.0)
+    assert discovery.shared_battery_hint([a, b2], states)["shared"] is False
+
+
+def _two_device_registry():
+    first = _registry(entry="e1", device_id="d1")
+    second = _registry(
+        {k: v.replace("deye_", "deye2_") for k, v in ITEMS.items()}, entry="e2", device_id="d2"
+    )
+    return first + second
+
+
+def test_discover_adds_shared_battery_only_for_two_or_more():
+    states = {
+        **STATES,
+        "sensor.deye_battery": {"state": "50"},
+        "sensor.deye2_battery": {"state": "51"},
+    }
+    two = discovery.discover(_two_device_registry(), states, CORE)
+    assert len(two["candidates"]) == 2
+    assert two["shared_battery"]["shared"] is True
+    one = discovery.discover(_registry(), STATES, CORE)
+    assert "shared_battery" not in one
+    assert "shared_battery" not in discovery.discover([], {}, None)
+
+
+def test_old_single_candidate_body_still_works(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, "DATA", tmp_path)
+    (tmp_path / "options.json").write_text("{}")
+    saved = {}
+    monkeypatch.setattr(pipeline, "supervisor_options", lambda: None)
+    monkeypatch.setattr(pipeline, "_post_options", lambda opts: saved.update(opts))
+    candidate = discovery.discover(_registry(), STATES, CORE)["candidates"][0]
+    pipeline.apply_discovery(candidate)
+    assert saved["inverter_topology"] == "single"
+    assert saved["extra_inverters"] == []
+    assert saved["entity_battery_soc"] == "sensor.deye_battery"
+
+
+def test_apply_set_saves_extras_and_rejects_invalid_topology(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, "DATA", tmp_path)
+    (tmp_path / "options.json").write_text("{}")
+    saved = {}
+    monkeypatch.setattr(pipeline, "supervisor_options", lambda: None)
+    monkeypatch.setattr(pipeline, "_post_options", lambda opts: saved.update(opts))
+    a = _cand("a", "A", "sensor.a_soc")
+    b = _cand("b", "B", "sensor.b_soc")
+    pipeline.apply_discovery_set([a, b], "a", "independent")
+    assert saved["inverter_topology"] == "independent"
+    assert saved["extra_inverters"][0]["name"] == "B"
+    c = _cand("c", "C", "sensor.c_soc", grid_charge=False)
+    with pytest.raises(ValueError):
+        pipeline.apply_discovery_set([a, c], "a", "independent")

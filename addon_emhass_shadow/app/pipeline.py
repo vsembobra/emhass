@@ -2661,7 +2661,14 @@ def update_options(changes: dict, lang: str = "ru") -> dict:
 
 def apply_discovery(candidate: dict, lang: str = "ru") -> dict:
     """Explicitly save a reviewed device, clearing incompatible old bindings."""
-    return update_options(discovery.candidate_options(candidate["found"]), lang=lang)
+    return apply_discovery_set([candidate], "", "single", lang)
+
+
+def apply_discovery_set(
+    candidates: list[dict], master_id: str | None, topology: str, lang: str = "ru"
+) -> dict:
+    """Save several reviewed inverters on one battery (master + extra_inverters)."""
+    return update_options(discovery.set_options(candidates, master_id, topology), lang=lang)
 
 
 ENTITY_CHECK_LABELS = {

@@ -243,6 +243,8 @@ def discover(registry, states: dict, core: dict | None, now: datetime | None = N
     if len(candidates) == 1:
         result.update({k: candidates[0][k] for k in ("found", "source", "solarman_entities")})
     result["candidates"] = candidates
+    if len(candidates) >= 2:
+        result["shared_battery"] = shared_battery_hint(candidates, states)
     return result
 
 
@@ -253,6 +255,74 @@ def candidate_options(found: dict) -> dict:
     inverter would steer the wrong device. Non-device settings stay intact.
     """
     return {**dict.fromkeys((*ENTITY_ITEMS, *ZONE_ITEMS, "floor_input_entity"), ""), **found}
+
+
+SOC_SHARED_PP = 3.0
+MASTER_NAME = "Инвертор 1"
+EXTRA_KEYS = (
+    "entity_load_power", "entity_critical_load_power", "entity_pv_power",
+    "entity_battery_power", "entity_grid_power", "entity_export_counter",
+    "entity_battery_soc", "tou_soc_entity_template", "tou_time_entity_template",
+    "tou_grid_charge_entity_template",
+)
+
+
+def shared_battery_hint(candidates: list[dict], states: dict) -> dict:
+    """Whether the candidates look like one battery: close SOC, equal known capacity."""
+    soc = {}
+    for candidate in candidates:
+        entity = candidate["found"].get("entity_battery_soc")
+        try:
+            value = float((states.get(entity) or {}).get("state"))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(value):
+            soc[candidate["id"]] = value
+    capacities = {c["found"]["capacity_kwh"] for c in candidates if c["found"].get("capacity_kwh")}
+    shared = (
+        len(soc) == len(candidates)
+        and max(soc.values()) - min(soc.values()) <= SOC_SHARED_PP
+        and len(capacities) <= 1
+    )
+    return {"shared": bool(candidates) and shared, "soc": soc}
+
+
+def _default_master(candidates: list[dict]) -> dict:
+    return next(
+        (c for c in candidates if c["found"].get("tou_soc_entity_template")), candidates[0]
+    )
+
+
+def set_options(candidates: list[dict], master_id: str | None, topology: str) -> dict:
+    """Options for several inverters on one battery: the master plus extra_inverters."""
+    if not candidates:
+        raise ValueError("No inverter selected")
+    master = (
+        next((c for c in candidates if c["id"] == master_id), None)
+        if master_id
+        else _default_master(candidates)
+    )
+    if master is None:
+        raise ValueError("The master inverter is not among the selected ones")
+    options = candidate_options(master["found"])
+    others = [c for c in candidates if c is not master]
+    if not others:
+        return {**options, "inverter_topology": "single", "extra_inverters": []}
+    used = {MASTER_NAME}
+    extras = []
+    for candidate in others:
+        base = str(candidate.get("label") or "").strip() or "Инвертор"
+        name, n = base, 1
+        while name in used:
+            n += 1
+            name = f"{base} ({n})"
+        used.add(name)
+        extras.append({"name": name, **{k: str(candidate["found"].get(k) or "") for k in EXTRA_KEYS}})
+    for key in ("max_charge_kw", "max_discharge_kw"):
+        values = [c["found"].get(key) for c in candidates]
+        if all(values):
+            options[key] = round(sum(values), 1)
+    return {**options, "inverter_topology": topology, "extra_inverters": extras}
 
 
 def save(data_dir: Path, result: dict) -> None:

@@ -579,6 +579,17 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(409, {"error": "Search is still running"})
                     return
                 candidates = (status["result"] or {}).get("candidates", [])
+                ids = body.get("candidate_ids")
+                if isinstance(ids, list) and len(ids) >= 2:
+                    chosen = [next((c for c in candidates if c["id"] == i), None) for i in ids]
+                    if None in chosen or len(set(map(str, ids))) != len(ids):
+                        self._json(400, {"error": "Select inverters from the completed search"})
+                        return
+                    self._json(200, pipeline.apply_discovery_set(
+                        chosen, body.get("master_id") or "", str(body.get("topology") or ""),
+                        body.get("lang") or "ru",
+                    ))
+                    return
                 candidate = next((c for c in candidates if c["id"] == body.get("candidate_id")), None)
                 if candidate is None:
                     self._json(400, {"error": "Select an inverter from the completed search"})

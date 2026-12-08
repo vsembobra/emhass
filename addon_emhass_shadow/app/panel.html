@@ -281,7 +281,13 @@
     <span class="muted" data-i18n="discovery_note">Поиск только по кнопке. Выберите один инвертор и проверьте значения перед сохранением.</span>
     <div id="discovery-status" class="sub" role="status"></div>
     <div id="discovery-preview" hidden>
-      <label><span data-i18n="discovery_device">Инвертор</span> <select id="discovery-device" onchange="renderDiscoveryPreview()"></select></label>
+      <label id="discovery-single"><span data-i18n="discovery_device">Инвертор</span> <select id="discovery-device" onchange="renderDiscoveryPreview()"></select></label>
+      <div id="discovery-multi" hidden>
+        <div id="discovery-list"></div>
+        <label><span data-i18n="discovery_topology">Схема</span> <select id="discovery-topology"><option value="parallel" data-i18n="discovery_parallel">Параллельно</option><option value="independent" data-i18n="discovery_independent">Независимо</option></select></label>
+        <div class="sub" data-i18n="discovery_topology_note">Параллельно — настройки меняются на мастере и применяются к обоим; независимо — аддон пишет в каждый.</div>
+        <div class="sub" id="discovery-shared-warning" hidden data-i18n="discovery_separate">Похоже, батареи раздельные — такой вариант не поддерживается.</div>
+      </div>
       <table><tbody id="discovery-values"></tbody></table>
       <button id="discovery-save" onclick="saveDiscovery()" disabled data-i18n="discovery_save">Сохранить найденные настройки</button>
     </div>
@@ -447,6 +453,9 @@ const I18N = {
     discovery_choose: "Выберите инвертор", discovery_none: "Совместимые инверторы не найдены. Заполните сущности вручную.",
     discovery_save: "Сохранить найденные настройки", discovery_saved: "Найденные настройки сохранены. Проверьте обязательные сенсоры ниже.",
     discovery_error: "Поиск не выполнен: ",
+    discovery_topology: "Схема", discovery_parallel: "Параллельно", discovery_independent: "Независимо", discovery_master: "мастер",
+    discovery_topology_note: "Параллельно — настройки меняются на мастере и применяются к обоим; независимо — аддон пишет в каждый.",
+    discovery_separate: "Похоже, батареи раздельные — такой вариант не поддерживается.",
     choice_auto: "Auto — подбор Open-Meteo", choice_ecmwf: "ECMWF — IFS HRES",
     choice_icon: "ICON — Seamless", choice_gfs: "GFS — Seamless",
     time_placeholder: "ЧЧ:ММ",
@@ -603,6 +612,9 @@ const I18N = {
     discovery_choose: "Select an inverter", discovery_none: "No compatible inverters found. Configure entity bindings manually.",
     discovery_save: "Save discovered settings", discovery_saved: "Discovered settings saved. Check the required sensors below.",
     discovery_error: "Search failed: ",
+    discovery_topology: "Topology", discovery_parallel: "Parallel", discovery_independent: "Independent", discovery_master: "master",
+    discovery_topology_note: "Parallel: settings change on the master and apply to both; independent: the add-on writes to each.",
+    discovery_separate: "The batteries look separate — this setup is not supported.",
     choice_auto: "Auto — Open-Meteo selection", choice_ecmwf: "ECMWF — IFS HRES",
     choice_icon: "ICON — Seamless", choice_gfs: "GFS — Seamless",
     time_placeholder: "HH:MM",
@@ -828,6 +840,13 @@ async function searchEntities() {
       select.value = discoveryCandidates.length === 1 ? "0" : "";
       document.getElementById("discovery-preview").hidden = !discoveryCandidates.length;
       document.getElementById("discovery-status").textContent = discoveryCandidates.length ? "" : t("discovery_none");
+      const multi = discoveryCandidates.length >= 2;
+      document.getElementById("discovery-single").hidden = multi;
+      document.getElementById("discovery-multi").hidden = !multi;
+      document.getElementById("discovery-shared-warning").hidden = !multi || (((status.result || {}).shared_battery || {}).shared !== false);
+      if (multi) document.getElementById("discovery-list").innerHTML = discoveryCandidates.map((c, i) =>
+        "<div><label><input type='checkbox' class='dchk' value='" + i + "' onchange='renderDiscoveryPreview()'> " + esc(c.label) + "</label> " +
+        "<label class='sub'><input type='radio' name='dmaster' class='dmaster' value='" + i + "' onchange='renderDiscoveryPreview()'> " + esc(t("discovery_master")) + "</label></div>").join("");
       renderDiscoveryPreview();
       break;
     }
@@ -836,7 +855,17 @@ async function searchEntities() {
   } finally { button.disabled = false; }
 }
 
+function discoveryChecked() {
+  return [...document.querySelectorAll(".dchk:checked")].map(el => discoveryCandidates[Number(el.value)]);
+}
+
 function discoveryChoice() {
+  if (discoveryCandidates.length >= 2) {
+    const checked = discoveryChecked();
+    const radio = document.querySelector(".dmaster:checked");
+    const master = radio && checked.includes(discoveryCandidates[Number(radio.value)]) ? discoveryCandidates[Number(radio.value)] : null;
+    return master || checked[0] || null;
+  }
   const value = document.getElementById("discovery-device").value;
   return value === "" ? null : discoveryCandidates[Number(value)];
 }
@@ -855,9 +884,13 @@ async function saveDiscovery() {
   const button = document.getElementById("discovery-save");
   button.disabled = true;
   try {
+    const checked = discoveryCandidates.length >= 2 ? discoveryChecked() : [];
+    const body = checked.length >= 2
+      ? {candidate_ids: checked.map(c => c.id), master_id: document.querySelector(".dmaster:checked") ? candidate.id : "", topology: document.getElementById("discovery-topology").value, lang: LANG}
+      : {candidate_id: candidate.id, lang: LANG};
     const response = await fetch("api/discovery/apply", {
       method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({candidate_id: candidate.id, lang: LANG}), signal: AbortSignal.timeout(35000),
+      body: JSON.stringify(body), signal: AbortSignal.timeout(35000),
     });
     const result = await response.json();
     if (!response.ok || result.error) throw new Error(result.error || response.status);
