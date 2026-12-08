@@ -474,6 +474,8 @@ const I18N = {
     discovery_single: "Один инвертор", discovery_extras: "Дополнительные инверторы", discovery_preview_failed: "Предпросмотр не получен: ",
     discovery_topology_note: "Параллельно — настройки меняются на мастере и применяются к обоим; независимо — аддон пишет в каждый.",
     discovery_separate: "Аддон планирует одну общую батарею, а показания SOC различаются: {v}. Если батареи раздельные, такая схема не подходит.",
+    discovery_separate_soc_missing: "Аддон планирует одну общую батарею, а SOC прочитан не у всех инверторов: {v}. Если батареи раздельные, такая схема не подходит.",
+    discovery_separate_capacity_differs: "Аддон планирует одну общую батарею, а ёмкость батареи у инверторов разная: {v}. Если батареи раздельные, такая схема не подходит.",
     discovery_separate_ok: "Сохранить всё равно — батарея у них общая",
     choice_auto: "Auto — подбор Open-Meteo", choice_ecmwf: "ECMWF — IFS HRES",
     choice_icon: "ICON — Seamless", choice_gfs: "GFS — Seamless",
@@ -643,6 +645,8 @@ const I18N = {
     discovery_single: "Single inverter", discovery_extras: "Extra inverters", discovery_preview_failed: "Preview failed: ",
     discovery_topology_note: "Parallel: settings change on the master and apply to both; independent: the add-on writes to each.",
     discovery_separate: "The add-on plans one shared battery, but the SOC readings differ: {v}. If the batteries are separate, this setup does not fit.",
+    discovery_separate_soc_missing: "The add-on plans one shared battery, but the SOC could not be read on every inverter: {v}. If the batteries are separate, this setup does not fit.",
+    discovery_separate_capacity_differs: "The add-on plans one shared battery, but the inverters report different battery capacities: {v}. If the batteries are separate, this setup does not fit.",
     discovery_separate_ok: "Save anyway — they share one battery",
     choice_auto: "Auto — Open-Meteo selection", choice_ecmwf: "ECMWF — IFS HRES",
     choice_icon: "ICON — Seamless", choice_gfs: "GFS — Seamless",
@@ -845,6 +849,7 @@ function renderEntityIds(ids) {
 
 let discoveryCandidates = [];
 let discoverySeparate = false;  // the search says the batteries look separate
+let discoverySeparateReason = "";  // why: soc_missing, soc_differs or capacity_differs
 let discoveryPreviewOk = false;
 
 async function searchEntities() {
@@ -874,7 +879,9 @@ async function searchEntities() {
       const multi = discoveryCandidates.length >= 2;
       document.getElementById("discovery-single").hidden = multi;
       document.getElementById("discovery-multi").hidden = !multi;
-      discoverySeparate = multi && ((status.result || {}).shared_battery || {}).shared === false;
+      const hint = (status.result || {}).shared_battery || {};
+      discoverySeparate = multi && hint.shared === false;
+      discoverySeparateReason = hint.reason || "";
       document.getElementById("discovery-separate-ok").checked = false;
       if (multi) document.getElementById("discovery-list").innerHTML = discoveryCandidates.map((c, i) =>
         "<div><label><input type='checkbox' class='dchk' value='" + i + "' onchange='renderDiscoveryPreview()'> " + esc(c.label) + "</label> " +
@@ -914,14 +921,20 @@ function onDiscoveryMaster(radio) {
   renderDiscoveryPreview();
 }
 
-// Two or more chosen inverters whose SOC differs need an explicit "same battery" tick.
+// Two or more chosen inverters that look like separate batteries need an
+// explicit "same battery" tick, given again for every new selection.
 function discoverySyncSave() {
   const need = discoverySeparate && discoveryChecked().length >= 2;
   const box = document.getElementById("discovery-shared-warning");
   box.hidden = !need;
+  if (!need) document.getElementById("discovery-separate-ok").checked = false;
   if (need) {
-    const values = discoveryChecked().map(c => c.label + ": " + (c.soc_value == null ? "?" : c.soc_value + " %")).join(", ");
-    document.getElementById("discovery-separate-text").textContent = t("discovery_separate", {v: values});
+    const capacity = discoverySeparateReason === "capacity_differs";
+    const values = discoveryChecked().map(c => c.label + ": " + (capacity
+      ? ((c.found || {}).capacity_kwh == null ? "?" : c.found.capacity_kwh + " " + unit("кВт·ч"))
+      : (c.soc_value == null ? "?" : c.soc_value + " %"))).join(", ");
+    const key = {soc_missing: "discovery_separate_soc_missing", capacity_differs: "discovery_separate_capacity_differs"}[discoverySeparateReason] || "discovery_separate";
+    document.getElementById("discovery-separate-text").textContent = t(key, {v: values});
   }
   document.getElementById("discovery-save").disabled = !discoveryPreviewOk || (need && !document.getElementById("discovery-separate-ok").checked);
 }
@@ -952,6 +965,7 @@ async function renderDiscoveryPreview() {
   const warnings = document.getElementById("discovery-warnings");
   discoveryPreviewOk = false;
   document.getElementById("discovery-save").disabled = true;
+  document.getElementById("discovery-separate-ok").checked = false;  // a new selection needs a new tick
   values.innerHTML = "";
   warnings.hidden = true;
   discoverySyncSave();
