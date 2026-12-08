@@ -584,7 +584,9 @@ extra lists) the add-on behaves exactly as before.
   template must be set on all of them or none.
 
 Extra inverters go into `extra_inverters` (name, sensors and zone templates).
-The first inverter, "Инвертор 1", is the main set of settings.
+The first inverter, "Инвертор 1", is the main set of settings. Every extra
+inverter needs at least one power sensor (load, PV, battery or grid; an
+entity or a number).
 
 **How sums are formed.** Load, critical load, PV, battery and grid power are
 summed over the inverters, and so are the increments of the export counters.
@@ -592,17 +594,23 @@ The battery capacity and SOH are never summed; the SOC, grid status, grid
 voltage, outdoor temperature and the SOC floor entity come from the master. An empty sensor field does not
 take part in the sum. If a configured sensor has no value in an hour, the sum for
 that hour is missing: there are no partial sums. Changing the set of inverters
-rebuilds the audit history of the affected rows.
+rebuilds the audit history of the affected rows. A load or PV model trained on
+another set of inverters is never used: the plan runs on the simpler fallback
+forecast until a model of the current set is trained.
 
 **What blocks writes.** The run still plans, but writes nothing and says why
 when: the inverter settings break a rule the settings page enforces (for
 example, after an edit in the Supervisor Configuration tab); a zone or
 grid-charge flag of any inverter is unreadable; zone start
 times differ between inverters in `independent` mode (the add-on never writes
-zone times); or the inverters' SOCs differ by more than 3 percentage points for
-two runs in a row, which usually means separate batteries. Writes go out in one
+zone times); or the inverters' SOCs differ by more than 3 percentage points
+(more at high battery power, since the sensors are polled at different moments)
+for two runs in a row, which usually means separate batteries. Writes go out in one
 pass, followed by one read-back after a pause. In `independent` mode each
-unconfirmed value gets one retry; there is no rollback.
+unconfirmed value gets one retry; there is no rollback. When inverters
+disagree on a zone in `independent` mode (an unconfirmed write, a zone changed
+by hand), that zone is written to the plan at once, without waiting for the
+write interval.
 
 **Discovery.** The automatic search lists every compatible inverter. Tick the
 ones that share the battery, pick the master (by default the first one with
