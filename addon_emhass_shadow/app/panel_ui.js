@@ -1,4 +1,7 @@
 /* Navigation and presentation only. Settings use the existing Supervisor API. */
+// The stored master names are Russian constants; English shows them translated (display only).
+const MASTER_NAMES_EN = {'Инвертор 1': 'Inverter 1', 'Поле 1': 'Array 1'};
+const dispName = name => (LANG === 'en' && MASTER_NAMES_EN[name]) || name;
 const PANEL_I18N = {
   ru: {
     shadow_plan_title:'Теневой план батареи',
@@ -108,7 +111,7 @@ function renderOverview() {
   if (inverters.length > 1 || inverters.some(i=>!i.available)) {
     // Available but with notes: a set-level check (e.g. zone times) blocks writes.
     const invState = i => !i.available ? 'inv_unavailable' : i.notes.length ? 'inv_blocked' : 'inv_available';
-    items.push(...inverters.map(i=>`<span class='${invState(i) === 'inv_available' ? 'ok' : 'warning'}'>${esc(i.name)}: ${esc(t(invState(i)))}${i.notes.length ? ' ('+esc(i.notes.map(n=>n.replace(i.name+': ','')).join('; '))+')' : ''}</span>`));
+    items.push(...inverters.map(i=>`<span class='${invState(i) === 'inv_available' ? 'ok' : 'warning'}'>${esc(dispName(i.name))}: ${esc(t(invState(i)))}${i.notes.length ? ' ('+esc(i.notes.map(n=>n.replace(i.name+': ','')).join('; '))+')' : ''}</span>`));
   }
   document.getElementById('health').innerHTML = items.join('');
   const alerts = [];

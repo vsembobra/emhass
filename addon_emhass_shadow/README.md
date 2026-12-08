@@ -617,8 +617,14 @@ ones that share the battery, pick the master (by default the first one with
 zone templates) and the topology, review the values and save. Discovery sums
 the battery charge and discharge limits across the selected inverters. Saving
 replaces the whole inverter set: the preview shows the topology, the extra
-inverters and the limits that will be saved, and warns when the save would
-change the topology or remove extra inverters you configured.
+inverters with their sensors and the limits that will be saved, and warns when
+the save would change the topology or remove extra inverters you configured.
+An extra inverter you already have is recognised by its battery SOC sensor
+(else its load sensor) and keeps its name; a new one is named "Inverter N", not
+after the device. If the SOC readings of the selected inverters differ, the add-on
+plans one shared battery regardless, so saving needs the explicit
+"Save anyway — they share one battery" tick. In independent mode, if the
+grid-charge flag was not found on every inverter, flag control is turned off.
 
 The inverter and PV-array editors are in the settings with the Advanced toggle on.
 

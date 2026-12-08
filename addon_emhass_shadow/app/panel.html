@@ -291,7 +291,10 @@
         <div id="discovery-list"></div>
         <label><span data-i18n="discovery_topology">Схема</span> <select id="discovery-topology" onchange="renderDiscoveryPreview()"><option value="parallel" data-i18n="discovery_parallel">Параллельно</option><option value="independent" data-i18n="discovery_independent">Независимо</option></select></label>
         <div class="sub" data-i18n="discovery_topology_note">Параллельно — настройки меняются на мастере и применяются к обоим; независимо — аддон пишет в каждый.</div>
-        <div class="sub" id="discovery-shared-warning" hidden data-i18n="discovery_separate">Похоже, батареи раздельные — такой вариант не поддерживается.</div>
+        <div class="sub" id="discovery-shared-warning" hidden style="color: var(--warn)">
+          <div id="discovery-separate-text"></div>
+          <label><input type="checkbox" id="discovery-separate-ok" onchange="discoverySyncSave()"> <span data-i18n="discovery_separate_ok">Сохранить всё равно — батарея у них общая</span></label>
+        </div>
       </div>
       <table><tbody id="discovery-values"></tbody></table>
       <div class="sub" id="discovery-warnings" role="alert" style="color: var(--warn)" hidden></div>
@@ -470,7 +473,8 @@ const I18N = {
     discovery_topology: "Схема", discovery_parallel: "Параллельно", discovery_independent: "Независимо", discovery_master: "мастер",
     discovery_single: "Один инвертор", discovery_extras: "Дополнительные инверторы", discovery_preview_failed: "Предпросмотр не получен: ",
     discovery_topology_note: "Параллельно — настройки меняются на мастере и применяются к обоим; независимо — аддон пишет в каждый.",
-    discovery_separate: "Похоже, батареи раздельные — такой вариант не поддерживается.",
+    discovery_separate: "Аддон планирует одну общую батарею, а показания SOC различаются: {v}. Если батареи раздельные, такая схема не подходит.",
+    discovery_separate_ok: "Сохранить всё равно — батарея у них общая",
     choice_auto: "Auto — подбор Open-Meteo", choice_ecmwf: "ECMWF — IFS HRES",
     choice_icon: "ICON — Seamless", choice_gfs: "GFS — Seamless",
     time_placeholder: "ЧЧ:ММ",
@@ -638,7 +642,8 @@ const I18N = {
     discovery_topology: "Topology", discovery_parallel: "Parallel", discovery_independent: "Independent", discovery_master: "master",
     discovery_single: "Single inverter", discovery_extras: "Extra inverters", discovery_preview_failed: "Preview failed: ",
     discovery_topology_note: "Parallel: settings change on the master and apply to both; independent: the add-on writes to each.",
-    discovery_separate: "The batteries look separate — this setup is not supported.",
+    discovery_separate: "The add-on plans one shared battery, but the SOC readings differ: {v}. If the batteries are separate, this setup does not fit.",
+    discovery_separate_ok: "Save anyway — they share one battery",
     choice_auto: "Auto — Open-Meteo selection", choice_ecmwf: "ECMWF — IFS HRES",
     choice_icon: "ICON — Seamless", choice_gfs: "GFS — Seamless",
     time_placeholder: "HH:MM",
@@ -839,6 +844,8 @@ function renderEntityIds(ids) {
 }
 
 let discoveryCandidates = [];
+let discoverySeparate = false;  // the search says the batteries look separate
+let discoveryPreviewOk = false;
 
 async function searchEntities() {
   const button = document.getElementById("discover");
@@ -859,7 +866,7 @@ async function searchEntities() {
       discoveryCandidates = (status.result || {}).candidates || [];
       const select = document.getElementById("discovery-device");
       select.innerHTML = (discoveryCandidates.length === 1 ? "" : "<option value=''>" + esc(t("discovery_choose")) + "</option>") +
-        discoveryCandidates.map((c, i) => "<option value='" + i + "'>" + esc(c.label) + "</option>").join("");
+        discoveryCandidates.map((c, i) => "<option value='" + i + "'>" + esc(c.label + " — " + ((c.found || {}).entity_battery_soc || "") + (c.soc_value == null ? "" : " (" + c.soc_value + " %)")) + "</option>").join("");
       // Force a choice when there is more than one device.
       select.value = discoveryCandidates.length === 1 ? "0" : "";
       document.getElementById("discovery-preview").hidden = !discoveryCandidates.length;
@@ -867,9 +874,11 @@ async function searchEntities() {
       const multi = discoveryCandidates.length >= 2;
       document.getElementById("discovery-single").hidden = multi;
       document.getElementById("discovery-multi").hidden = !multi;
-      document.getElementById("discovery-shared-warning").hidden = !multi || (((status.result || {}).shared_battery || {}).shared !== false);
+      discoverySeparate = multi && ((status.result || {}).shared_battery || {}).shared === false;
+      document.getElementById("discovery-separate-ok").checked = false;
       if (multi) document.getElementById("discovery-list").innerHTML = discoveryCandidates.map((c, i) =>
         "<div><label><input type='checkbox' class='dchk' value='" + i + "' onchange='renderDiscoveryPreview()'> " + esc(c.label) + "</label> " +
+        "<span class='sub'>" + esc(((c.found || {}).entity_battery_soc || "") + (c.soc_value == null ? "" : " — " + c.soc_value + " %")) + "</span> " +
         "<label class='sub'><input type='radio' name='dmaster' class='dmaster' value='" + i + "' onchange='onDiscoveryMaster(this)'> " + esc(t("discovery_master")) + "</label></div>").join("");
       renderDiscoveryPreview();
       break;
@@ -905,6 +914,18 @@ function onDiscoveryMaster(radio) {
   renderDiscoveryPreview();
 }
 
+// Two or more chosen inverters whose SOC differs need an explicit "same battery" tick.
+function discoverySyncSave() {
+  const need = discoverySeparate && discoveryChecked().length >= 2;
+  const box = document.getElementById("discovery-shared-warning");
+  box.hidden = !need;
+  if (need) {
+    const values = discoveryChecked().map(c => c.label + ": " + (c.soc_value == null ? "?" : c.soc_value + " %")).join(", ");
+    document.getElementById("discovery-separate-text").textContent = t("discovery_separate", {v: values});
+  }
+  document.getElementById("discovery-save").disabled = !discoveryPreviewOk || (need && !document.getElementById("discovery-separate-ok").checked);
+}
+
 function discoveryChoice() {
   if (discoveryCandidates.length >= 2) return syncDiscoveryMaster();
   const value = document.getElementById("discovery-device").value;
@@ -921,14 +942,19 @@ function discoveryBody(candidate) {
 // The preview is what saving stores (the server computes it): topology,
 // extra inverters, summed limits, and what the save would drop.
 let discoveryPreviewSeq = 0;
+const EXTRA_BINDING_KEYS = ["entity_load_power", "entity_critical_load_power", "entity_pv_power", "entity_battery_power",
+  "entity_grid_power", "entity_export_counter", "entity_battery_soc", "tou_soc_entity_template",
+  "tou_time_entity_template", "tou_grid_charge_entity_template"];
 async function renderDiscoveryPreview() {
   const candidate = discoveryChoice();
   const seq = ++discoveryPreviewSeq;
   const values = document.getElementById("discovery-values");
   const warnings = document.getElementById("discovery-warnings");
+  discoveryPreviewOk = false;
   document.getElementById("discovery-save").disabled = true;
   values.innerHTML = "";
   warnings.hidden = true;
+  discoverySyncSave();
   if (!candidate) return;
   try {
     const response = await fetch("api/discovery/preview", {
@@ -946,11 +972,17 @@ async function renderDiscoveryPreview() {
       const text = key === "inverter_topology" ? (topologies[value] || value)
         : key === "extra_inverters" ? (value.map(e => e.name).join(", ") || "—")
         : String(value);
-      return "<tr><td>" + esc(label) + "</td><td>" + esc(text) + "</td></tr>";
+      let row = "<tr><td>" + esc(label) + "</td><td>" + esc(text) + "</td></tr>";
+      if (key === "extra_inverters") row += value.map(e => "<tr><td colspan='2'><strong>" + esc(e.name) + "</strong><table>" +
+        EXTRA_BINDING_KEYS.filter(k => String(e[k] || "").trim()).map(k => "<tr><td>" +
+          esc(pick((candidate.labels || {})[k] || {label: k}, "label")) + "</td><td>" + esc(e[k]) + "</td></tr>").join("") +
+        "</table></td></tr>").join("");
+      return row;
     }).join("");
     warnings.innerHTML = result.warnings.map(w => "<div>⚠️ " + esc(w) + "</div>").join("");
     warnings.hidden = !result.warnings.length;
-    document.getElementById("discovery-save").disabled = false;
+    discoveryPreviewOk = true;
+    discoverySyncSave();
   } catch (error) {
     if (seq !== discoveryPreviewSeq) return;
     warnings.textContent = t("discovery_preview_failed") + error.message;
@@ -975,7 +1007,7 @@ async function saveDiscovery() {
     await loadSetup();
   } catch (error) {
     document.getElementById("discovery-status").textContent = t("save_failed") + error.message;
-  } finally { button.disabled = false; }
+  } finally { button.disabled = false; discoverySyncSave(); }
 }
 
 function onEntityInput() {

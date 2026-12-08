@@ -876,8 +876,17 @@ def search_entities() -> dict:
                     core = None
             if not isinstance(registry, list) or not isinstance(rows, list):
                 raise ValueError("Home Assistant returned an invalid registry or state list")
+            try:  # only for the inverter names; the search works without it
+                devices = await asyncio.wait_for(
+                    _ws_request({"type": "config/device_registry/list"}, timeout=10),
+                    timeout=DISCOVERY_REGISTRY_TIMEOUT_S,
+                )
+            except Exception:
+                devices = None
             states = {s["entity_id"]: s for s in rows if isinstance(s, dict) and s.get("entity_id")}
-            return discovery.discover(registry, states, core if isinstance(core, dict) else None)
+            return discovery.discover(
+                registry, states, core if isinstance(core, dict) else None, devices=devices
+            )
 
     return asyncio.run(preview())
 
@@ -2914,7 +2923,10 @@ def apply_discovery_set(
     candidates: list[dict], master_id: str | None, topology: str, lang: str = "ru"
 ) -> dict:
     """Save several reviewed inverters on one battery (master + extra_inverters)."""
-    return update_options(discovery.set_options(candidates, master_id, topology), lang=lang)
+    stored = options().get("extra_inverters") or []
+    return update_options(
+        discovery.set_options(candidates, master_id, topology, stored, lang), lang=lang
+    )
 
 
 _TOPOLOGY_LABELS = {
@@ -2933,8 +2945,9 @@ def discovery_preview(
     who saves one found inverter loses them; the warnings say so first.
     Nothing is saved here.
     """
-    proposed = discovery.set_options(candidates, master_id, topology)
     current = options()
+    stored = current.get("extra_inverters") or []
+    proposed = discovery.set_options(candidates, master_id, topology, stored, lang)
     ru = lang != "en"
     warnings = []
     old = str(current.get("inverter_topology") or "single")
@@ -2946,14 +2959,20 @@ def discovery_preview(
             if ru
             else f"The topology changes: «{label.get(old, old)}» → «{label.get(new, new)}»"
         )
-    kept = {e["name"] for e in proposed["extra_inverters"]}
-    removed = [str(e.get("name") or "") for e in current.get("extra_inverters") or []]
-    removed = [name for name in removed if name not in kept]
+    removed = discovery.removed_extras(candidates, master_id, stored) if proposed["extra_inverters"] else [
+        str(e.get("name") or "") for e in stored if isinstance(e, dict)
+    ]
     if removed:
         warnings.append(
             f"Будут удалены дополнительные инверторы: {', '.join(removed)} — история нагрузки и PV пересоберётся для нового набора"
             if ru
             else f"Saving removes the extra inverters: {', '.join(removed)} — load and PV history is rebuilt for the new set"
+        )
+    if new == "independent" and discovery.flags_not_everywhere(candidates):
+        warnings.append(
+            "Флаг заряда из сети найден не у всех инверторов — управление флагами выключено"
+            if ru
+            else "The grid-charge flag was not found on every inverter — flag control is turned off"
         )
     return {"options": proposed, "warnings": warnings}
 

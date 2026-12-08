@@ -211,8 +211,16 @@ def _discover_one(
     }
 
 
-def discover(registry, states: dict, core: dict | None, now: datetime | None = None) -> dict:
+def discover(
+    registry, states: dict, core: dict | None, now: datetime | None = None, devices=None
+) -> dict:
     """Preview coherent inverter candidates; several devices require a choice."""
+    device_names = {}
+    for device in devices if isinstance(devices, list) else []:
+        if isinstance(device, dict) and device.get("id"):
+            name = str(device.get("name_by_user") or device.get("name") or "").strip()
+            if name:
+                device_names[str(device["id"])] = name
     groups: dict[tuple[str, str], list[dict]] = {}
     for entry in registry:
         if not isinstance(entry, dict) or entry.get("platform") != "solarman" or entry.get("disabled_by"):
@@ -228,10 +236,14 @@ def discover(registry, states: dict, core: dict | None, now: datetime | None = N
         result = _discover_one(entries, states, core, now)
         replacement = candidate_options(result["found"])
         soc = result["found"].get("entity_battery_soc", "")
-        label = ((states.get(soc) or {}).get("attributes") or {}).get("friendly_name") or soc
+        label = (
+            device_names.get(device_id)
+            or ((states.get(soc) or {}).get("attributes") or {}).get("friendly_name")
+            or soc
+        )
         candidates.append({
             "id": f"{config_id}:{device_id}", "device_id": device_id,
-            "label": str(label), **result,
+            "label": str(label), "soc_value": _soc_value(states, soc), **result,
             "options": replacement,
             "labels": {key: {
                 "label": options_meta.OPTION_META[key]["label"],
@@ -267,6 +279,14 @@ EXTRA_KEYS = (
 )
 
 
+def _soc_value(states: dict, entity) -> float | None:
+    try:
+        value = float((states.get(entity) or {}).get("state"))
+    except (TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
+
+
 def shared_battery_hint(candidates: list[dict], states: dict) -> dict:
     """Whether the candidates look like one battery: close SOC, equal known capacity."""
     soc = {}
@@ -293,8 +313,7 @@ def _default_master(candidates: list[dict]) -> dict:
     )
 
 
-def set_options(candidates: list[dict], master_id: str | None, topology: str) -> dict:
-    """Options for several inverters on one battery: the master plus extra_inverters."""
+def _resolve_master(candidates: list[dict], master_id: str | None) -> dict:
     if not candidates:
         raise ValueError("No inverter selected")
     master = (
@@ -304,24 +323,92 @@ def set_options(candidates: list[dict], master_id: str | None, topology: str) ->
     )
     if master is None:
         raise ValueError("The master inverter is not among the selected ones")
+    return master
+
+
+def _match_extras(others: list[dict], stored_extras: list | None) -> list[dict | None]:
+    """The stored extra each candidate is the same inverter as, or None.
+
+    Same inverter = the same battery SOC entity, else the same load power entity.
+    """
+    stored = [e for e in stored_extras or [] if isinstance(e, dict)]
+    taken: set[int] = set()
+    matches: list[dict | None] = [None] * len(others)
+    for key in ("entity_battery_soc", "entity_load_power"):
+        for index, candidate in enumerate(others):
+            entity = str(candidate["found"].get(key) or "").strip()
+            if matches[index] is not None or not entity:
+                continue
+            for position, extra in enumerate(stored):
+                same = str(extra.get(key) or "").strip() == entity
+                if position not in taken and same:
+                    # a stored extra that names another SOC is another inverter
+                    other_soc = str(extra.get("entity_battery_soc") or "").strip()
+                    if key == "entity_load_power" and other_soc:
+                        continue
+                    taken.add(position)
+                    matches[index] = extra
+                    break
+    return matches
+
+
+def removed_extras(
+    candidates: list[dict], master_id: str | None, stored_extras: list | None
+) -> list[str]:
+    """Names of the stored extras that no selected inverter is the same one as."""
+    master = _resolve_master(candidates, master_id)
+    others = [c for c in candidates if c is not master]
+    matched = _match_extras(others, stored_extras)
+    kept = {id(extra) for extra in matched if extra is not None}
+    return [
+        str(e.get("name") or "")
+        for e in stored_extras or []
+        if isinstance(e, dict) and id(e) not in kept
+    ]
+
+
+def flags_not_everywhere(candidates: list[dict]) -> bool:
+    """The grid-charge flag template was found on some inverters but not all."""
+    found = {bool(c["found"].get("tou_grid_charge_entity_template")) for c in candidates}
+    return len(found) > 1
+
+
+def set_options(
+    candidates: list[dict],
+    master_id: str | None,
+    topology: str,
+    stored_extras: list | None = None,
+    lang: str = "ru",
+) -> dict:
+    """Options for several inverters on one battery: the master plus extra_inverters."""
+    master = _resolve_master(candidates, master_id)
     options = candidate_options(master["found"])
     others = [c for c in candidates if c is not master]
     if not others:
         return {**options, "inverter_topology": "single", "extra_inverters": []}
-    used = {MASTER_NAME}
+    matches = _match_extras(others, stored_extras)
+    used = {MASTER_NAME} | {str(m.get("name") or "") for m in matches if m is not None}
+    base = "Инвертор" if lang != "en" else "Inverter"
     extras = []
-    for candidate in others:
-        base = str(candidate.get("label") or "").strip() or "Инвертор"
-        name, n = base, 1
-        while name in used:
-            n += 1
-            name = f"{base} ({n})"
-        used.add(name)
+    for position, (candidate, match) in enumerate(zip(others, matches, strict=True)):
+        if match is not None and str(match.get("name") or "").strip():
+            name = str(match["name"])
+        else:
+            number = position + 2  # the master is inverter 1
+            while f"{base} {number}" in used:
+                number += 1
+            name = f"{base} {number}"
+            used.add(name)
         extras.append({"name": name, **{k: str(candidate["found"].get(k) or "") for k in EXTRA_KEYS}})
     for key in ("max_charge_kw", "max_discharge_kw"):
         values = [c["found"].get(key) for c in candidates]
         if all(values):
             options[key] = round(sum(values), 1)
+    if topology == "independent" and flags_not_everywhere(candidates):
+        # check_topology wants the flag on every inverter or on none.
+        options["tou_grid_charge_entity_template"] = NONE
+        for extra in extras:
+            extra["tou_grid_charge_entity_template"] = ""
     return {**options, "inverter_topology": topology, "extra_inverters": extras}
 
 

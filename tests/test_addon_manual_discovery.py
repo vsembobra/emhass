@@ -312,3 +312,48 @@ def test_panel_stays_accessible_during_search_and_save_is_explicit(monkeypatch, 
         release.set()
         server.shutdown()
         server.server_close()
+
+
+def test_search_asks_for_device_names_and_survives_their_failure(monkeypatch):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "test")
+    entries = [
+        {"platform": "solarman", "config_entry_id": "E1", "device_id": "D1",
+         "entity_id": "sensor.one_soc", "unique_id": "E1_battery_sensor"},
+    ]
+    asked = []
+    fail = {"devices": False}
+
+    async def ws(command, timeout=180):
+        asked.append(command["type"])
+        if command["type"] == "config/device_registry/list":
+            if fail["devices"]:
+                raise RuntimeError("no device registry")
+            return [{"id": "D1", "name": "Deye", "name_by_user": "Дом"}]
+        return entries
+
+    class HA(BaseHTTPRequestHandler):
+        def do_GET(self):
+            data = json.dumps([] if self.path.endswith("/states") else {}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), HA)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(pipeline, "HA_BASE", f"http://127.0.0.1:{server.server_address[1]}")
+    monkeypatch.setattr(pipeline, "_ws_request", ws)
+    try:
+        assert pipeline.search_entities()["candidates"][0]["label"] == "Дом"
+        fail["devices"] = True
+        assert pipeline.search_entities()["candidates"][0]["label"] == "sensor.one_soc"
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert "config/device_registry/list" in asked

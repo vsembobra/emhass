@@ -313,7 +313,7 @@ def test_two_candidates_make_master_and_extra():
     assert opts["entity_battery_soc"] == "sensor.a_soc"
     assert opts["inverter_topology"] == "independent"
     (extra,) = opts["extra_inverters"]
-    assert extra["name"] == "Deye B"
+    assert extra["name"] == "Инвертор 2"
     assert extra["entity_battery_soc"] == "sensor.b_soc"
     assert extra["tou_soc_entity_template"] == "number.b_p{n}_soc"
     assert extra["tou_grid_charge_entity_template"] == "select.b_p{n}_chg"
@@ -325,19 +325,66 @@ def test_two_candidates_make_master_and_extra():
     ] == ""
 
 
-def test_extra_names_are_unique():
-    a = _cand("a", "Инвертор 1", "sensor.a_soc")
-    b = _cand("b", "Инвертор 1", "sensor.b_soc")
-    c = _cand("c", "Инвертор 1", "sensor.c_soc")
-    d = _cand("d", "Deye", "sensor.d_soc")
-    e = _cand("e", "Deye", "sensor.e_soc")
-    opts = discovery.set_options([a, b, c, d, e], "a", "parallel")
-    assert [x["name"] for x in opts["extra_inverters"]] == [
-        "Инвертор 1 (2)",
-        "Инвертор 1 (3)",
-        "Deye",
-        "Deye (2)",
+def test_unmatched_extras_get_default_names_in_both_languages():
+    cands = [_cand(x, "Deye", f"sensor.{x}_soc") for x in "abc"]
+    ru = discovery.set_options(cands, "a", "parallel")
+    assert [x["name"] for x in ru["extra_inverters"]] == ["Инвертор 2", "Инвертор 3"]
+    en = discovery.set_options(cands, "a", "parallel", lang="en")
+    assert [x["name"] for x in en["extra_inverters"]] == ["Inverter 2", "Inverter 3"]
+
+
+def test_matched_extra_keeps_its_name_and_defaults_avoid_it():
+    a, b, c = (_cand(x, "Deye", f"sensor.{x}_soc") for x in "abc")
+    stored = [{"name": "Инвертор 2", "entity_battery_soc": "sensor.c_soc"}]
+    opts = discovery.set_options([a, b, c], "a", "parallel", stored)
+    # c keeps "Инвертор 2"; the unmatched b takes the next free number
+    assert [x["name"] for x in opts["extra_inverters"]] == ["Инвертор 3", "Инвертор 2"]
+    named = [{"name": "Гараж", "entity_battery_soc": "sensor.b_soc"}]
+    opts = discovery.set_options([a, b], "a", "parallel", named)
+    assert opts["extra_inverters"][0]["name"] == "Гараж"
+
+
+def test_match_falls_back_to_load_power_entity():
+    a = _cand("a", "A", "sensor.a_soc")
+    b = _cand("b", "B", "sensor.b_soc")
+    stored = [{"name": "Дом", "entity_battery_soc": "", "entity_load_power": "sensor.b_load"}]
+    assert discovery.set_options([a, b], "a", "parallel", stored)["extra_inverters"][0]["name"] == "Дом"
+    other = [{"name": "Дом", "entity_battery_soc": "sensor.zzz", "entity_load_power": "sensor.b_load"}]
+    assert discovery.set_options([a, b], "a", "parallel", other)["extra_inverters"][0]["name"] == "Инвертор 2"
+
+
+def test_independent_flags_found_on_some_only_are_cleared_and_valid():
+    import settings_lists
+
+    a = _cand("a", "A", "sensor.a_soc")
+    b = _cand("b", "B", "sensor.b_soc", grid_charge=False)
+    opts = discovery.set_options([a, b], "a", "independent")
+    assert opts["tou_grid_charge_entity_template"] == "none"
+    assert opts["extra_inverters"][0]["tou_grid_charge_entity_template"] == ""
+    settings_lists.check_topology(opts)
+    full = discovery.set_options([a, _cand("c", "C", "sensor.c_soc")], "a", "independent")
+    assert full["tou_grid_charge_entity_template"] == "select.a_p{n}_chg"
+    parallel = discovery.set_options([a, b], "a", "parallel")
+    assert parallel["tou_grid_charge_entity_template"] == "select.a_p{n}_chg"
+
+
+def test_device_names_label_candidates():
+    registry = [
+        {"platform": "solarman", "config_entry_id": f"E{n}", "device_id": f"D{n}",
+         "entity_id": f"sensor.s{n}_soc", "unique_id": f"E{n}_battery_sensor"}
+        for n in (1, 2)
     ]
+    states = {"sensor.s1_soc": {"state": "55", "attributes": {"friendly_name": "Battery"}},
+              "sensor.s2_soc": {"state": "57", "attributes": {"friendly_name": "Battery"}}}
+    devices = [{"id": "D1", "name": "Deye", "name_by_user": "Дом"}, {"id": "D2", "name": "Deye 2"}]
+    result = discovery.discover(registry, states, None, devices=devices)
+    assert [c["label"] for c in result["candidates"]] == ["Дом", "Deye 2"]
+    assert result["candidates"][0]["soc_value"] == 55.0
+    plain = discovery.discover(registry, states, None)
+    assert [c["label"] for c in plain["candidates"]] == ["Battery", "Battery"]
+    bare = discovery.discover(registry, {}, None)
+    assert [c["label"] for c in bare["candidates"]] == ["sensor.s1_soc", "sensor.s2_soc"]
+    assert bare["candidates"][0]["soc_value"] is None
 
 
 def test_default_master_is_candidate_with_zones():
@@ -447,10 +494,12 @@ def test_apply_set_saves_extras_and_rejects_invalid_topology(tmp_path, monkeypat
     b = _cand("b", "B", "sensor.b_soc")
     pipeline.apply_discovery_set([a, b], "a", "independent")
     assert saved["inverter_topology"] == "independent"
-    assert saved["extra_inverters"][0]["name"] == "B"
+    assert saved["extra_inverters"][0]["name"] == "Инвертор 2"
     c = _cand("c", "C", "sensor.c_soc", grid_charge=False)
-    with pytest.raises(ValueError):
-        pipeline.apply_discovery_set([a, c], "a", "independent")
+    # flags on some inverters only: saved with flag control off, not rejected
+    pipeline.apply_discovery_set([a, c], "a", "independent")
+    assert saved["tou_grid_charge_entity_template"] == "none"
+    assert saved["extra_inverters"][0]["tou_grid_charge_entity_template"] == ""
 
 
 def _current_set(tmp_path, monkeypatch, **stored):
@@ -467,7 +516,7 @@ def test_discovery_preview_shows_the_full_result_and_saves_nothing(tmp_path, mon
     opts = preview["options"]
     assert opts == discovery.set_options([a, b], "a", "parallel")
     assert opts["inverter_topology"] == "parallel"
-    assert [e["name"] for e in opts["extra_inverters"]] == ["B"]
+    assert [e["name"] for e in opts["extra_inverters"]] == ["Инвертор 2"]
     assert (opts["max_charge_kw"], opts["max_discharge_kw"]) == (9.0, 13.5)
     assert preview["warnings"] == ["Схема сменится: «Один инвертор» → «Параллельно»"]
     assert (tmp_path / "options.json").read_text() == original
@@ -493,8 +542,39 @@ def test_discovery_preview_warns_when_extras_would_be_removed(tmp_path, monkeypa
     b = _cand("b", "Инвертор 2", "sensor.b_soc")
     kept = pipeline.discovery_preview([a, b], "a", "independent")
     assert kept["warnings"] == [
-        "Будут удалены дополнительные инверторы: Инвертор 3 — история нагрузки и PV пересоберётся для нового набора"
+        "Будут удалены дополнительные инверторы: Инвертор 2, Инвертор 3 — история нагрузки и PV пересоберётся для нового набора"
     ]
+
+
+def test_discovery_preview_matches_by_sensor_not_by_name(tmp_path, monkeypatch):
+    _current_set(
+        tmp_path,
+        monkeypatch,
+        inverter_topology="parallel",
+        extra_inverters=[
+            {"name": "Гараж", "entity_battery_soc": "sensor.b_soc"},
+            {"name": "Старый", "entity_battery_soc": "sensor.gone_soc"},
+        ],
+    )
+    a = _cand("a", "A", "sensor.a_soc")
+    b = _cand("b", "Другое имя устройства", "sensor.b_soc")
+    preview = pipeline.discovery_preview([a, b], "a", "parallel")
+    assert preview["options"]["extra_inverters"][0]["name"] == "Гараж"
+    assert preview["warnings"] == [
+        "Будут удалены дополнительные инверторы: Старый — история нагрузки и PV пересоберётся для нового набора"
+    ]
+
+
+def test_discovery_preview_warns_when_flags_are_turned_off(tmp_path, monkeypatch):
+    _current_set(tmp_path, monkeypatch)
+    a = _cand("a", "A", "sensor.a_soc")
+    b = _cand("b", "B", "sensor.b_soc", grid_charge=False)
+    ru = pipeline.discovery_preview([a, b], "a", "independent")
+    assert "Флаг заряда из сети найден не у всех инверторов — управление флагами выключено" in ru["warnings"]
+    en = pipeline.discovery_preview([a, b], "a", "independent", "en")
+    assert "The grid-charge flag was not found on every inverter — flag control is turned off" in en["warnings"]
+    ok = pipeline.discovery_preview([a, _cand("c", "C", "sensor.c_soc")], "a", "independent")
+    assert not any("Флаг" in w for w in ok["warnings"])
 
 
 def test_discovery_preview_endpoint(tmp_path, monkeypatch):
