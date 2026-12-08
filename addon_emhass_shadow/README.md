@@ -595,7 +595,9 @@ that hour is missing: there are no partial sums. Changing the set of inverters
 rebuilds the audit history of the affected rows.
 
 **What blocks writes.** The run still plans, but writes nothing and says why
-when: a zone or grid-charge flag of any inverter is unreadable; zone start
+when: the inverter settings break a rule the settings page enforces (for
+example, after an edit in the Supervisor Configuration tab); a zone or
+grid-charge flag of any inverter is unreadable; zone start
 times differ between inverters in `independent` mode (the add-on never writes
 zone times); or the inverters' SOCs differ by more than 3 percentage points for
 two runs in a row, which usually means separate batteries. Writes go out in one
@@ -604,7 +606,13 @@ unconfirmed value gets one retry; there is no rollback.
 
 **Discovery.** The automatic search lists every compatible inverter. Tick the
 ones that share the battery, pick the master (by default the first one with
-zone templates) and the topology, review the values and save.
+zone templates) and the topology, review the values and save. Discovery sums
+the battery charge and discharge limits across the selected inverters. Saving
+replaces the whole inverter set: the preview shows the topology, the extra
+inverters and the limits that will be saved, and warns when the save would
+change the topology or remove extra inverters you configured.
+
+The inverter and PV-array editors are in the settings with the Advanced toggle on.
 
 **PV arrays.** `extra_pv_arrays` adds arrays (name, kWp, tilt, azimuth; 180 = south, 90 = east, 270 = west) beside the main
 array ("Поле 1", from the panel settings). The clear-sky production is summed over the arrays, so
