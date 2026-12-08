@@ -1858,6 +1858,45 @@ def _ru(value: float) -> str:
     return text[:-2] if text.endswith(",0") else text
 
 
+PV_CAPACITY_DAYS = 14
+PV_CAPACITY_MARGIN = 1.1
+
+
+def _pv_capacity_note(audit: pd.DataFrame, configured: dict, issue: datetime) -> str | None:
+    """A hint when clean measured PV exceeded the configured arrays (a forgotten
+    array?). Only for sites with extra inverters or arrays; kWp from the settings."""
+    arrays = configured.get("extra_pv_arrays") or []
+    if not (configured.get("extra_inverters") or arrays) or "pv_measured_kw" not in audit:
+        return None
+    total_kwp = float(configured["panel_kwp"]) + sum(float(a["kwp"]) for a in arrays)
+    recent = audit.index >= pd.Timestamp(issue) - pd.Timedelta(days=PV_CAPACITY_DAYS)
+    measured = pd.to_numeric(audit["pv_measured_kw"], errors="coerce")
+    peak = measured[recent & learning.pv_target_mask(audit)].max()
+    if not pd.notna(peak) or peak <= PV_CAPACITY_MARGIN * total_kwp:
+        return None
+    return (
+        f"• ⚠️ Выработка доходила до {_ru(peak)} кВт — больше суммарной мощности полей "
+        f"({_ru(total_kwp)} кВтп): возможно, не добавлено поле панелей"
+    )
+
+
+def _inverter_set_line(refresh: dict | None) -> str | None:
+    """The history rebuild after an inverter set change, for the summary."""
+    if refresh is None:
+        return None
+    if "error" in refresh:
+        return (
+            "• Состав инверторов изменился, но историю пересобрать не удалось — "
+            "попробую при следующем расчёте"
+        )
+    if refresh.get("changed"):
+        return (
+            f"• Состав инверторов изменился: история пересобрана за {refresh.get('rebuilt_rows', 0)} ч, "
+            f"{refresh.get('excluded_rows', 0)} ч исключены из обучения — прогноз уточнится за несколько дней"
+        )
+    return None
+
+
 def compact_zones(targets: list[tuple[int, int]], starts: dict[int, str] | None = None) -> str:
     """Combine consecutive zones with the same SOC target.
 
@@ -3975,6 +4014,14 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         summary.append(f"• ⚠️ {floor_warning[0].upper()}{floor_warning[1:]}")
     for note in inverter_notes:
         summary.append(f"• ⚠️ {note[0].upper()}{note[1:]} — в инвертор ничего не записано")
+    summary += [
+        line
+        for line in (
+            _inverter_set_line(inverter_set_refresh),
+            _pv_capacity_note(audit, configured, issue),
+        )
+        if line is not None
+    ]
     if entity_note is not None:
         summary.append(entity_note)
     if weather_stale and weather_name is not None:
