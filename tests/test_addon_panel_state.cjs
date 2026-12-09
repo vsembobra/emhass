@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {summary, clampDay, diffPct} = require('../addon_emhass_shadow/app/panel_state.js');
+const {summary, clampDay, diffPct, dayReply} = require('../addon_emhass_shadow/app/panel_state.js');
 const now = Date.parse('2026-11-25T12:00:00Z');
 const report = () => ({
   issue_utc: '2026-11-25T11:30:00Z', apply_mode: true, battery_now_pct: 60,
@@ -143,4 +143,12 @@ test('a past day compares its actual with the forecast in signed percent', () =>
   assert.equal(diffPct(0, 3), null);
   assert.equal(diffPct(null, 3), null);
   assert.equal(diffPct(10, null), null);
+});
+test('only the latest day request draws, and a failed one is an error, not an empty card', () => {
+  const day = {day: -2, days: [{hours: []}]};
+  assert.equal(dayReply(day, 3, 3), 'show');
+  assert.equal(dayReply(day, 2, 3), 'stale');  // the user pressed again meanwhile
+  assert.equal(dayReply({days: [], error: 'boom'}, 3, 3), 'error');
+  assert.equal(dayReply(null, 3, 3), 'error');
+  assert.equal(dayReply({...day, day: -1}, 3, 3), 'show');  // the server clamped the offset
 });

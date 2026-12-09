@@ -425,6 +425,7 @@ const I18N = {
     day_ahead: " · ещё ожидается ~{v} кВт·ч",
     day_past: "прогноз {f} кВт·ч · факт {a} кВт·ч ({d})",
     day_prev: "Предыдущий день", day_next: "Следующий день",
+    day_load_failed: "Не удалось загрузить этот день — попробуйте ещё раз",
     day_cheap_legend: "голубой фон — дешёвый тариф",
     day_outage_legend: "красный фон — отключение сети",
     hh_cheap: "дешёвый тариф", hh_outage: "сети не было",
@@ -613,6 +614,7 @@ const I18N = {
     day_ahead: " · still expected ~{v} kWh",
     day_past: "forecast {f} kWh · actual {a} kWh ({d})",
     day_prev: "Previous day", day_next: "Next day",
+    day_load_failed: "Could not load this day — try again",
     day_cheap_legend: "blue background — cheap tariff",
     day_outage_legend: "red background — grid outage",
     hh_cheap: "cheap tariff", hh_outage: "grid outage",
@@ -1781,21 +1783,37 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
   };
 }
 
+let dayRequest = 0;  // only the latest request may draw: fast clicks end on the last day asked
 function loadDayChart() {
+  const id = ++dayRequest;
   fetch("api/day_charts?day=" + chartDay).then(r => r.ok ? r.json() : null)
-    .then(renderDayCharts).catch(() => {});
+    .catch(() => null).then(data => renderDayCharts(data, id));
 }
 
-function renderDayCharts(data) {
-  if (data && data.day != null && data.day !== chartDay) return;  // the user moved on
-  const card = document.getElementById("daycard");
-  if (!data || !data.days || !data.days.length) { card.style.display = "none"; return; }
-  card.style.display = "block";
-  chartDayRange = [data.min_day ?? 0, data.max_day ?? 1];
-  const day = data.days[0];
+function dayArrows() {
   const prev = document.getElementById("day-prev"), next = document.getElementById("day-next");
   prev.disabled = chartDay <= chartDayRange[0]; next.disabled = chartDay >= chartDayRange[1];
   prev.setAttribute("aria-label", t("day_prev")); next.setAttribute("aria-label", t("day_next"));
+}
+
+function renderDayCharts(data, id) {
+  const reply = PanelState.dayReply(data, id, dayRequest);
+  if (reply === "stale") return;
+  const card = document.getElementById("daycard");
+  if (reply === "error") {
+    // Before the first chart there is nothing to keep; after it, keep the
+    // arrows so the user can step away from a day that failed to load.
+    if (card.style.display === "block") {
+      dayArrows();
+      document.getElementById("daynote").textContent = t("day_load_failed");
+    }
+    return;
+  }
+  card.style.display = "block";
+  chartDay = data.day ?? chartDay;  // the server may have clamped the offset
+  chartDayRange = [data.min_day ?? 0, data.max_day ?? 1];
+  const day = data.days[0];
+  dayArrows();
   const weekday = new Intl.DateTimeFormat(locale(), {weekday: "short", timeZone: "UTC"})
     .format(new Date(day.date_iso + "T00:00:00Z"));
   document.getElementById("day-label").textContent = (pick(day, "label") || weekday) + ", " + day.date;

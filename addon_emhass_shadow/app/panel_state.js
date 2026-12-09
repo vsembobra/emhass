@@ -51,7 +51,14 @@
     const f = number(forecast), a = number(actual);
     return f && a != null ? Math.round((a - f) / f * 100) : null;
   }
-  const api = {summary, clampDay, diffPct};
+  // A day-chart reply: 'stale' when a newer request is out, 'error' when it
+  // carries no day (a failed request), else 'show'. The reply's own day wins
+  // over the one asked for: the server clamps the offset to the logged days.
+  function dayReply(data, requestId, latestId) {
+    if (requestId !== latestId) return 'stale';
+    return data && Array.isArray(data.days) && data.days.length ? 'show' : 'error';
+  }
+  const api = {summary, clampDay, diffPct, dayReply};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
