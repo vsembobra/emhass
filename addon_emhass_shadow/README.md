@@ -314,6 +314,26 @@ Each hour receives quality flags:
   forecast and at least 0.3 kW. Lying snow alone never closes it again; only
   new snowfall does. Covered hours are marked `snow_cover` in the audit and
   are excluded from training, calibration and the nowcast.
+- **Every solar correction is checked.** Each run logs what the daily
+  correction, the snow closure and the nowcast made of the forecast they
+  received, also while one is switched off. Once the hours are measured,
+  the forecast before and after each correction are compared (P10/P50/P90
+  quantile loss, last two weeks, only the hours the correction changed). A
+  correction that made the forecast more than 2% worse, steadily from hour
+  to hour rather than on one bad day, is switched off; it comes back as soon
+  as what it would have done is no worse. With fewer than 24 changed hours
+  over 3 days the previous decision stands (on at first). Load corrections
+  are not checked this way.
+- **Ensemble spread.** Each run reads the ECMWF ensemble from Open-Meteo
+  (51 variants of the radiation forecast, refreshed at most every 3 hours,
+  about 4 calls of the free tier per download) and logs how far the variants
+  disagree in every plan hour. Open-Meteo keeps no history of ensemble
+  forecasts issued in advance, so this is learned from the add-on's own log
+  only and changes nothing at first. After 7 measured days the P10–P90
+  half-widths may be scaled by (spread / typical spread)^k, bounded to
+  ×0.5–×2.5 around the unchanged P50: k is chosen on the older half of the
+  last two weeks and kept only if it lowers the P10/P90 loss on the newer
+  half by at least 1%, steadily (two standard errors). Rechecked every run.
 - **Drift.** Bias above 25% or interval coverage below 60% over a week
   triggers retraining ahead of schedule.
 - **Retraining** (`retrain_interval_days`). A new model

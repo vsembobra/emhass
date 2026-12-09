@@ -84,7 +84,8 @@ let lastReport = null, lastStatus = {}, panelOnline = true, chartDays = 2;
 let lastSetup = {checks: [], groups: []};
 let setupError = false;
 const basicSettings = new Set(['open_meteo_model','latitude','longitude','time_zone',
-  'panel_kwp','panel_tilt_deg','panel_azimuth_deg','capacity_kwh','min_soc_pct','max_soc_pct',
+  'panel_kwp','panel_tilt_deg','panel_azimuth_deg',
+  'inverter_topology','extra_inverters','extra_pv_arrays','capacity_kwh','min_soc_pct','max_soc_pct',
   'max_charge_kw','max_discharge_kw','apply_mode','tariff_enabled','tariff_normal_price',
   'tariff_cheap_price','tariff_cheap_windows','priority_mode','reserve_cold_start_hours',
   'outage_memory_days','deferrable_loads','notifications']);

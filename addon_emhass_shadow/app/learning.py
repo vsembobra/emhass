@@ -584,3 +584,202 @@ def nowcast_state(
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_text(json.dumps(fresh, ensure_ascii=False), encoding="utf-8")
     return fresh
+
+
+# -- stage checks: each PV correction against the forecast it received --------
+#
+# The corrections above (and the snow closure, and the ensemble widening) are
+# each meant to make the forecast better; nothing guaranteed it. Every run now
+# logs, per stage, the band the stage produced from the band it received
+# ("pv_stages"), also while the stage is switched off. Once the hours are
+# measured, the two are compared with the quantile (pinball) loss of P10/P50/
+# P90 over the last two weeks, on the hours the stage changed. A stage that
+# made the forecast clearly and steadily worse (more than 2 %, and the mean
+# per-hour loss at least two standard errors above zero, so one bad day does
+# not switch off a useful correction) is switched off; its logged shadow keeps
+# being judged, and it comes back once it would not have been worse. With too
+# little evidence the previous decision stands (on, initially).
+
+STAGES = ("calibration", "ensemble", "snow", "nowcast")  # order of application
+CHECKED_STAGES = ("calibration", "snow", "nowcast")  # the ensemble judges itself
+CHECK_WINDOW_DAYS = 14
+CHECK_MIN_HOURS = 24  # distinct measured hours the stage changed
+CHECK_MIN_DAYS = 3
+CHECK_OFF_ABOVE = 0.02  # a stage in use goes off when its loss is >2 % higher
+CHECK_ON_BELOW = 0.0  # a switched-off stage returns when it is no worse
+STEADY_T = 2.0  # standard errors of the per-hour mean that make a change steady
+STAGE_CHANGED_KW = 1e-3
+QUANTILE_KEYS = ("p10", "p50", "p90")
+QUANTILE_LEVELS = (0.1, 0.5, 0.9)
+SNOW_COVER_FILTER = "snow_cover"  # snow.FILTER (snow imports this module)
+
+
+def record_stage(stages: dict, name: str, on: bool, before, after) -> tuple:
+    """Log what a stage made of its input band; return the band in force.
+
+    The produced band is logged only where it differs from the input, so an
+    idle stage costs one flag. ``after`` is returned when the stage is on.
+    """
+    before = tuple(np.asarray(v, dtype=float) for v in before)
+    after = tuple(np.asarray(v, dtype=float) for v in after)
+    record: dict = {"on": bool(on)}
+    if any(np.max(np.abs(a - b), initial=0.0) > STAGE_CHANGED_KW for a, b in zip(after, before, strict=True)):
+        record.update({key: [round(float(x), 3) for x in v] for key, v in zip(QUANTILE_KEYS, after, strict=True)})
+    stages[name] = record
+    return after if on else before
+
+
+def stage_actual(audit: pd.DataFrame) -> pd.Series:
+    """Measured PV for judging stages: the PV targets plus snow-covered hours,
+    which leave the targets but are exactly what the snow closure is for."""
+    if any(c not in audit for c in ("pv_measured_kw", "pv_filter", "solar_elevation_deg")):
+        return pd.Series(dtype=float)
+    daylight = pd.to_numeric(audit["solar_elevation_deg"], errors="coerce") > 10
+    usable = pv_target_mask(audit) | (audit["pv_filter"] == SNOW_COVER_FILTER)
+    return pd.to_numeric(audit["pv_measured_kw"], errors="coerce").where(usable & daylight)
+
+
+def stage_pairs(
+    log: list[dict], actual: pd.Series, stage: str, since: datetime, changed_only: bool = True
+) -> pd.DataFrame:
+    """Measured hours >= since with the band a stage received and produced.
+
+    ``actual``: measured kW indexed by UTC hour start, without gaps. Columns:
+    start, before_p10/p50/p90, after_p10/p50/p90, actual, spread (the logged
+    ensemble spread, NaN where none). The input of a stage is rebuilt by
+    walking the logged stages before it, applying only those that were on.
+    """
+    since = pd.Timestamp(since).tz_convert(UTC)
+    frames = []
+    for entry in log:
+        stages = entry.get("pv_stages")
+        if not stages or stage not in stages:
+            continue
+        starts = pd.DatetimeIndex(pd.to_datetime(entry["starts_utc"], utc=True))
+        try:
+            band = [np.asarray(entry["pv"][key], dtype=float) for key in QUANTILE_KEYS]
+        except (KeyError, TypeError):
+            continue
+        if any(len(v) != len(starts) for v in band):
+            continue
+        candidate = band
+        for name in STAGES:
+            record = stages.get(name)
+            if record is None:
+                continue
+            candidate = [
+                np.asarray(record[key], dtype=float) if key in record else band[i]
+                for i, key in enumerate(QUANTILE_KEYS)
+            ]
+            if name == stage:
+                break
+            if record.get("on"):
+                band = candidate
+        if any(len(v) != len(starts) for v in candidate):
+            continue
+        spread = entry.get("pv_ensemble_spread")
+        spread = (
+            np.asarray([np.nan if v is None else v for v in spread], dtype=float)
+            if spread and len(spread) == len(starts)
+            else np.full(len(starts), np.nan)
+        )
+        frame = pd.DataFrame(
+            {
+                "start": starts,
+                **{f"before_{key}": band[i] for i, key in enumerate(QUANTILE_KEYS)},
+                **{f"after_{key}": candidate[i] for i, key in enumerate(QUANTILE_KEYS)},
+                "spread": spread,
+            }
+        )
+        keep = (frame["start"] >= since) & frame["start"].isin(actual.index)
+        if changed_only:
+            diff = np.max(np.abs(np.vstack(candidate) - np.vstack(band)), axis=0)
+            keep &= diff > STAGE_CHANGED_KW
+        frame = frame[keep]
+        if frame.empty:
+            continue
+        frame["actual"] = actual.reindex(pd.DatetimeIndex(frame["start"])).to_numpy()
+        frames.append(frame)
+    columns = [
+        "start",
+        *(f"before_{key}" for key in QUANTILE_KEYS),
+        *(f"after_{key}" for key in QUANTILE_KEYS),
+        "spread",
+        "actual",
+    ]
+    if not frames:
+        return pd.DataFrame(columns=columns)
+    return pd.concat(frames, ignore_index=True)[columns]
+
+
+def pinball(actual, forecast, level: float) -> np.ndarray:
+    """Quantile loss of one quantile forecast, per row."""
+    diff = np.asarray(actual, dtype=float) - np.asarray(forecast, dtype=float)
+    return np.maximum(level * diff, (level - 1.0) * diff)
+
+
+def steady_t(diff: np.ndarray, starts) -> float:
+    """t value of the mean per-hour difference (rows of one hour averaged
+    first: an hour is paired with the forecasts of several runs)."""
+    hourly = pd.Series(np.asarray(diff, dtype=float)).groupby(np.asarray(starts)).mean()
+    if len(hourly) < 2:
+        return 0.0
+    mean, spread = float(hourly.mean()), float(hourly.std(ddof=1))
+    if spread <= EPS:
+        return float(np.sign(mean)) * np.inf if abs(mean) > EPS else 0.0
+    return mean / (spread / np.sqrt(len(hourly)))
+
+
+def row_band_loss(pairs: pd.DataFrame, side: str) -> np.ndarray:
+    """Mean P10/P50/P90 pinball loss of each row of the ``before``/``after`` band."""
+    actual = pairs["actual"].to_numpy(dtype=float)
+    losses = [
+        pinball(actual, pairs[f"{side}_{key}"], level)
+        for key, level in zip(QUANTILE_KEYS, QUANTILE_LEVELS, strict=True)
+    ]
+    return np.mean(np.vstack(losses), axis=0)
+
+
+def _utc_actual(series: pd.Series) -> pd.Series:
+    series = series.dropna()
+    series.index = pd.DatetimeIndex(series.index).tz_convert(UTC)
+    return series
+
+
+def stage_checks(log: list[dict], audit: pd.DataFrame, now: datetime, previous: dict | None) -> dict:
+    """On/off and evidence for every checked stage (see the section comment)."""
+    previous = previous or {}
+    # Snow-covered hours judge the snow closure only: the other stages
+    # cannot know about snow, and those hours say nothing about them.
+    with_snow = _utc_actual(stage_actual(audit))
+    targets = _utc_actual(actual_series(audit, "pv"))
+    since = pd.Timestamp(now).tz_convert(UTC) - pd.Timedelta(days=CHECK_WINDOW_DAYS)
+    checks = {}
+    for name in CHECKED_STAGES:
+        was_on = bool((previous.get(name) or {}).get("on", True))
+        pairs = stage_pairs(log, with_snow if name == "snow" else targets, name, since)
+        starts = pd.DatetimeIndex(pairs["start"]) if len(pairs) else pd.DatetimeIndex([], tz=UTC)
+        info = {
+            "on": was_on,
+            "status": "collecting",
+            "hours": int(starts.nunique()),
+            "days": int(starts.normalize().nunique()),
+        }
+        if info["hours"] >= CHECK_MIN_HOURS and info["days"] >= CHECK_MIN_DAYS:
+            rows_before, rows_after = row_band_loss(pairs, "before"), row_band_loss(pairs, "after")
+            before, after = float(rows_before.mean()), float(rows_after.mean())
+            change = after / max(before, EPS) - 1.0
+            if was_on:
+                worse = steady_t(rows_after - rows_before, pairs["start"])
+                on = not (change > CHECK_OFF_ABOVE and worse >= STEADY_T)
+            else:
+                on = change <= CHECK_ON_BELOW
+            info.update(
+                on=on,
+                status="helps" if change <= 0 else ("neutral" if on else "harms"),
+                change=round(change, 4),
+                loss_before=round(before, 4),
+                loss_after=round(after, 4),
+            )
+        checks[name] = info
+    return checks

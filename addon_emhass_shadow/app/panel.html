@@ -440,6 +440,15 @@ const I18N = {
     learn_shift_load: "сдвиг {v} кВт·ч/сутки", learn_corridor: ", коридор ×{lo}/×{hi}",
     learn_collecting: "копит данные ({n} пар)", learn_coverage: "охват P10–P90 {a} → {b}",
     learn_drift: "Дрейф моделей", learn_drift_state: "переобучение раньше срока",
+    learn_stage_calibration: "Проверка: дневная поправка солнца", learn_stage_snow: "Проверка: снег на панелях",
+    learn_stage_nowcast: "Проверка: солнце сейчас",
+    learn_check_collecting: "копит данные ({h} ч)", learn_check_change: "ошибка {v} за {d} сут",
+    learn_check_on: "включена", learn_check_off: "выключена: ухудшала прогноз",
+    learn_ens: "Разброс ансамбля", learn_ens_collecting: "копит данные: {d} из {n} сут",
+    learn_ens_on: "полоса шире, где варианты погоды расходятся: точнее на {g}",
+    learn_ens_off: "пока не помогает, полоса без изменений",
+    learn_ens_strength: "сила {k}", learn_ens_daily: "проверяется на свежих днях",
+    learn_ens_unavailable: "нет данных ансамбля Open-Meteo",
     learn_nowcast: "Солнце сейчас", learn_nowcast_val: "×{r} к прогнозу: {a} из {f} кВт·ч",
     learn_nowcast_state: "замер {time}, действует 4 ч с затуханием",
     learn_snow: "Снег на панелях", learn_snow_covered: "прогноз солнца обнулён",
@@ -616,6 +625,15 @@ const I18N = {
     learn_shift_load: "shift {v} kWh/day", learn_corridor: ", corridor ×{lo}/×{hi}",
     learn_collecting: "collecting data ({n} pairs)", learn_coverage: "P10–P90 coverage {a} → {b}",
     learn_drift: "Model drift", learn_drift_state: "retraining ahead of schedule",
+    learn_stage_calibration: "Check: daily PV correction", learn_stage_snow: "Check: snow on the panels",
+    learn_stage_nowcast: "Check: solar nowcast",
+    learn_check_collecting: "collecting data ({h} h)", learn_check_change: "error {v} over {d} days",
+    learn_check_on: "on", learn_check_off: "off: it worsened the forecast",
+    learn_ens: "Ensemble spread", learn_ens_collecting: "collecting data: {d} of {n} days",
+    learn_ens_on: "wider band where the weather variants disagree: {g} more accurate",
+    learn_ens_off: "not helping yet, band unchanged",
+    learn_ens_strength: "strength {k}", learn_ens_daily: "rechecked on recent days",
+    learn_ens_unavailable: "no Open-Meteo ensemble data",
     learn_nowcast: "Sun right now", learn_nowcast_val: "×{r} of the forecast: {a} of {f} kWh",
     learn_nowcast_state: "measured {time}, fades out over 4 h",
     learn_snow: "Snow on the panels", learn_snow_covered: "solar forecast set to zero",
@@ -1390,10 +1408,22 @@ function renderLearning(r) {
     t("learn_nowcast_val", {r: nc.ratio.toFixed(2), a: nc.actual_kwh.toFixed(1), f: nc.forecast_kwh.toFixed(1)}),
     t("learn_nowcast_state", {time: new Date(nc.measured_utc).toLocaleTimeString(locale(), {hour: "2-digit", minute: "2-digit"})})]);
   const sn = d.snow || {};
-  if (sn.covered) rows.push([t("learn_snow"), t("learn_snow_covered"), t("learn_snow_state")]);
+  if (sn.covered && sn.applied !== false) rows.push([t("learn_snow"), t("learn_snow_covered"), t("learn_snow_state")]);
   else if (sn.closed_hours && sn.future_snowfall_utc) rows.push([t("learn_snow"),
     t("learn_snow_future", {time: new Date(sn.future_snowfall_utc).toLocaleString(locale(), {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})}),
     t("learn_snow_state")]);
+  for (const [name, c] of Object.entries(sl.pv_checks || {})) {
+    if (!c) continue;
+    const pct = c.change == null ? null : (c.change > 0 ? "+" : "") + Math.round(c.change * 100) + "%";
+    rows.push([t("learn_stage_" + name), pct == null ? t("learn_check_collecting", {h: c.hours})
+      : t("learn_check_change", {v: pct, d: c.days}), c.on ? t("learn_check_on") : t("learn_check_off")]);
+  }
+  const en = sl.pv_ensemble;
+  if (en) rows.push([t("learn_ens"),
+    en.status === "on" ? t("learn_ens_on", {g: share(en.gain)})
+      : en.status === "off" ? t("learn_ens_off") : t("learn_ens_collecting", {d: en.days, n: en.min_days}),
+    en.available === false ? t("learn_ens_unavailable")
+      : en.status === "on" ? t("learn_ens_strength", {k: en.k}) : t("learn_ens_daily")]);
   if (sl.drift && sl.drift.drift) rows.push([t("learn_drift"), esc(pick(sl.drift, "reasons").join(", ")), t("learn_drift_state")]);
   const hw = (d.hardware || {}).learned;
   if (hw) {

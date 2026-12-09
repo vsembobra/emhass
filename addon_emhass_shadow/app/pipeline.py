@@ -31,6 +31,7 @@ import certifi
 import data_store
 import deferrable
 import discovery
+import ensemble
 import hardware
 import learning
 import numpy as np
@@ -1336,6 +1337,16 @@ def archive_weather(site) -> tuple[pd.DataFrame, str, bool]:
     return _weather_frame(payload), received + ".json", stale
 
 
+def fetch_ensemble(site) -> dict | None:
+    """The Open-Meteo ensemble radiation in force (see ensemble.py), or None."""
+
+    def get(url: str) -> str:
+        with urllib.request.urlopen(url, timeout=30, context=TLS_CONTEXT) as response:
+            return response.read().decode("utf-8")
+
+    return ensemble.cached_payload(DATA / ensemble.CACHE_FILE, datetime.now(UTC), get, site)
+
+
 def _weather_frame(payload: dict) -> pd.DataFrame:
     frame = pd.DataFrame(payload["hourly"])
     frame["start_utc"] = pd.to_datetime(frame.pop("time"), unit="s", utc=True)
@@ -2244,6 +2255,26 @@ def _hardware_note(configured: dict, learned: dict | None, applied: list[str]) -
     else:
         line += " (только совет, автонастройка выключена)"
     return line
+
+
+STAGE_NAMES = {
+    "calibration": ("дневная поправка", "daily correction"),
+    "snow": ("снег на панелях", "snow on the panels"),
+    "nowcast": ("поправка по текущей выработке", "nowcast"),
+}
+
+
+def _pv_checks_note(checks: dict | None, ensemble_model: dict | None) -> str | None:
+    """One notification line when a PV correction is off or the ensemble widens."""
+    parts = []
+    for name, info in (checks or {}).items():
+        if info and not info.get("on", True) and name in STAGE_NAMES:
+            change = info.get("change")
+            worse = f" (ухудшала прогноз на {change:.0%})" if change is not None else ""
+            parts.append(f"«{STAGE_NAMES[name][0]}» выключена{worse}")
+    if (ensemble_model or {}).get("status") == "on":
+        parts.append(f"разброс ансамбля расширяет полосу P10–P90 (точнее на {ensemble_model['gain']:.0%})")
+    return "• Проверка поправок солнца: " + "; ".join(parts) if parts else None
 
 
 def _self_learning_note(calibrations: dict, drift: dict) -> str | None:
@@ -3365,6 +3396,35 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
     calibrations: dict = {}
     drift: dict = {}
     self_learning_error = None
+    # Every PV correction below is logged as what it made of the band it
+    # received (pv_stages) and judged on live data against that band: one
+    # that steadily worsened the last two weeks is switched off, and comes
+    # back once its logged shadow would not have been worse (learning.py).
+    pv_stages: dict = {}
+    pv_checks: dict = {}
+    checks_path = weather_models.scoped(DATA / "pv_stage_checks.json", model)
+    try:
+        try:
+            previous_checks = json.loads(checks_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            previous_checks = {}
+        pv_checks = learning.stage_checks(
+            learning.read_forecast_log(DATA / "forecast_log.jsonl"), audit, issue, previous_checks
+        )
+        checks_path.parent.mkdir(parents=True, exist_ok=True)
+        checks_path.write_text(json.dumps(pv_checks, ensure_ascii=False), encoding="utf-8")
+    except Exception as exc:
+        pv_checks = {}
+        self_learning_error = _failure(exc)
+
+    def stage_on(name: str) -> bool:
+        return bool((pv_checks.get(name) or {}).get("on", True))
+
+    def pv_stage(name: str, on: bool, after) -> None:
+        nonlocal pv_p10, pv_p50, pv_p90
+        band = learning.record_stage(pv_stages, name, on, (pv_p10, pv_p50, pv_p90), after)
+        pv_p10, pv_p50, pv_p90 = (v.tolist() for v in band)
+
     try:
         calibrations, drift = learning.self_correct(
             learning.read_forecast_log(DATA / "forecast_log.jsonl"),
@@ -3382,20 +3442,39 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
                 {"load_p10_kw": c10, "load_p50_kw": c50, "load_p90_kw": c90}, index=starts_plan
             )
         if pv_method == "model":
-            c10, c50, c90 = calibrations["pv"].apply(*raw_pv, starts_plan, tz)
-            pv_p10, pv_p50, pv_p90 = c10.tolist(), c50.tolist(), c90.tolist()
+            pv_stage("calibration", stage_on("calibration"), calibrations["pv"].apply(*raw_pv, starts_plan, tz))
     except Exception as exc:
         calibrations, drift = {}, {}
-        self_learning_error = _failure(exc)
+        self_learning_error = self_learning_error or _failure(exc)
+
+    # Ensemble spread (ensemble.py): logged every run; widens the band only
+    # once the add-on's own measured week shows that it helps.
+    pv_spread = np.full(len(starts_plan), np.nan)
+    pv_ensemble: dict | None = None
+    try:
+        pv_spread = ensemble.spread(fetch_ensemble(site), starts_plan)
+        pv_ensemble = ensemble.learn(learning.read_forecast_log(DATA / "forecast_log.jsonl"), audit, issue)
+        pv_ensemble["available"] = bool(np.isfinite(pv_spread).any())
+        pv_stage(
+            "ensemble",
+            pv_ensemble["status"] == "on",
+            ensemble.widen(pv_p10, pv_p50, pv_p90, pv_spread, pv_ensemble),
+        )
+    except Exception as exc:
+        pv_ensemble = None
+        self_learning_error = self_learning_error or _failure(exc)
 
     # Snow closes the PV forecast (all quantiles) from the covered hours on.
     pv_p50_before_snow = list(pv_p50)
     snow_closed = snow.closed_mask(snow_state, starts_plan)
-    if snow_closed.any():
-        pv_p10, pv_p50, pv_p90 = (
-            [0.0 if closed else float(v) for v, closed in zip(values, snow_closed, strict=True)]
-            for values in (pv_p10, pv_p50, pv_p90)
-        )
+    snow_applied = stage_on("snow")
+    pv_stage(
+        "snow",
+        snow_applied,
+        tuple(np.where(snow_closed, 0.0, np.asarray(v, dtype=float)) for v in (pv_p10, pv_p50, pv_p90)),
+    )
+    if not snow_applied:
+        snow_closed = np.zeros(len(starts_plan), dtype=bool)
 
     # Nowcast: the latest clean daylight hours against their forecast steer
     # the next four hours (fading), measured at most once in four hours.
@@ -3410,8 +3489,13 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             issue,
         )
         if pv_nowcast is not None:
-            n10, n50, n90 = learning.apply_nowcast(pv_nowcast, pv_p10, pv_p50, pv_p90, starts_plan)
-            pv_p10, pv_p50, pv_p90 = n10.tolist(), n50.tolist(), n90.tolist()
+            pv_stage(
+                "nowcast",
+                stage_on("nowcast"),
+                learning.apply_nowcast(pv_nowcast, pv_p10, pv_p50, pv_p90, starts_plan),
+            )
+            if not stage_on("nowcast"):
+                pv_nowcast = None  # measured and logged, not applied
     except Exception as exc:
         pv_nowcast = None
         self_learning_error = self_learning_error or _failure(exc)
@@ -3580,6 +3664,12 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
                     # against to reopen the forecast.
                     "pv_p50_before_snow": [round(float(v), 3) for v in pv_p50_before_snow],
                     "pv_p10_used": [round(float(v), 3) for v in pv_p10],
+                    # What each PV correction made of the band it received,
+                    # also when switched off: judged once the hours are measured.
+                    "pv_stages": pv_stages,
+                    "pv_ensemble_spread": [
+                        None if not np.isfinite(v) else round(float(v), 4) for v in pv_spread
+                    ],
                     "pv_p90_used": [round(float(v), 3) for v in pv_p90],
                     "load_p50_used": [
                         round(float(v), 3) for v in load_prediction["load_p50_kw"].iloc[:PLAN_HOURS]
@@ -3876,7 +3966,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         else "• Солнце: прогноз недоступен (нет интернета и архива) — считаем худший случай 0 кВт·ч"
     )
     snow_line = None
-    if snow.covered(snow_state):
+    if snow_applied and snow.covered(snow_state):
         snow_line = "• Снег на панелях: прогноз солнца обнулён, пока выработка не подтвердит, что они очистились"
     elif snow_closed.any():
         snow_line = (
@@ -4049,6 +4139,9 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
     learning_note = _self_learning_note(calibrations, drift)
     if learning_note is not None:
         lines.append(learning_note)
+    checks_note = _pv_checks_note(pv_checks, pv_ensemble)
+    if checks_note is not None:
+        lines.append(checks_note)
     retrain_note = _retrain_note()
     if retrain_note is not None:
         lines.append(retrain_note)
@@ -4216,10 +4309,13 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
                 "pv": calibrations["pv"].to_dict() if "pv" in calibrations else None,
                 "drift": drift or None,
                 "pv_nowcast": pv_nowcast,
+                "pv_checks": pv_checks or None,
+                "pv_ensemble": pv_ensemble,
             },
             "snow": dict(
                 snow_state or {},
                 covered=snow.covered(snow_state),
+                applied=snow_applied,
                 closed_hours=int(snow_closed.sum()),
                 error=snow_error,
             ),

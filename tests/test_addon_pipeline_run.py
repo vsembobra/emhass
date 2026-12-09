@@ -116,6 +116,7 @@ def fake_site(monkeypatch, tmp_path):
     monkeypatch.setattr(pipeline, "ha_service", ha_service)
     monkeypatch.setattr(pipeline, "fetch_history", lambda start, end, entities: {})
     monkeypatch.setattr(pipeline, "archive_weather", archive_weather)
+    monkeypatch.setattr(pipeline, "fetch_ensemble", lambda site: None)
     setup()
     return {
         "setup": setup,
