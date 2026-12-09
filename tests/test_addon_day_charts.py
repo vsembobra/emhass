@@ -284,3 +284,23 @@ def test_api_passes_the_day_offset(monkeypatch, query, expected):
         server.shutdown()
         server.server_close()
     assert seen == [expected]
+
+
+def test_half_hour_zone_uses_the_utc_hours_of_its_local_day(tmp_path, monkeypatch):
+    # Kolkata is UTC+5:30: its midnight falls at 18:30 UTC, between the whole
+    # UTC hours that forecasts and measurements are kept on.
+    monkeypatch.setattr(pipeline, "DATA", tmp_path)
+    (tmp_path / "options.json").write_text(json.dumps({"time_zone": "Asia/Kolkata"}))
+    hours = pd.date_range("2026-11-19 19:00", "2026-11-21 08:00", freq="h", tz="UTC")
+    rows = [{"start_utc": h.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "pv_measured_kw": 1.0} for h in hours]
+    (tmp_path / "hourly_audit.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    log = [_entry(pd.Timestamp("2026-11-19 12:00", tz="UTC"), 2.0)]
+    (tmp_path / "forecast_log.jsonl").write_text(json.dumps(log[0]) + "\n")
+    now = datetime(2026, 11, 21, 8, 30, tzinfo=UTC)  # 14:00 local
+    today = charts.day_charts(None, now=now, live=False)["days"][0]["hours"]
+    assert len(today) == 24
+    assert today[0]["start_utc"] == "2026-11-20T19:00:00+00:00" and today[0]["label"] == "00"
+    assert today[-1]["start_utc"] == "2026-11-21T18:00:00+00:00"
+    assert today[5]["forecast"]["p50"] == 2.0 and today[5]["actual_kw"] == 1.0
+    past = charts.day_charts(None, now=now, live=False, day=-1)["days"][0]
+    assert past["forecast_kwh"] == pytest.approx(48.0) and past["actual_kwh"] == 24.0

@@ -54,12 +54,12 @@ def _evening_pv_kwh(entries: list[dict], issues: list[pd.Timestamp], day: pd.Tim
     earlier = entries[: bisect.bisect_left(issues, before)]  # the log is in issue order
     if not earlier:
         return None
-    hours = pd.date_range(day, day + pd.DateOffset(days=1), freq="h", inclusive="left")
-    p50 = [f["p50"] for h in hours.tz_convert("UTC") if (f := charts._forecast(earlier, h, before=before))]
+    hours = charts.day_hours(day)
+    p50 = [f["p50"] for h in hours if (f := charts._forecast(earlier, h, before=before))]
     return round(sum(p50), 2) if p50 else None
 
 
-def daily_stats(days: int = 14) -> list[dict]:
+def daily_stats(days: int = 14, now: pd.Timestamp | None = None) -> list[dict]:
     audit_path = DATA / "hourly_audit.jsonl"
     if not data_store.exists(audit_path):
         return []
@@ -70,8 +70,10 @@ def daily_stats(days: int = 14) -> list[dict]:
     audit["start_utc"] = pd.to_datetime(audit["start_utc"], utc=True, format="mixed")
     audit = audit.set_index("start_utc").sort_index()
 
-    today = pd.Timestamp.now(tz).normalize()
-    first_day = today - pd.Timedelta(days=days - 1)
+    today = (pd.Timestamp.now(tz) if now is None else now.tz_convert(tz)).normalize()
+    # Calendar days, not 24 h steps: across a clock change a Timedelta lands
+    # at 01:00 or 23:00 and then no day would match its hours.
+    first_day = today - pd.DateOffset(days=days - 1)
     audit = audit[audit.index >= first_day.tz_convert("UTC")]
     if audit.empty:
         return []

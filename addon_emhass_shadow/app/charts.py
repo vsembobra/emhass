@@ -151,6 +151,16 @@ def _live(opts: dict) -> tuple[float | None, float | None]:
     return pipeline.sum_parts(parts), read(ent["soc"], 1.0)
 
 
+def day_hours(start: pd.Timestamp) -> pd.DatetimeIndex:
+    """The whole UTC hours that start within the local day beginning at
+    ``start``: forecasts and measurements are kept on that grid, so in a
+    half-hour zone (UTC+5:30) the day's first hour starts at 00:30 local."""
+    end = start + pd.DateOffset(days=1)
+    return pd.date_range(
+        start.tz_convert(UTC).ceil("h"), end.tz_convert(UTC), freq="h", inclusive="left"
+    )
+
+
 def _min_day(entries: list[dict], today: pd.Timestamp, tz: ZoneInfo) -> int:
     """Offset of the first day with a forecast issued the evening before."""
     if not entries:
@@ -216,9 +226,8 @@ def day_charts(
         return float(row[column])
 
     label, label_en = DAY_LABELS.get(day, ("", ""))
-    local = pd.date_range(start, start + pd.DateOffset(days=1), freq="h", inclusive="left")
     hours = []
-    for stamp in local.tz_convert(UTC):
+    for stamp in day_hours(start):
         key = stamp.isoformat()
         row = audit.loc[stamp] if stamp in audit.index else None
         actual = number(row, "pv_measured_kw")

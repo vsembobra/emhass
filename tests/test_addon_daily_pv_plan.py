@@ -67,3 +67,55 @@ def test_each_day_shows_the_solar_forecast_from_the_evening_before(site):
 def test_no_forecast_log_leaves_the_plan_empty(site, tmp_path):
     (tmp_path / "forecast_log.jsonl").unlink()
     assert all(r["pv_plan_kwh"] is None for r in daily.daily_stats(14))
+
+
+def test_history_keeps_its_days_after_a_clock_change(tmp_path, monkeypatch):
+    # Clocks went back on 2026-10-25 in Berlin: the 14-day window still
+    # starts at a local midnight, so every day keeps its row.
+    monkeypatch.setattr(daily, "DATA", tmp_path)
+    (tmp_path / "options.json").write_text(json.dumps({"time_zone": "Europe/Berlin"}))
+    hours = pd.date_range("2026-10-18 22:00", "2026-11-01 10:00", freq="h", tz="UTC")
+    rows = [
+        {
+            "start_utc": h.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+            "load_kw": 0.5,
+            "pv_measured_kw": 1.0,
+            "battery_power_kw_raw_sign": 0.0,
+            "grid_power_kw_raw_sign": 0.0,
+            "soc_mean": 0.5,
+            "pv_filter": "keep",
+            "raw_grid_status": "ok",
+        }
+        for h in hours
+    ]
+    (tmp_path / "hourly_audit.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    now = pd.Timestamp("2026-11-01 12:00", tz="Europe/Berlin")
+    dates = [r["date"] for r in daily.daily_stats(14, now=now)]
+    assert dates[0] == "2026-10-19" and dates[-1] == "2026-11-01" and len(dates) == 14
+    assert next(r for r in daily.daily_stats(14, now=now) if r["date"] == "2026-10-25")["load_kwh"] == 12.5
+
+
+def test_half_hour_zone_gets_its_evening_plan(tmp_path, monkeypatch):
+    monkeypatch.setattr(daily, "DATA", tmp_path)
+    (tmp_path / "options.json").write_text(json.dumps({"time_zone": "Asia/Kolkata"}))
+    hours = pd.date_range("2026-11-19 19:00", "2026-11-21 08:00", freq="h", tz="UTC")
+    rows = [
+        {
+            "start_utc": h.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+            "load_kw": 0.5,
+            "pv_measured_kw": 1.0,
+            "battery_power_kw_raw_sign": 0.0,
+            "grid_power_kw_raw_sign": 0.0,
+            "soc_mean": 0.5,
+            "pv_filter": "keep",
+            "raw_grid_status": "ok",
+        }
+        for h in hours
+    ]
+    (tmp_path / "hourly_audit.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    (tmp_path / "forecast_log.jsonl").write_text(
+        json.dumps(_entry(pd.Timestamp("2026-11-19 12:00", tz="UTC"), 2.0)) + "\n"
+    )
+    now = pd.Timestamp("2026-11-21 14:00", tz="Asia/Kolkata")
+    row = next(r for r in daily.daily_stats(14, now=now) if r["date"] == "2026-11-20")
+    assert row["pv_plan_kwh"] == 48.0 and row["pv_measured_kwh"] == 24.0
