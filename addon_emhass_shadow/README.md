@@ -720,7 +720,8 @@ Select **Solar Reserve** in the Home Assistant sidebar.
   the same time axis. Details of SOC, MILP, and TOU zones are in the
   expandable **Plan details** section. The section starts with the full
   **Battery shadow plan** text, including recommendations and explanations.
-- **History**: daily data for 14 days, forecast accuracy, self-learning,
+- **History**: daily data for 14 days (with **Solar plan**, the forecast
+  issued the evening before, next to **Solar actual**), forecast accuracy, self-learning,
   recommendation history, and buttons for loading history and retraining.
   Losses from solar curtailment are labelled as estimates.
 - **Settings**: all 57 parameters and sensors. Search matches names,

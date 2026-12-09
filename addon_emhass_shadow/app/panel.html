@@ -244,7 +244,7 @@
   <div class="card full">
     <h3 data-i18n="daily_title" data-hint="hint_daily">Суточные данные, 14 дней (кВт·ч)</h3>
     <table>
-      <thead><tr><th data-i18n="th_date">Дата</th><th data-i18n="th_consumption">Потребление</th><th data-i18n="th_pv_fact">Солнце факт</th><th data-i18n="th_curtailment_loss" data-hint="hint_curt_loss">Потери усечения</th><th data-i18n="th_batt_charge">Заряд АКБ</th><th data-i18n="th_batt_discharge">Разряд АКБ</th><th data-i18n="th_from_grid">Из сети</th><th data-i18n="th_min_soc" data-hint="hint_min_soc">Мин. SOC</th><th data-i18n="th_grid_down" data-hint="hint_grid_down">Сеть вниз, ч</th></tr></thead>
+      <thead><tr><th data-i18n="th_date">Дата</th><th data-i18n="th_consumption">Потребление</th><th data-i18n="th_pv_plan" data-hint="hint_pv_plan">Солнце план</th><th data-i18n="th_pv_fact">Солнце факт</th><th data-i18n="th_curtailment_loss" data-hint="hint_curt_loss">Потери усечения</th><th data-i18n="th_batt_charge">Заряд АКБ</th><th data-i18n="th_batt_discharge">Разряд АКБ</th><th data-i18n="th_from_grid">Из сети</th><th data-i18n="th_min_soc" data-hint="hint_min_soc">Мин. SOC</th><th data-i18n="th_grid_down" data-hint="hint_grid_down">Сеть вниз, ч</th></tr></thead>
       <tbody id="daily"></tbody>
     </table>
   </div>
@@ -375,7 +375,7 @@ const I18N = {
     gc_title: "Заряд из сети по зонам",
     th_now: "Сейчас", th_needed: "Нужно", th_why: "Почему",
     daily_title: "Суточные данные, 14 дней (кВт·ч)",
-    th_date: "Дата", th_consumption: "Потребление", th_pv_fact: "Солнце факт",
+    th_date: "Дата", th_consumption: "Потребление", th_pv_plan: "Солнце план", th_pv_fact: "Солнце факт",
     th_curtailment_loss: "Потери усечения", th_batt_charge: "Заряд АКБ",
     th_batt_discharge: "Разряд АКБ", th_from_grid: "Из сети",
     th_min_soc: "Мин. SOC", th_grid_down: "Сеть вниз, ч",
@@ -512,6 +512,7 @@ const I18N = {
     hint_from_curt: "Сколько нагрузка взяла бы из солнца, которое иначе срезалось бы при полной батарее.",
     hint_gc: "Включать ли в зоне заряд батареи из сети: в дешёвые часы — да, в дорогие — только если батарея ниже резерва.",
     hint_daily: "Что было на самом деле по дням, из истории Home Assistant.",
+    hint_pv_plan: "Прогноз выработки на этот день, выпущенный накануне вечером (P50) — тот же, что на графике прошедшего дня.",
     hint_curt_loss: "Солнце, которое панели могли дать, но инвертор срезал: батарея была полной, а экспорта в сеть нет.",
     hint_min_soc: "Самый низкий заряд батареи за сутки.",
     hint_grid_down: "Сколько часов за сутки не было сети.",
@@ -562,7 +563,7 @@ const I18N = {
     gc_title: "Grid charging by zone",
     th_now: "Now", th_needed: "Needed", th_why: "Why",
     daily_title: "Daily data, 14 days (kWh)",
-    th_date: "Date", th_consumption: "Consumption", th_pv_fact: "Solar actual",
+    th_date: "Date", th_consumption: "Consumption", th_pv_plan: "Solar plan", th_pv_fact: "Solar actual",
     th_curtailment_loss: "Clipping loss", th_batt_charge: "Battery charge",
     th_batt_discharge: "Battery discharge", th_from_grid: "From grid",
     th_min_soc: "Min SOC", th_grid_down: "Grid down, h",
@@ -699,6 +700,7 @@ const I18N = {
     hint_from_curt: "How much the load would take from solar that would otherwise be clipped at a full battery.",
     hint_gc: "Whether to enable battery grid charging in a zone: in cheap hours — yes, in expensive ones — only if the battery is below the reserve.",
     hint_daily: "What actually happened by day, from the Home Assistant history.",
+    hint_pv_plan: "The day's solar forecast issued the evening before (P50) — the same one the past-day chart shows.",
     hint_curt_loss: "Solar the panels could have produced but the inverter clipped: the battery was full and there is no grid export.",
     hint_min_soc: "The lowest battery charge of the day.",
     hint_grid_down: "How many hours of the day had no grid.",
@@ -867,7 +869,7 @@ function renderDaily(days) {
     const loss = d.pv_curtailment_loss_kwh != null
       ? '<span style="color:var(--warn)">-' + d.pv_curtailment_loss_kwh + "</span> <span class='muted'>(" + d.pv_curtailed_hours + " h)</span>"
       : (d.pv_curtailed_hours > 0 ? "<span class='muted'>" + t("daily_curtail_noest", {h: d.pv_curtailed_hours}) + "</span>" : "0");
-    return "<tr><td>" + d.date + "</td><td>" + v(d.load_kwh) + "</td><td>" + v(d.pv_measured_kwh) +
+    return "<tr><td>" + d.date + "</td><td>" + v(d.load_kwh) + "</td><td>" + v(d.pv_plan_kwh) + "</td><td>" + v(d.pv_measured_kwh) +
       "</td><td>" + loss + "</td><td>" + v(d.battery_charge_kwh) + "</td><td>" + v(d.battery_discharge_kwh) +
       "</td><td>" + v(d.grid_import_kwh) + "</td><td>" + (d.min_soc_pct == null ? "—" : d.min_soc_pct + "%") +
       "</td><td>" + (d.grid_down_hours || "—") + "</td></tr>";

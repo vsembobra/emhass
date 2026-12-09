@@ -9,12 +9,15 @@ curtailment. Sign conventions verified against the site data: battery power
 is negative while charging, grid power is positive while importing.
 """
 
+import bisect
 import os
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import charts
 import data_store
 import discovery
+import learning
 import numpy as np
 import pandas as pd
 import pipeline
@@ -44,6 +47,18 @@ def _potential_pv(bundle, hours: pd.DatetimeIndex) -> pd.Series:
     return prediction.reindex(hours)
 
 
+def _evening_pv_kwh(entries: list[dict], issues: list[pd.Timestamp], day: pd.Timestamp) -> float | None:
+    """The day's PV P50 (kWh) as forecast the evening before: the same rule
+    as the day chart's past days, so the table and the chart agree."""
+    before = day.tz_convert("UTC")
+    earlier = entries[: bisect.bisect_left(issues, before)]  # the log is in issue order
+    if not earlier:
+        return None
+    hours = pd.date_range(day, day + pd.DateOffset(days=1), freq="h", inclusive="left")
+    p50 = [f["p50"] for h in hours.tz_convert("UTC") if (f := charts._forecast(earlier, h, before=before))]
+    return round(sum(p50), 2) if p50 else None
+
+
 def daily_stats(days: int = 14) -> list[dict]:
     audit_path = DATA / "hourly_audit.jsonl"
     if not data_store.exists(audit_path):
@@ -66,6 +81,12 @@ def daily_stats(days: int = 14) -> list[dict]:
     potential = None
     if bundle is not None and not curtailed.empty:
         potential = _potential_pv(bundle, curtailed.index)
+
+    try:
+        entries = learning.read_forecast_log(DATA / "forecast_log.jsonl")
+    except OSError:
+        entries = []
+    issues = [pd.Timestamp(e["issue_utc"]) for e in entries]
 
     rows = []
     for day in pd.date_range(first_day, today, freq="D", tz=tz):
@@ -95,6 +116,7 @@ def daily_stats(days: int = 14) -> list[dict]:
                 "pv_measured_kwh": round(float(pv.sum(min_count=1)), 2)
                 if pv.notna().any()
                 else None,
+                "pv_plan_kwh": _evening_pv_kwh(entries, issues, day),
                 "pv_curtailed_hours": int(len(cur_hours)),
                 "pv_curtailment_loss_kwh": round(lost, 2) if lost is not None else None,
                 "battery_charge_kwh": round(abs(float(batt[batt < 0].sum())), 2),
