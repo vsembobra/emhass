@@ -118,6 +118,8 @@
   .maintenance, .chart-range { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
   .chart-range button { padding: 5px 10px; font-size: 12px; }
   .chart-range button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); }
+  .daynav { align-items: center; }
+  .daynav b { min-width: 110px; text-align: center; font-weight: 600; }
   .plan-details > summary { cursor: pointer; padding: 12px 0; color: var(--accent); }
   .settings-tools { display: flex; gap: 16px; align-items: end; flex-wrap: wrap; margin-bottom: 12px; }
   .settings-search { flex: 1; min-width: 200px; max-width: 540px; }
@@ -160,9 +162,10 @@
   </div>
   <div class="card full" id="daycard" style="display:none">
     <h3 data-i18n="day_title" data-hint="hint_day">Солнце и батарея по часам</h3>
-    <div class="chart-range" role="group" aria-label="Chart period">
-      <button class="secondary" id="range-today" aria-pressed="false" onclick="setChartDays(1)" data-i18n="range_today">Сегодня</button>
-      <button class="secondary" id="range-both" aria-pressed="true" onclick="setChartDays(2)" data-i18n="range_both">Сегодня и завтра</button>
+    <div class="chart-range daynav" role="group" aria-label="Day">
+      <button type="button" class="secondary" id="day-prev" onclick="stepDay(-1)">◀</button>
+      <b id="day-label" aria-live="polite"></b>
+      <button type="button" class="secondary" id="day-next" onclick="stepDay(1)">▶</button>
     </div>
     <div class="sub daylegend">
       <span><i class="hatch"></i><span data-i18n="day_hatch_legend">штриховка — урезано: батарея была полной, панели могли больше</span></span>
@@ -174,9 +177,6 @@
     <div class="dayhead" id="dayhead0"></div>
     <div class="chart-tools"><button type="button" class="secondary" data-expand-chart="daychart0" aria-haspopup="dialog" data-i18n="chart_expand">Развернуть</button></div>
     <div class="echart" id="daychart0" style="height:385px"></div>
-    <div id="tomorrow-chart"><div class="dayhead" id="dayhead1"></div>
-    <div class="chart-tools"><button type="button" class="secondary" data-expand-chart="daychart1" aria-haspopup="dialog" data-i18n="chart_expand">Развернуть</button></div>
-    <div class="echart" id="daychart1" style="height:385px"></div></div>
   </div>
 
   <div class="card full">
@@ -423,6 +423,8 @@ const I18N = {
     mark_now: "сейчас",
     day_forecast: "прогноз {v} кВт·ч", day_produced: " · выработано {v} кВт·ч",
     day_ahead: " · ещё ожидается ~{v} кВт·ч",
+    day_past: "прогноз {f} кВт·ч · факт {a} кВт·ч ({d})",
+    day_prev: "Предыдущий день", day_next: "Следующий день",
     day_cheap_legend: "голубой фон — дешёвый тариф",
     day_outage_legend: "красный фон — отключение сети",
     hh_cheap: "дешёвый тариф", hh_outage: "сети не было",
@@ -608,6 +610,8 @@ const I18N = {
     mark_now: "now",
     day_forecast: "forecast {v} kWh", day_produced: " · produced {v} kWh",
     day_ahead: " · still expected ~{v} kWh",
+    day_past: "forecast {f} kWh · actual {a} kWh ({d})",
+    day_prev: "Previous day", day_next: "Next day",
     day_cheap_legend: "blue background — cheap tariff",
     day_outage_legend: "red background — grid outage",
     hh_cheap: "cheap tariff", hh_outage: "grid outage",
@@ -792,7 +796,7 @@ async function load() {
     ]);
     lastReport = latest; lastStatus = status; panelOnline = true;
     renderOverview();
-    fetch("api/day_charts").then(r => r.ok ? r.json() : null).then(renderDayCharts).catch(() => {});
+    loadDayChart();
     renderStatus(status);
     renderMetrics(metrics);
     renderDaily(dailyData.days || []);
@@ -1621,25 +1625,13 @@ function seriesKey(name) {
     for (const key in I18N[lang]) if (key.startsWith("ser_") && I18N[lang][key] === name) return key.slice(4);
   return null;
 }
-let syncingLegend = false;
 function legendChanged(id, event) {
-  if (syncingLegend) return;
   const kind = chartKind(id), key = seriesKey(event.name);
   if (!key) return;
   const hidden = new Set(HIDDEN[kind] || []);
   if (event.selected[event.name]) hidden.delete(key); else hidden.add(key);
   HIDDEN[kind] = [...hidden];
   savePrefs({hidden: HIDDEN});
-  if (kind !== "day") return;
-  // Today and tomorrow show the same lines.
-  syncingLegend = true;
-  try {
-    for (const other of ["daychart0", "daychart1"]) {
-      if (other === id) continue;
-      echarts.getInstanceByDom(document.getElementById(other))?.dispatchAction(
-        {type: event.selected[event.name] ? "legendSelect" : "legendUnSelect", name: event.name});
-    }
-  } finally { syncingLegend = false; }
 }
 window.addEventListener("resize", resizeCharts);
 
@@ -1787,26 +1779,42 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
   };
 }
 
+function loadDayChart() {
+  fetch("api/day_charts?day=" + chartDay).then(r => r.ok ? r.json() : null)
+    .then(renderDayCharts).catch(() => {});
+}
+
 function renderDayCharts(data) {
+  if (data && data.day != null && data.day !== chartDay) return;  // the user moved on
   const card = document.getElementById("daycard");
   if (!data || !data.days || !data.days.length) { card.style.display = "none"; return; }
   card.style.display = "block";
+  chartDayRange = [data.min_day ?? 0, data.max_day ?? 1];
+  const day = data.days[0];
+  const prev = document.getElementById("day-prev"), next = document.getElementById("day-next");
+  prev.disabled = chartDay <= chartDayRange[0]; next.disabled = chartDay >= chartDayRange[1];
+  prev.setAttribute("aria-label", t("day_prev")); next.setAttribute("aria-label", t("day_next"));
+  const weekday = new Intl.DateTimeFormat(locale(), {weekday: "short", timeZone: "UTC"})
+    .format(new Date(day.date_iso + "T00:00:00Z"));
+  document.getElementById("day-label").textContent = (pick(day, "label") || weekday) + ", " + day.date;
   document.getElementById("daynote").textContent = pick(data, "plan_note") || "";
-  const anyHour = flag => data.days.slice(0, 2).some(d => d.hours.some(h => h[flag]));
+  const anyHour = flag => day.hours.some(h => h[flag]);
   document.getElementById("legendcheap").style.display = anyHour("cheap") ? "" : "none";
   document.getElementById("legendoutage").style.display = anyHour("outage") ? "" : "none";
-  document.getElementById("dayhead1").innerHTML = "";
-  data.days.slice(0, 2).forEach((day, i) => {
-    let head = "<b>" + esc(pick(day, "label")) + ", " + day.date + "</b> · " +
-      t("day_forecast", {v: day.forecast_kwh == null ? "—" : day.forecast_kwh});
-    if (i === 0) head += t("day_produced", {v: day.actual_kwh == null ? "0" : day.actual_kwh}) +
+  const v = x => x == null ? "—" : x;
+  let head;
+  if (chartDay < 0) {
+    const d = PanelState.diffPct(day.forecast_kwh, day.actual_kwh);
+    head = t("day_past", {f: v(day.forecast_kwh), a: v(day.actual_kwh), d: d == null ? "—" : (d > 0 ? "+" : "") + d + " %"});
+  } else {
+    head = t("day_forecast", {v: v(day.forecast_kwh)});
+    if (chartDay === 0) head += t("day_produced", {v: day.actual_kwh == null ? "0" : day.actual_kwh}) +
       t("day_ahead", {v: day.ahead_kwh});
-    document.getElementById("dayhead" + i).innerHTML = head;
-    const el = document.getElementById("daychart" + i);
-    chartOf("daychart" + i).setOption(dayOption(day, data.now_fraction || 0,
-      el.offsetWidth < 520, !!el.closest('#chart-dialog'), el.clientHeight));
-  });
-  setChartDays(chartDays);
+  }
+  document.getElementById("dayhead0").innerHTML = head;
+  const el = document.getElementById("daychart0");
+  chartOf("daychart0").setOption(dayOption(day, data.now_fraction || 0,
+    el.offsetWidth < 520, !!el.closest('#chart-dialog'), el.clientHeight));
 }
 
 // Own tooltip, not the title attribute: the Home Assistant apps embed the

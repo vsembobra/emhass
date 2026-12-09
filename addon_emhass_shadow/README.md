@@ -708,8 +708,12 @@ Select **Solar Reserve** in the Home Assistant sidebar.
   report and does not mean that inverter values are checked continuously.
   Write errors remain visible after control is disabled until the next
   successful report.
-- **Solar and battery by hour** shows today by default. You can also view
-  tomorrow. These are calendar days in the site's time zone. Yellow
+- **Solar and battery by hour** shows one day, today by default. The ◀ ▶
+  arrows step back to the oldest logged forecast (about three weeks) and
+  forward to tomorrow. A past day shows the forecast issued before its
+  midnight and the plan saved the evening before, next to what happened;
+  its header gives forecast, actual, and their difference in percent.
+  These are calendar days in the site's time zone. Yellow
   bars show forecast generation, green bars show actual generation, and
   hatching shows inverter curtailment. The orange line shows consumption:
   solid for actual, dashed for forecast. SOC and reserve appear below on

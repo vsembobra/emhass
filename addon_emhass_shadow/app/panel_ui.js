@@ -10,7 +10,7 @@ const PANEL_I18N = {
     autonomy_assumption:'Оценка без притока солнца; зависит от нагрузки',
     autonomy_load:'При критической нагрузке {v} кВт', autonomy_unknown:'Недостаточно данных для оценки',
     available_energy:'Доступно до нижнего SOC: ≈{v} кВт·ч', snapshot_at:'Снимок при расчёте: {v}',
-    plan_details:'Подробности плана', plan_full:'Полный отчёт', opt_effective:'Сейчас используется {v} — выучено автонастройкой', range_today:'Сегодня', range_both:'Сегодня и завтра',
+    plan_details:'Подробности плана', plan_full:'Полный отчёт', opt_effective:'Сейчас используется {v} — выучено автонастройкой',
     chart_expand:'Развернуть', chart_close:'Закрыть ✕',
     settings_search:'Поиск настроек', settings_advanced:'Расширенные',
     settings_shared:'Изменения сохраняются в общую конфигурацию аддона.',
@@ -48,7 +48,7 @@ const PANEL_I18N = {
     autonomy_assumption:'Estimate without incoming solar; depends on load',
     autonomy_load:'At a critical load of {v} kW', autonomy_unknown:'Not enough data to estimate',
     available_energy:'Available down to minimum SOC: ≈{v} kWh', snapshot_at:'Snapshot at calculation: {v}',
-    plan_details:'Plan details', plan_full:'Full report', opt_effective:'In use now: {v} — learned by autotune', range_today:'Today', range_both:'Today and tomorrow',
+    plan_details:'Plan details', plan_full:'Full report', opt_effective:'In use now: {v} — learned by autotune',
     chart_expand:'Expand', chart_close:'Close ✕',
     settings_search:'Search settings', settings_advanced:'Advanced',
     addon_title:'Add-on in Home Assistant', sidebar_link:'Link in the Home Assistant sidebar',
@@ -80,7 +80,8 @@ const PANEL_I18N = {
     th_curtailment_loss:'Solar clipping, estimate',
   }
 };
-let lastReport = null, lastStatus = {}, panelOnline = true, chartDays = 2;
+let lastReport = null, lastStatus = {}, panelOnline = true;
+let chartDay = 0, chartDayRange = [0, 1];  // the day chart: 0 today, 1 tomorrow, <0 past
 let lastSetup = {checks: [], groups: []};
 let setupError = false;
 const basicSettings = new Set(['open_meteo_model','latitude','longitude','time_zone',
@@ -157,7 +158,7 @@ function resizeCharts() {
     if (!el.getClientRects().length) return;
     const chart = echarts.getInstanceByDom(el);
     if (!chart) return;
-    if (el.id === 'daychart0' || el.id === 'daychart1') {
+    if (el.id === 'daychart0') {
       const expanded = !!el.closest('#chart-dialog');
       const grid = dayChartGrid(el.clientHeight, el.clientWidth < 520, expanded);
       const previous = chart.getOption().grid;
@@ -174,10 +175,9 @@ function expandChart(button) {
   const dialog = document.getElementById('chart-dialog');
   if (dialog.open) return;
   const el = document.getElementById(button.dataset.expandChart);
-  const heading = el.id.startsWith('daychart')
-    ? document.getElementById('dayhead'+el.id.slice(-1))
-    : el.closest('.card').querySelector('h3');
-  document.getElementById('chart-dialog-title').textContent = heading.textContent;
+  document.getElementById('chart-dialog-title').textContent = el.id === 'daychart0'
+    ? document.getElementById('day-label').textContent+' · '+document.getElementById('dayhead0').textContent
+    : el.closest('.card').querySelector('h3').textContent;
   const placeholder = document.createComment('expanded chart');
   el.before(placeholder);
   expandedChart = {el, placeholder, button};
@@ -206,12 +206,11 @@ function selectTab(name, focus=false) {
   }
   resizeCharts();
 }
-function setChartDays(days) {
-  chartDays = days;
-  document.getElementById('tomorrow-chart').hidden = days === 1 || !document.getElementById('dayhead1').innerHTML;
-  document.getElementById('range-today').setAttribute('aria-pressed',String(days === 1));
-  document.getElementById('range-both').setAttribute('aria-pressed',String(days === 2));
-  resizeCharts();
+function stepDay(delta) {
+  const day = PanelState.clampDay(chartDay, delta, chartDayRange);
+  if (day === chartDay) return;
+  chartDay = day;
+  loadDayChart();
 }
 function captureEdits(selector) {
   return [...document.querySelectorAll(selector+'.changed')].map(el=>({

@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {summary} = require('../addon_emhass_shadow/app/panel_state.js');
+const {summary, clampDay, diffPct} = require('../addon_emhass_shadow/app/panel_state.js');
 const now = Date.parse('2026-11-25T12:00:00Z');
 const report = () => ({
   issue_utc: '2026-11-25T11:30:00Z', apply_mode: true, battery_now_pct: 60,
@@ -129,4 +129,18 @@ test('Home Assistant SOC strings are displayed while empty or unavailable states
     r.battery_now_pct = value;
     assert.equal(summary(r,status(),now).batteryPct,null);
   }
+});
+
+test('day arrows stay inside the days the server can show', () => {
+  assert.equal(clampDay(0, -1, [-5, 1]), -1);
+  assert.equal(clampDay(-5, -1, [-5, 1]), -5);
+  assert.equal(clampDay(1, 1, [-5, 1]), 1);
+  assert.equal(clampDay(0, 1, [0, 1]), 1);
+});
+test('a past day compares its actual with the forecast in signed percent', () => {
+  assert.equal(diffPct(10, 11.2), 12);
+  assert.equal(diffPct(10, 7.5), -25);
+  assert.equal(diffPct(0, 3), null);
+  assert.equal(diffPct(null, 3), null);
+  assert.equal(diffPct(10, null), null);
 });

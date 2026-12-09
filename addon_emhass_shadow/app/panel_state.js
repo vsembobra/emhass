@@ -42,7 +42,16 @@
       calibrationWindow: (r.data && r.data.calibration || {}).window_local || null,
     };
   }
-  const api = {summary};
+  // The day chart's arrows: one day per press, never past the server's range.
+  function clampDay(current, delta, range) {
+    return Math.max(range[0], Math.min(range[1], current + delta));
+  }
+  // A past day's actual against its forecast, in whole signed percent.
+  function diffPct(forecast, actual) {
+    const f = number(forecast), a = number(actual);
+    return f && a != null ? Math.round((a - f) / f * 100) : null;
+  }
+  const api = {summary, clampDay, diffPct};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
