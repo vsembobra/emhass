@@ -44,7 +44,13 @@ from emhass.load_quantiles import (
     LoadQuantileBundle,
     pinball_loss,
 )
-from emhass.pv_quantiles import TARGET_METHOD, PvArrays, PvGeometry, PvQuantileBundle
+from emhass.pv_quantiles import (
+    TARGET_METHOD,
+    PvArrays,
+    PvGeometry,
+    PvQuantileBundle,
+    clear_sky_power_kw,
+)
 
 DATA = Path(os.environ.get("EMHASS_SHADOW_DATA", "/data"))
 SHARE = Path(os.environ.get("EMHASS_SHADOW_SHARE", "/share/emhass_shadow"))
@@ -169,6 +175,19 @@ def _swap_in(tmp: Path, final: Path) -> None:
 
 RECENCY_HALF_LIFE_DAYS = 60.0  # a row this old weighs half as much as today's
 MIN_HOLDOUT_ROWS = 72
+
+# A bigger PV array: the clear-day level of measured over clear-sky power
+# steps up above anything the site gave before. Snow and thaw only return to
+# a level already seen; a smaller array is not looked for (snow, soiling and
+# outages look the same).
+ARRAY_WINDOW_DAYS = 30
+ARRAY_MIN_DAYS = 8  # days with a daylight envelope on each side of the step
+# History before a step: a site that starts in an overcast spell has a low
+# level only because no clear day was seen yet.
+ARRAY_HISTORY_DAYS = 60
+ARRAY_STEP_UP = 1.35  # new clear-day level over the month before
+ARRAY_ABOVE_HISTORY = 1.25  # and over the best month the site ever had
+ARRAY_LEVEL_QUANTILE = 0.85  # a window's clear-day level, robust to a few odd days
 EVAL_ISSUE_STEP = pd.Timedelta(hours=12)
 HOUR = pd.Timedelta(hours=1)
 # Panel settings this far from the PV model's own geometry retrain it on the
@@ -543,6 +562,60 @@ def pv_holdout_score(bundle, frame: pd.DataFrame) -> tuple[float | None, int]:
     return _pinball_mean(actual.to_numpy(dtype=float)[mask], predictions), int(mask.sum())
 
 
+def pv_array_grew(audit: pd.DataFrame, geometry, tz: str) -> pd.Timestamp | None:
+    """UTC start of the local day from which the panels clearly give more
+    than ever before (more panels on the roof), or None.
+
+    Each day's envelope is its highest hourly measured / clear-sky ratio
+    (hours with a high sun, measured as kept or throttled); a month's level
+    is a high quantile of those envelopes. The step is the first day whose
+    envelope beats every earlier level by ``ARRAY_ABOVE_HISTORY``, when the
+    month from it on is that far above history and ``ARRAY_STEP_UP`` above
+    the month before. After a step the search goes on a month later, so the
+    latest of several extensions wins. The first ``ARRAY_HISTORY_DAYS`` are
+    history only.
+    """
+    if audit.empty or "pv_measured_kw" not in audit or "pv_filter" not in audit:
+        return None
+    measured = pd.to_numeric(audit["pv_measured_kw"], errors="coerce")
+    clearsky = pd.Series(
+        clear_sky_power_kw(geometry, audit.index + pd.Timedelta(minutes=30)).to_numpy(),
+        index=audit.index,
+    )
+    usable = (
+        (clearsky >= 0.3 * clearsky.max())
+        & measured.notna()
+        & audit["pv_filter"].isin(["keep", "possible_curtailment"])
+    )
+    ratio = (measured / clearsky)[usable]
+    if ratio.empty:
+        return None
+    # Local calendar dates, never a floored local timestamp (DST).
+    envelope = ratio.groupby(pd.DatetimeIndex(ratio.index.tz_convert(tz).date)).max()
+    days = envelope.index
+    window = pd.Timedelta(days=ARRAY_WINDOW_DAYS)
+    level = envelope.rolling(window, min_periods=ARRAY_MIN_DAYS).quantile(ARRAY_LEVEL_QUANTILE)
+    found, resume = None, days[0] + pd.Timedelta(days=ARRAY_HISTORY_DAYS)
+    for day, value in envelope.items():
+        if day < resume:
+            continue
+        highest = level[days < day].max()
+        if not highest > 0 or value < ARRAY_ABOVE_HISTORY * highest:
+            continue
+        before = envelope[(days < day) & (days >= day - window)]
+        after = envelope[(days >= day) & (days < day + window)]
+        if len(before) < ARRAY_MIN_DAYS or len(after) < ARRAY_MIN_DAYS:
+            continue
+        new = after.quantile(ARRAY_LEVEL_QUANTILE)
+        if new >= ARRAY_STEP_UP * before.quantile(ARRAY_LEVEL_QUANTILE) and (
+            new >= ARRAY_ABOVE_HISTORY * highest
+        ):
+            found, resume = day, day + window
+    if found is None:
+        return None
+    return found.tz_localize(tz, nonexistent="shift_forward", ambiguous=False).tz_convert(UTC)
+
+
 def _retrain_pv(audit: pd.DataFrame, site: dict, weather: pd.DataFrame | None = None) -> dict:
     """Champion/challenger retrain of the PV model (see _retrain_load)."""
     final = weather_models.scoped(MODELS, weather_models.selected(site)) / pipeline.PV_MODEL
@@ -597,6 +670,17 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
     lower_bound = pd.Series(lower, index=frame.index)
     fit_frame = frame.copy()
     fit_frame["pv_measured_kw"] = np.where(lower, measured.to_numpy(), frame["pv_measured_kw"])
+    grew = pv_array_grew(audit, geometry, site.get("time_zone") or "UTC")
+    if grew is not None:
+        # More panels since then: older hours describe another array and
+        # would pull the forecast back to its size. A champion trained on
+        # them is not a fair champion (and, trained just now, would never
+        # meet a holdout): the rebuilt one wins, as after a panel change.
+        frame, fit_frame, lower_bound = frame.loc[grew:], fit_frame.loc[grew:], lower_bound.loc[grew:]
+        if champion is not None and (
+            champion.trained_from is None or pd.Timestamp(champion.trained_from) < grew
+        ):
+            champion = None
     weights = recency_weights(frame.index)
     start = _holdout_start(frame.index, champion.trained_until if champion else None)
     pre, holdout = frame.loc[: start - HOUR], frame.loc[start:]
@@ -604,6 +688,8 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
         "train_rows": int(frame["pv_measured_kw"].notna().sum()),
         "holdout_from": start.isoformat(),
     }
+    if grew is not None:
+        result["array_grew_from"] = grew.isoformat()
     if moved:
         result["geometry_changed"] = True
     if other_set:
