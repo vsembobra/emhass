@@ -327,6 +327,10 @@ Each hour receives quality flags:
   sits below P50. Dropping them hid the hours that came out sunnier than
   forecast and biased the model low, most in winter. A model trained the
   old way is rebuilt once at the next retrain, without the comparison.
+- **Sun position.** The solar model sees the sun's elevation and azimuth
+  in the middle of each hour, besides the hour of day, so it can learn the
+  hours a tree or a building shades the panels. A model saved before keeps
+  its own feature list and keeps working until a retrained one beats it.
 - **Hardware estimates from data** (weekly): battery capacity and
   efficiency from deep cycles, observed charge/discharge power, the hourly
   critical-load profile, and panel orientation. Orientation is considered

@@ -13,6 +13,8 @@ Approach:
   rows where the denominator is meaningful. Night and near-zero clear-sky
   rows are handled outside the model (prediction is exactly zero when the
   clear-sky denominator is below ``min_clearsky_kw``).
+  The sun's elevation and azimuth are features, so hours shaded by an
+  obstacle are learned; each bundle stores the feature list it was fitted on.
 * Predictions reconstruct physically bounded power: ratio clipped to
   ``[0, ratio_max]``, power clipped to ``[0, kWp]``, quantiles ordered.
 * As-of weather inputs (e.g. Open-Meteo ``*_previous_day1`` variables) must be
@@ -58,13 +60,16 @@ DEFAULT_LGB_PARAMS = {
     "verbose": -1,
 }
 
-DEFAULT_FEATURES = (
+# Bundles saved before the sun position was a feature carry no feature list.
+LEGACY_FEATURES = (
     "clearsky_kw",
     "poa_forecast_kw",
     "cloud_cover_pct",
     "temp_air_c",
     "hour_of_day",
 )
+# The sun position lets the model learn the hours an obstacle shades the array.
+DEFAULT_FEATURES = (*LEGACY_FEATURES, "sun_elevation_deg", "sun_azimuth_deg")
 
 
 def _lightgbm():
@@ -251,6 +256,7 @@ class PvQuantileBundle:
     lightgbm_version: str | None = None
     target_method: str | None = None
     lower_bound_rows: int = 0
+    features: tuple = DEFAULT_FEATURES
 
     def _features(self, frame: pd.DataFrame) -> pd.DataFrame:
         for column in ("pv_measured_kw", "poa_forecast_kw", "cloud_cover_pct", "temp_air_c"):
@@ -263,6 +269,11 @@ class PvQuantileBundle:
         features["cloud_cover_pct"] = pd.to_numeric(frame["cloud_cover_pct"], errors="coerce")
         features["temp_air_c"] = pd.to_numeric(frame["temp_air_c"], errors="coerce")
         features["hour_of_day"] = frame.index.hour
+        sun = pvlib.solarposition.get_solarposition(
+            frame.index, self.geometry.latitude, self.geometry.longitude
+        )
+        features["sun_elevation_deg"] = sun["apparent_elevation"].to_numpy()
+        features["sun_azimuth_deg"] = sun["azimuth"].to_numpy()
         return features, clearsky
 
     @classmethod
@@ -291,7 +302,7 @@ class PvQuantileBundle:
         lgb = _lightgbm()
         if frame.index.tz is None:
             raise ValueError("frame must be indexed by timezone-aware timestamps")
-        bundle = cls(geometry, ratio_max, min_clearsky_kw, boosters={})
+        bundle = cls(geometry, ratio_max, min_clearsky_kw, boosters={}, features=DEFAULT_FEATURES)
         features, clearsky = bundle._features(frame)
         target = pd.to_numeric(frame["pv_measured_kw"], errors="coerce")
         valid = (clearsky >= min_clearsky_kw) & target.notna() & (target >= 0)
@@ -308,7 +319,7 @@ class PvQuantileBundle:
             raise ValueError("at least 24 usable daylight rows are required")
         weights = _row_weights(sample_weight, frame.index, usable)
         merged = {**DEFAULT_LGB_PARAMS, **(params or {})}
-        x_train = features.loc[usable, list(DEFAULT_FEATURES)]
+        x_train = features.loc[usable, list(bundle.features)]
         for alpha in QUANTILES:
             booster = lgb.LGBMRegressor(alpha=alpha, **merged)
             booster.fit(x_train, ratio.to_numpy(), sample_weight=weights)
@@ -317,7 +328,7 @@ class PvQuantileBundle:
             bundle.target_method = TARGET_METHOD
         if bound_rows.any():
             rows = usable | bound_rows
-            x_rows = features.loc[rows, list(DEFAULT_FEATURES)]
+            x_rows = features.loc[rows, list(bundle.features)]
             observed = (target[rows] / clearsky[rows]).clip(0, ratio_max).to_numpy()
             is_bound = bound_rows[rows].to_numpy()
             row_weights = _row_weights(sample_weight, frame.index, rows)
@@ -338,7 +349,7 @@ class PvQuantileBundle:
     def predict(self, frame: pd.DataFrame) -> pd.DataFrame:
         """Predict bounded, ordered PV P10/P50/P90 in kW; exactly zero at night."""
         features, clearsky = self._features(frame)
-        x = features[list(DEFAULT_FEATURES)]
+        x = features[list(self.features)]
         out = pd.DataFrame(index=frame.index)
         for alpha, label in QUANTILE_LABELS.items():
             booster = self.boosters[alpha]
@@ -399,6 +410,7 @@ class PvQuantileBundle:
             "excluded_rows": self.excluded_rows,
             "target_method": self.target_method,
             "lower_bound_rows": self.lower_bound_rows,
+            "features": list(self.features),
             "calibration_offsets": self.calibration_offsets,
             "trained_from": self.trained_from,
             "trained_until": self.trained_until,
@@ -440,6 +452,7 @@ class PvQuantileBundle:
             lightgbm_version=metadata["lightgbm_version"],
             target_method=metadata.get("target_method"),
             lower_bound_rows=int(metadata.get("lower_bound_rows") or 0),
+            features=tuple(metadata.get("features") or LEGACY_FEATURES),
         )
         return bundle
 
