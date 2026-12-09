@@ -307,6 +307,13 @@ Each hour receives quality flags:
   four hours; replans in between keep the same measurement. Hours where the
   inverter throttled solar for lack of a sink are not measured, and the
   ratio is bounded to 0.2–1.5.
+- **Snow on the panels.** Open-Meteo snowfall onto a lying cover (≥ 1 cm)
+  closes the solar forecast to zero: every plan hour after a past snowfall,
+  from its hour on for a forecast one. It reopens after the first daylight
+  hour after the snowfall that produces at least half of the snow-free
+  forecast and at least 0.3 kW. Lying snow alone never closes it again; only
+  new snowfall does. Covered hours are marked `snow_cover` in the audit and
+  are excluded from training, calibration and the nowcast.
 - **Drift.** Bias above 25% or interval coverage below 60% over a week
   triggers retraining ahead of schedule.
 - **Retraining** (`retrain_interval_days`). A new model

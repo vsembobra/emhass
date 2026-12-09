@@ -485,11 +485,17 @@ NOWCAST_MIN_EXPECTED_KWH = 0.2  # below this dawn noise would decide the ratio
 NOWCAST_BOUNDS = (0.2, 1.5)
 
 
-def _forecast_before(log: list[dict], start: pd.Timestamp) -> float | None:
-    """PV P50 of the latest run issued before ``start`` began, before any nowcast.
+NOWCAST_FREE_KEYS = ("pv_p50_before_nowcast", "pv_p50_used")
 
-    Its self-corrected value when logged (raw P50 for entries older than the
-    self-correction log), so a new measurement never compounds an older one.
+
+def _forecast_before(
+    log: list[dict], start: pd.Timestamp, keys: tuple[str, ...] = NOWCAST_FREE_KEYS
+) -> float | None:
+    """PV P50 of the latest run issued before ``start`` began.
+
+    The first logged field of ``keys`` (by default the self-corrected value
+    before any nowcast, so a new measurement never compounds an older one),
+    else the raw P50 for entries older than those fields.
     """
     key = start.isoformat()
     best = None
@@ -503,11 +509,8 @@ def _forecast_before(log: list[dict], start: pd.Timestamp) -> float | None:
         return None
     entry = best[1]
     index = entry["starts_utc"].index(key)
-    values = (
-        entry.get("pv_p50_before_nowcast")
-        or entry.get("pv_p50_used")
-        or (entry.get("pv") or {}).get("p50")
-        or []
+    values = next((entry[key] for key in keys if entry.get(key)), None) or (
+        (entry.get("pv") or {}).get("p50") or []
     )
     return float(values[index]) if index < len(values) else None
 

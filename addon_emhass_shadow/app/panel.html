@@ -442,6 +442,9 @@ const I18N = {
     learn_drift: "Дрейф моделей", learn_drift_state: "переобучение раньше срока",
     learn_nowcast: "Солнце сейчас", learn_nowcast_val: "×{r} к прогнозу: {a} из {f} кВт·ч",
     learn_nowcast_state: "замер {time}, действует 4 ч с затуханием",
+    learn_snow: "Снег на панелях", learn_snow_covered: "прогноз солнца обнулён",
+    learn_snow_future: "ожидается с {time}, прогноз солнца с этого часа обнулён",
+    learn_snow_state: "до подтверждения выработкой",
     learn_battery: "Батарея", learn_battery_ok: "{kwh} кВт·ч, КПД цикла {eff}",
     learn_battery_cycles: "по {n} циклам", learn_battery_since: " с {date} (смена батареи)",
     learn_battery_change: "смена батареи {date} — копит циклы новой",
@@ -615,6 +618,9 @@ const I18N = {
     learn_drift: "Model drift", learn_drift_state: "retraining ahead of schedule",
     learn_nowcast: "Sun right now", learn_nowcast_val: "×{r} of the forecast: {a} of {f} kWh",
     learn_nowcast_state: "measured {time}, fades out over 4 h",
+    learn_snow: "Snow on the panels", learn_snow_covered: "solar forecast set to zero",
+    learn_snow_future: "expected from {time}, solar forecast zero from that hour",
+    learn_snow_state: "until production confirms clear panels",
     learn_battery: "Battery", learn_battery_ok: "{kwh} kWh, cycle efficiency {eff}",
     learn_battery_cycles: "from {n} cycles", learn_battery_since: " since {date} (battery change)",
     learn_battery_change: "battery changed {date} — collecting cycles of the new one",
@@ -1383,6 +1389,11 @@ function renderLearning(r) {
   if (nc) rows.push([t("learn_nowcast"),
     t("learn_nowcast_val", {r: nc.ratio.toFixed(2), a: nc.actual_kwh.toFixed(1), f: nc.forecast_kwh.toFixed(1)}),
     t("learn_nowcast_state", {time: new Date(nc.measured_utc).toLocaleTimeString(locale(), {hour: "2-digit", minute: "2-digit"})})]);
+  const sn = d.snow || {};
+  if (sn.covered) rows.push([t("learn_snow"), t("learn_snow_covered"), t("learn_snow_state")]);
+  else if (sn.closed_hours && sn.future_snowfall_utc) rows.push([t("learn_snow"),
+    t("learn_snow_future", {time: new Date(sn.future_snowfall_utc).toLocaleString(locale(), {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})}),
+    t("learn_snow_state")]);
   if (sl.drift && sl.drift.drift) rows.push([t("learn_drift"), esc(pick(sl.drift, "reasons").join(", ")), t("learn_drift_state")]);
   const hw = (d.hardware || {}).learned;
   if (hw) {

@@ -39,6 +39,7 @@ import options_meta
 import pandas as pd
 import policy
 import settings_lists
+import snow
 import tuner
 import weather_models
 
@@ -1304,7 +1305,7 @@ def archive_weather(site) -> tuple[pd.DataFrame, str, bool]:
     """
     variables = (
         "temperature_2m,shortwave_radiation,direct_normal_irradiance,"
-        "diffuse_radiation,cloud_cover"
+        "diffuse_radiation,cloud_cover,snowfall,snow_depth"
     )
     model = weather_models.selected(site)
     url = (
@@ -3276,6 +3277,24 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         weather, weather_name, weather_stale = archive_weather(site)
     except OSError:
         weather, weather_name, weather_stale = None, None, True
+    # Snow on the panels (see snow.py): the state follows the weather and the
+    # measured PV, and covered hours leave the PV targets before anything
+    # below learns from them. Never let it break the plan.
+    snow_state, snow_error = None, None
+    try:
+        snow_state = snow.update(
+            snow.load_state(DATA / snow.STATE_FILE),
+            weather,
+            audit,
+            learning.read_forecast_log(DATA / "forecast_log.jsonl"),
+            issue,
+        )
+        snow.save_state(DATA / snow.STATE_FILE, snow_state)
+        audit, marked = snow.mark_audit(audit, snow_state, issue)
+        if marked:
+            _write_audit(snow.mark_audit(_read_audit(), snow_state, issue)[0])
+    except Exception as exc:
+        snow_state, snow_error = None, _failure(exc)
     load_method = "model"
     load_fallback_reason = None
     # A model of another inverter set learned part of today's sums (after an
@@ -3368,6 +3387,15 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
     except Exception as exc:
         calibrations, drift = {}, {}
         self_learning_error = _failure(exc)
+
+    # Snow closes the PV forecast (all quantiles) from the covered hours on.
+    pv_p50_before_snow = list(pv_p50)
+    snow_closed = snow.closed_mask(snow_state, starts_plan)
+    if snow_closed.any():
+        pv_p10, pv_p50, pv_p90 = (
+            [0.0 if closed else float(v) for v, closed in zip(values, snow_closed, strict=True)]
+            for values in (pv_p10, pv_p50, pv_p90)
+        )
 
     # Nowcast: the latest clean daylight hours against their forecast steer
     # the next four hours (fading), measured at most once in four hours.
@@ -3548,6 +3576,9 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
                     # Self-corrected but before the nowcast: what the next
                     # nowcast is measured against, so it never compounds.
                     "pv_p50_before_nowcast": [round(float(v), 3) for v in pv_p50_before_nowcast],
+                    # Before the snow closure: what production is checked
+                    # against to reopen the forecast.
+                    "pv_p50_before_snow": [round(float(v), 3) for v in pv_p50_before_snow],
                     "pv_p10_used": [round(float(v), 3) for v in pv_p10],
                     "pv_p90_used": [round(float(v), 3) for v in pv_p90],
                     "load_p50_used": [
@@ -3844,6 +3875,14 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         if pv_day is not None
         else "• Солнце: прогноз недоступен (нет интернета и архива) — считаем худший случай 0 кВт·ч"
     )
+    snow_line = None
+    if snow.covered(snow_state):
+        snow_line = "• Снег на панелях: прогноз солнца обнулён, пока выработка не подтвердит, что они очистились"
+    elif snow_closed.any():
+        snow_line = (
+            f"• Ожидается снег с {pd.Timestamp(snow_state['future_snowfall_utc']).astimezone(tz):%d.%m %H:%M}: "
+            "прогноз солнца с этого часа обнулён"
+        )
     apply_mode = bool(opts.get("apply_mode", False))
     if apply_mode:
         head = f"План батареи на {issue.astimezone(tz):%d.%m}"
@@ -3859,6 +3898,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         *([outage_now_line(outage_now)] if outage_now else []),
         f"• Нагрузка 24 ч, кВт·ч: P50 {load_day['p50']} (P10 {load_day['p10']} … P90 {load_day['p90']})",
         pv_line,
+        *([snow_line] if snow_line else []),
         _reserve_line(regime, plan, margin_hours, hold_until, settings.cold_start_hours)
         + ("" if soh >= 0.999 else f", SoH батареи {soh:.0%}"),
         f"• Пол SOC плавающий: сейчас {recommended_floor:.0%}, "
@@ -4177,6 +4217,12 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
                 "drift": drift or None,
                 "pv_nowcast": pv_nowcast,
             },
+            "snow": dict(
+                snow_state or {},
+                covered=snow.covered(snow_state),
+                closed_hours=int(snow_closed.sum()),
+                error=snow_error,
+            ),
         },
         "weather_hour": weather_hour(weather, issue),
         "day_ahead_hour": _day_ahead_hour(issue),

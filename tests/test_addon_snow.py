@@ -1,0 +1,204 @@
+"""Snow on the panels closes the PV forecast until production confirms it is gone."""
+
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+ADDON = Path(__file__).resolve().parent.parent / "addon_emhass_shadow"
+sys.path.insert(0, str(ADDON / "src"))
+sys.path.insert(0, str(ADDON / "app"))
+
+import learning  # noqa: E402
+import snow  # noqa: E402
+
+NOW = datetime(2026, 12, 10, 12, 20, tzinfo=UTC)
+HOUR = pd.Timestamp(NOW).floor("h")
+
+
+def _h(offset: int) -> pd.Timestamp:
+    return HOUR + pd.Timedelta(hours=offset)
+
+
+def _weather(snowfall=None, depth_m=0.05):
+    """Open-Meteo frame: 48 h back, 48 h ahead; snowfall stamped at the hour's END."""
+    index = pd.date_range(_h(-48), _h(48), freq="h")
+    frame = pd.DataFrame({"snowfall": 0.0, "snow_depth": depth_m}, index=index)
+    for start, cm in (snowfall or {}).items():
+        frame.loc[start + pd.Timedelta(hours=1), "snowfall"] = cm
+    return frame
+
+
+def _audit(pv: dict, elevation=30.0, start=-30):
+    index = pd.date_range(_h(start), _h(-1), freq="h")
+    return pd.DataFrame(
+        {
+            "pv_measured_kw": [pv.get(i, 0.0) for i in index],
+            "pv_filter": "keep",
+            "solar_elevation_deg": elevation,
+        },
+        index=index,
+    )
+
+
+def _log(p50=2.0, extra=None):
+    issue = NOW - timedelta(hours=30)
+    starts = pd.date_range(pd.Timestamp(issue).floor("h"), periods=60, freq="h")
+    flat = np.full(60, p50)
+    entry = learning.log_entry(issue, starts, (flat, flat, flat), "model", (flat, flat, flat), "model")
+    entry.update(extra or {})
+    return [entry]
+
+
+def test_snowfall_on_a_lying_cover_is_an_event():
+    events = snow.snowfall_starts(_weather({_h(-5): 1.0}))
+    assert list(events) == [_h(-5)]
+
+
+def test_snow_that_melts_on_bare_ground_is_not_an_event():
+    assert snow.snowfall_starts(_weather({_h(-5): 1.0}, depth_m=0.0)).empty
+
+
+def test_a_weather_model_without_snow_data_never_closes():
+    weather = _weather().drop(columns=["snowfall", "snow_depth"])
+    state = snow.update({}, weather, _audit({}), _log(), NOW)
+    assert not snow.closed_mask(state, pd.date_range(HOUR, periods=4, freq="h")).any()
+
+
+def test_past_snow_without_production_closes_every_plan_hour():
+    state = snow.update({}, _weather({_h(-5): 1.0}), _audit({}), _log(), NOW)
+    assert snow.covered(state)
+    assert snow.closed_mask(state, pd.date_range(HOUR, periods=48, freq="h")).all()
+
+
+def test_production_after_the_snow_reopens_the_forecast():
+    # Half of the snow-free forecast (2 kW) two hours after the snowfall.
+    state = snow.update({}, _weather({_h(-5): 1.0}), _audit({_h(-3): 1.0}), _log(), NOW)
+    assert not snow.covered(state)
+    assert state["confirmed_utc"] == _h(-3).isoformat()
+    assert not snow.closed_mask(state, pd.date_range(HOUR, periods=48, freq="h")).any()
+
+
+def test_weak_production_does_not_reopen():
+    state = snow.update({}, _weather({_h(-5): 1.0}), _audit({_h(-3): 0.9}), _log(), NOW)
+    assert snow.covered(state)
+
+
+def test_production_is_judged_against_the_forecast_before_the_snow_closure():
+    # The logged plan was already closed (zero); the snow-free forecast is what counts.
+    log = _log(extra={"pv_p50_before_snow": [4.0] * 60, "pv_p50_used": [0.0] * 60})
+    state = snow.update({}, _weather({_h(-5): 1.0}), _audit({_h(-3): 1.5}), log, NOW)
+    assert snow.covered(state)
+
+
+def test_a_dull_day_reopens_on_the_absolute_minimum():
+    state = snow.update({}, _weather({_h(-5): 1.0}), _audit({_h(-3): 0.3}), _log(p50=0.2), NOW)
+    assert not snow.covered(state)
+
+
+def test_production_at_night_or_dawn_does_not_count():
+    state = snow.update(
+        {}, _weather({_h(-5): 1.0}), _audit({_h(-3): 3.0}, elevation=5.0), _log(), NOW
+    )
+    assert snow.covered(state)
+
+
+def test_production_before_or_during_the_snowfall_does_not_count():
+    state = snow.update(
+        {}, _weather({_h(-5): 1.0}), _audit({_h(-6): 3.0, _h(-5): 3.0}), _log(), NOW
+    )
+    assert snow.covered(state)
+
+
+def test_forecast_snowfall_closes_from_its_hour():
+    state = snow.update({}, _weather({_h(10): 1.0}), _audit({}), _log(), NOW)
+    assert not snow.covered(state)
+    mask = snow.closed_mask(state, pd.date_range(HOUR, periods=48, freq="h"))
+    assert not mask[:10].any() and mask[10:].all()
+
+
+def test_snow_falling_this_hour_closes_from_now():
+    state = snow.update({}, _weather({_h(0): 1.0}), _audit({}), _log(), NOW)
+    assert snow.closed_mask(state, pd.date_range(HOUR, periods=3, freq="h")).all()
+
+
+def test_the_closure_outlives_the_weather_window():
+    # The snowfall left the 48 h weather window; the stored state remembers it.
+    state = {"last_snowfall_utc": _h(-60).isoformat(), "confirmed_utc": None}
+    state = snow.update(state, _weather(), _audit({}), _log(), NOW)
+    assert snow.covered(state)
+
+
+def test_lying_snow_alone_does_not_close_again_after_confirmation():
+    state = {"last_snowfall_utc": _h(-60).isoformat(), "confirmed_utc": _h(-40).isoformat()}
+    state = snow.update(state, _weather(depth_m=0.3), _audit({}), _log(), NOW)
+    assert not snow.covered(state)
+
+
+def test_new_snowfall_after_confirmation_closes_again():
+    state = {"last_snowfall_utc": _h(-60).isoformat(), "confirmed_utc": _h(-40).isoformat()}
+    state = snow.update(state, _weather({_h(-4): 2.0}), _audit({}), _log(), NOW)
+    assert snow.covered(state)
+    assert state["last_snowfall_utc"] == _h(-4).isoformat()
+
+
+def test_covered_hours_run_from_the_snowfall_to_the_confirmation():
+    index = pd.date_range(_h(-8), _h(-1), freq="h")
+    open_state = {"last_snowfall_utc": _h(-5).isoformat(), "confirmed_utc": None}
+    assert list(index[snow.covered_hours(open_state, index, NOW)]) == list(
+        pd.date_range(_h(-5), _h(-1), freq="h")
+    )
+    closed_state = {"last_snowfall_utc": _h(-5).isoformat(), "confirmed_utc": _h(-2).isoformat()}
+    assert list(index[snow.covered_hours(closed_state, index, NOW)]) == [_h(-5), _h(-4), _h(-3)]
+
+
+def test_marking_takes_covered_daylight_hours_out_of_pv_training():
+    audit = _audit({}, start=-8)
+    audit["pv_filter"] = ["keep", "keep", "keep", "possible_curtailment", "grid_quality",
+                          "keep", "keep", "keep"]
+    audit.loc[_h(-1), "solar_elevation_deg"] = 5.0
+    audit.loc[_h(-1), "pv_filter"] = "outside_daylight"
+    state = {"last_snowfall_utc": _h(-5).isoformat(), "confirmed_utc": _h(-2).isoformat()}
+    marked, changed = snow.mark_audit(audit, state, NOW)
+    assert changed == 2  # the -4 grid_quality hour and the -3 keep hour; -5 is curtailed
+    assert marked.loc[_h(-4), "pv_filter"] == "snow_cover"
+    assert marked.loc[_h(-3), "pv_filter"] == "snow_cover"
+    assert marked.loc[_h(-5), "pv_filter"] == "possible_curtailment"
+    assert marked.loc[_h(-2), "pv_filter"] == "keep"
+    assert not learning.pv_target_mask(marked)[[_h(-4), _h(-3)]].any()
+    assert snow.mark_audit(marked, state, NOW)[1] == 0  # idempotent
+
+
+# -- the planning run ---------------------------------------------------------
+
+import pipeline  # noqa: E402
+
+from tests.test_addon_pipeline_run import fake_site  # noqa: E402, F401
+
+
+def test_a_run_under_fresh_snow_plans_without_sun(fake_site, monkeypatch):  # noqa: F811
+    clear_sky = pipeline.archive_weather
+
+    def snowy(site):
+        weather, name, stale = clear_sky(site)
+        weather = weather.assign(snow_depth=0.2, snowfall=0.0)
+        weather.iloc[40, weather.columns.get_loc("snowfall")] = 2.0  # eight hours ago
+        return weather, name, stale
+
+    monkeypatch.setattr(pipeline, "archive_weather", snowy)
+    report = pipeline.run()
+    assert report["data"]["snow"]["covered"] is True
+    assert report["data"]["snow"]["closed_hours"] == pipeline.PLAN_HOURS
+    assert max(report["hourly"]["pv_p50_kw"]) == 0.0
+    assert "Снег на панелях" in report["notification"]
+    [entry] = learning.read_forecast_log(fake_site["data"] / "forecast_log.jsonl")
+    assert max(entry["pv_p50_before_snow"]) > 0.0  # the snow-free forecast, for the reopening
+
+
+def test_a_run_without_snow_data_is_unchanged(fake_site):  # noqa: F811
+    report = pipeline.run()
+    assert report["data"]["snow"]["covered"] is False
+    assert report["data"]["snow"]["closed_hours"] == 0
+    assert max(report["hourly"]["pv_p50_kw"]) > 0.0
