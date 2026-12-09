@@ -8,6 +8,7 @@ import zlib
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 import charts
@@ -474,8 +475,13 @@ class Handler(BaseHTTPRequestHandler):
                     continue
             self._json(200, items)
         elif path.endswith("/api/day_charts") or path == "/api/day_charts":
+            query = parse_qs(urlsplit(self.path).query)
             try:
-                self._json(200, charts.day_charts(latest_report()))
+                day = int((query.get("day") or ["0"])[0])
+            except ValueError:
+                day = 0  # a garbage offset shows today
+            try:
+                self._json(200, charts.day_charts(latest_report(), day=day))
             except Exception:
                 self._json(200, {"days": [], "error": traceback.format_exc(limit=3)})
         elif path.endswith("/api/daily") or path == "/api/daily":

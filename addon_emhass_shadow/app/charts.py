@@ -1,12 +1,18 @@
-"""Today's and tomorrow's solar forecast against what the panels gave, with
-the battery plan — the data behind the panel's two day charts.
+"""One day's solar forecast against what the panels gave, with the battery
+plan — the data behind the panel's day chart, which steps from the oldest
+logged forecast up to tomorrow.
 
-Per local hour: the PV forecast the plan used for that hour (the latest run
-issued before it started; for future hours the latest run), the measured
+Today and tomorrow, per local hour: the PV forecast the plan used for that
+hour (the latest run issued before it started; for future hours the latest
+run), the measured
 hourly mean, whether a full battery throttled the panels (then the measured
 value is not a forecast miss), and the battery SOC — measured up to now,
 planned by the optimizer from the current hour on. The current hour shows
 the live PV power and SOC.
+
+A past day shows what was expected of it the evening before: the last
+forecast issued before its midnight and the plan archived that evening,
+against the measured values.
 """
 
 from __future__ import annotations
@@ -21,12 +27,22 @@ import optimize
 import pandas as pd
 import pipeline
 
+MAX_DAY = 1  # the forecast and the plan reach 48 h ahead: tomorrow at most
+DAY_LABELS = {-1: ("Вчера", "Yesterday"), 0: ("Сегодня", "Today"), 1: ("Завтра", "Tomorrow")}
 
-def _forecast(entries: list[dict], hour: pd.Timestamp, source: str = "pv") -> dict | None:
-    """P10/P50/P90 of the latest run issued before ``hour`` that covers it."""
+
+def _forecast(
+    entries: list[dict], hour: pd.Timestamp, source: str = "pv", before: pd.Timestamp | None = None
+) -> dict | None:
+    """P10/P50/P90 of the latest run issued before ``hour`` that covers it.
+
+    With ``before``, the latest run issued strictly before that instant
+    instead (a past day's forecast from the evening before).
+    """
     key = hour.isoformat()
     for entry in reversed(entries):  # the log is in issue order
-        if pd.Timestamp(entry["issue_utc"]) > hour:
+        issue = pd.Timestamp(entry["issue_utc"])
+        if (issue > hour) if before is None else (issue >= before):
             continue
         starts = entry.get("starts_utc") or []
         if key not in starts:
@@ -135,7 +151,19 @@ def _live(opts: dict) -> tuple[float | None, float | None]:
     return pipeline.sum_parts(parts), read(ent["soc"], 1.0)
 
 
-def day_charts(report: dict | None, now: datetime | None = None, live: bool = True) -> dict:
+def _min_day(entries: list[dict], today: pd.Timestamp, tz: ZoneInfo) -> int:
+    """Offset of the first day with a forecast issued the evening before."""
+    if not entries:
+        return 0
+    first = pd.Timestamp(entries[0]["issue_utc"]).tz_convert(tz).date()
+    return min(0, (first - today.date()).days + 1)
+
+
+def day_charts(
+    report: dict | None, now: datetime | None = None, live: bool = True, day: int = 0
+) -> dict:
+    """One local day: ``day`` 0 is today, 1 tomorrow, -1 yesterday; clamped
+    to the days the forecast log can show."""
     opts = pipeline.options()
     tz = ZoneInfo(opts.get("time_zone", "UTC"))
     now = now or datetime.now(UTC)
@@ -153,94 +181,115 @@ def day_charts(report: dict | None, now: datetime | None = None, live: bool = Tr
         if "pv_filter" in audit
         else pd.Series(dtype=bool)
     )
-    # The latest plan covers only the hours since its issue; earlier hours of
-    # the day get their plan from the archived reports of previous runs.
-    reports = [report] if report else []
+    today = pd.Timestamp(now).tz_convert(tz).normalize()
+    min_day = _min_day(entries, today, tz)
+    day = max(min_day, min(MAX_DAY, int(day)))
+    start = today + pd.DateOffset(days=day)
+    past_day = day < 0
     try:
-        for path in data_store.json_paths(pipeline.DATA / "shadow_reports")[-3:]:
-            try:
-                reports.append(data_store.read_json(path))
-            except (OSError, json.JSONDecodeError):
-                continue
+        archived = data_store.json_paths(pipeline.DATA / "shadow_reports")
     except OSError:
-        pass
+        archived = []
+    if past_day:
+        # The plan archived the evening before: the last run of that day.
+        evening = f"{start - pd.DateOffset(days=1):%Y-%m-%d}"
+        reports, archived = [], [p for p in archived if p.stem == evening]
+    else:
+        # The latest plan covers only the hours since its issue; earlier hours
+        # of the day get their plan from the archived reports of previous runs.
+        reports, archived = ([report] if report else []), archived[-3:]
+    for path in archived:
+        try:
+            reports.append(data_store.read_json(path))
+        except (OSError, json.JSONDecodeError):
+            continue
+    before = start.tz_convert(UTC) if past_day else None
     plan = _soc_plan(reports)
     floor_plan = _floor_plan(reports)
     grid_plan = _grid_plan(reports)
     cheap_windows = optimize._cheap_windows(opts) if opts.get("tariff_enabled", False) else []
-    live_pv, live_soc = _live(opts) if live else (None, None)
+    live_pv, live_soc = _live(opts) if live and day == 0 else (None, None)
 
     def number(row, column) -> float | None:
         if row is None or column not in row or pd.isna(row[column]):
             return None
         return float(row[column])
 
-    days = []
-    today = pd.Timestamp(now).tz_convert(tz).normalize()
-    for offset, label, label_en in ((0, "Сегодня", "Today"), (1, "Завтра", "Tomorrow")):
-        start = today + pd.Timedelta(days=offset)
-        local = pd.date_range(start, start + pd.Timedelta(days=1), freq="h", inclusive="left")
-        hours = []
-        for stamp in local.tz_convert(UTC):
-            key = stamp.isoformat()
-            row = audit.loc[stamp] if stamp in audit.index else None
-            actual = number(row, "pv_measured_kw")
-            soc = number(row, "soc_mean")
-            grid_actual = number(row, "grid_power_kw_raw_sign")
-            outage = row is not None and (
-                row.get("raw_grid_status") == "outage"
-                or row.get("grid_quality") in ("recorded_outage", "low_grid_voltage")
-            )
-            wall = stamp.tz_convert(tz)
-            cheap = bool(cheap_windows) and optimize._is_cheap_minute(
-                wall.hour * 60 + wall.minute, cheap_windows
-            )
-            is_current = stamp == current
-            if is_current:
-                actual = live_pv if live_pv is not None else actual
-                soc = live_soc / 100.0 if live_soc is not None else soc
-            hours.append(
-                {
-                    "start_utc": key,
-                    "label": stamp.tz_convert(tz).strftime("%H"),
-                    "forecast": _forecast(entries, stamp),
-                    "actual_kw": None if actual is None else round(actual, 3),
-                    "load_actual_kw": number(row, "load_kw"),
-                    "load_forecast_kw": (_forecast(entries, stamp, "load") or {}).get("p50"),
-                    "throttled": bool(stamp in throttled.index and throttled.loc[stamp]),
-                    "soc_pct": None if soc is None else round(soc * 100, 1),
-                    "soc_plan_pct": plan.get(key),
-                    "floor_plan_pct": floor_plan.get(key),
-                    "grid_actual_kw": None if grid_actual is None else round(grid_actual, 3),
-                    "grid_plan_kw": grid_plan.get(key),
-                    "cheap": cheap,
-                    "outage": bool(outage),
-                    "past": stamp < current,
-                    "current": is_current,
-                }
-            )
-        p50 = [h["forecast"]["p50"] for h in hours if h["forecast"]]
-        done = [h["actual_kw"] for h in hours if h["past"] and h["actual_kw"] is not None]
-        ahead = sum(
-            h["forecast"]["p50"] * (1 - now.minute / 60 if h["current"] else 1.0)
-            for h in hours
-            if h["forecast"] and not h["past"]
+    label, label_en = DAY_LABELS.get(day, ("", ""))
+    local = pd.date_range(start, start + pd.DateOffset(days=1), freq="h", inclusive="left")
+    hours = []
+    for stamp in local.tz_convert(UTC):
+        key = stamp.isoformat()
+        row = audit.loc[stamp] if stamp in audit.index else None
+        actual = number(row, "pv_measured_kw")
+        soc = number(row, "soc_mean")
+        grid_actual = number(row, "grid_power_kw_raw_sign")
+        outage = row is not None and (
+            row.get("raw_grid_status") == "outage"
+            or row.get("grid_quality") in ("recorded_outage", "low_grid_voltage")
         )
-        days.append(
+        wall = stamp.tz_convert(tz)
+        cheap = bool(cheap_windows) and optimize._is_cheap_minute(
+            wall.hour * 60 + wall.minute, cheap_windows
+        )
+        is_current = stamp == current
+        if is_current:
+            actual = live_pv if live_pv is not None else actual
+            soc = live_soc / 100.0 if live_soc is not None else soc
+        hours.append(
             {
-                "label": label,
-                "label_en": label_en,
-                "date": start.strftime("%d.%m"),
-                "hours": hours,
-                "forecast_kwh": round(sum(p50), 1) if p50 else None,
-                "actual_kwh": round(sum(done), 1) if done else None,
-                "ahead_kwh": round(ahead, 1),
+                "start_utc": key,
+                "label": stamp.tz_convert(tz).strftime("%H"),
+                "forecast": _forecast(entries, stamp, before=before),
+                "actual_kw": None if actual is None else round(actual, 3),
+                "load_actual_kw": number(row, "load_kw"),
+                "load_forecast_kw": (_forecast(entries, stamp, "load", before) or {}).get("p50"),
+                "throttled": bool(stamp in throttled.index and throttled.loc[stamp]),
+                "soc_pct": None if soc is None else round(soc * 100, 1),
+                "soc_plan_pct": plan.get(key),
+                "floor_plan_pct": floor_plan.get(key),
+                "grid_actual_kw": None if grid_actual is None else round(grid_actual, 3),
+                "grid_plan_kw": grid_plan.get(key),
+                "cheap": cheap,
+                "outage": bool(outage),
+                "past": stamp < current,
+                "current": is_current,
             }
         )
+    p50 = [h["forecast"]["p50"] for h in hours if h["forecast"]]
+    done = [h["actual_kw"] for h in hours if h["past"] and h["actual_kw"] is not None]
+    ahead = sum(
+        h["forecast"]["p50"] * (1 - now.minute / 60 if h["current"] else 1.0)
+        for h in hours
+        if h["forecast"] and not h["past"]
+    )
+    days = [
+        {
+            "label": label,
+            "label_en": label_en,
+            "date": start.strftime("%d.%m"),
+            "date_iso": start.strftime("%Y-%m-%d"),
+            "hours": hours,
+            "forecast_kwh": round(sum(p50), 1) if p50 else None,
+            "actual_kwh": round(sum(done), 1) if done else None,
+            "ahead_kwh": round(ahead, 1),
+        }
+    ]
+    if plan:
+        note = note_en = None
+    elif past_day:
+        note = "нет плана предыдущего вечера — линии плана пустые"
+        note_en = "no plan from the evening before — plan lines are empty"
+    else:
+        note = "нет плана оптимизатора — линия SOC только по факту"
+        note_en = "no optimizer plan — the SOC line is actuals only"
     return {
         "now_utc": now.isoformat(),
         "now_fraction": round(now.minute / 60, 3),
-        "plan_note": None if plan else "нет плана оптимизатора — линия SOC только по факту",
-        "plan_note_en": None if plan else "no optimizer plan — the SOC line is actuals only",
+        "plan_note": note,
+        "plan_note_en": note_en,
+        "day": day,
+        "min_day": min_day,
+        "max_day": MAX_DAY,
         "days": days,
     }

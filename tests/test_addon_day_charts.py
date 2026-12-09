@@ -2,7 +2,7 @@
 
 import json
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -47,6 +47,7 @@ def site(tmp_path, monkeypatch):
     ]
     (tmp_path / "hourly_audit.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
     log = [
+        _entry(pd.Timestamp("2026-11-20 20:00", tz="UTC"), 2.0),
         _entry(pd.Timestamp("2026-11-21 00:00", tz="UTC"), 1.0),
         _entry(pd.Timestamp("2026-11-21 10:00", tz="UTC"), 3.0),
     ]
@@ -60,7 +61,9 @@ def site(tmp_path, monkeypatch):
 
 def test_today_shows_the_forecast_in_effect_and_the_measurements(site):
     data = charts.day_charts(site, now=NOW, live=False)
-    today, tomorrow = data["days"]
+    assert len(data["days"]) == 1
+    today = data["days"][0]
+    tomorrow = charts.day_charts(site, now=NOW, live=False, day=1)["days"][0]
     assert (today["label"], tomorrow["label"]) == ("Сегодня", "Завтра")
     hours = today["hours"]
     assert len(hours) == 24 and hours[12]["current"] and hours[11]["past"]
@@ -79,7 +82,7 @@ def test_today_shows_the_forecast_in_effect_and_the_measurements(site):
 
 
 def test_tomorrow_is_forecast_and_plan_only(site):
-    tomorrow = charts.day_charts(site, now=NOW, live=False)["days"][1]
+    tomorrow = charts.day_charts(site, now=NOW, live=False, day=1)["days"][0]
     assert all(h["actual_kw"] is None for h in tomorrow["hours"])
     assert tomorrow["hours"][0]["forecast"]["p50"] == 3.0
     assert tomorrow["hours"][0]["soc_plan_pct"] == 80.0
@@ -91,7 +94,7 @@ def test_consumption_is_aligned_with_solar_without_fabricating_measurements(site
     rows = [json.loads(line) for line in path.read_text().splitlines()]
     rows[9]["load_kw"] = 1.7
     path.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
-    days = charts.day_charts(site, now=NOW, live=False)["days"]
+    days = [charts.day_charts(site, now=NOW, live=False, day=d)["days"][0] for d in (0, 1)]
     assert days[0]["hours"][9]["load_actual_kw"] == 1.7
     assert days[0]["hours"][8]["load_actual_kw"] is None
     assert days[0]["hours"][9]["load_forecast_kw"] == 0.5
@@ -174,8 +177,8 @@ def site_tariff(tmp_path, monkeypatch):
 
 
 def test_tariff_outage_and_plan_layers_reach_the_hours(site_tariff):
-    data = charts.day_charts(site_tariff, now=NOW, live=False)
-    today, tomorrow = data["days"]
+    today = charts.day_charts(site_tariff, now=NOW, live=False)["days"][0]
+    tomorrow = charts.day_charts(site_tariff, now=NOW, live=False, day=1)["days"][0]
     hours = today["hours"]
     # Cheap window 23:00-07:00 wraps midnight: early hours cheap, noon not.
     assert hours[2]["cheap"] and hours[6]["cheap"]
@@ -189,3 +192,95 @@ def test_tariff_outage_and_plan_layers_reach_the_hours(site_tariff):
     # Measured grid import reaches the past hours.
     assert hours[3]["grid_actual_kw"] == 0.8
     assert hours[12]["grid_actual_kw"] is None  # future
+
+
+LATE = NOW + timedelta(days=1)  # 2026-11-21 is then yesterday
+
+
+def _archive(tmp_path, date, issue, soc):
+    archive = tmp_path / "shadow_reports"
+    archive.mkdir(exist_ok=True)
+    report = {"issue_utc": issue, "advisory": {"optimizer": {"soc_opt": [soc] * 48}}}
+    (archive / f"{date}.json").write_text(json.dumps(report))
+
+
+def test_past_day_uses_the_forecast_issued_before_its_midnight(site):
+    day = charts.day_charts(site, now=LATE, live=False, day=-1)["days"][0]
+    assert (day["label"], day["label_en"], day["date_iso"]) == ("Вчера", "Yesterday", "2026-11-21")
+    assert all(h["past"] and not h["current"] for h in day["hours"])
+    # The 20:00 run of the evening before, not the 00:00 or 10:00 runs.
+    assert {h["forecast"]["p50"] for h in day["hours"]} == {2.0}
+    assert {h["load_forecast_kw"] for h in day["hours"]} == {0.5}
+    assert day["hours"][9]["actual_kw"] == 1.0
+    assert day["forecast_kwh"] == pytest.approx(2.0 * 24)
+    assert day["actual_kwh"] == 13.0
+
+
+def test_past_day_plan_comes_from_the_evening_before(site, tmp_path):
+    _archive(tmp_path, "2026-11-20", "2026-11-20T21:00:00+00:00", 0.4)
+    _archive(tmp_path, "2026-11-21", "2026-11-21T22:00:00+00:00", 0.9)
+    data = charts.day_charts(site, now=LATE, live=False, day=-1)
+    assert {h["soc_plan_pct"] for h in data["days"][0]["hours"]} == {40.0}
+    assert data["plan_note"] is None
+
+
+def test_past_day_without_evening_report_says_so(site, tmp_path):
+    _archive(tmp_path, "2026-11-21", "2026-11-21T22:00:00+00:00", 0.9)
+    data = charts.day_charts(site, now=LATE, live=False, day=-1)
+    assert all(h["soc_plan_pct"] is None for h in data["days"][0]["hours"])
+    assert data["plan_note"] and data["plan_note_en"]
+
+
+def test_day_offset_is_clamped(site):
+    # The oldest forecast was issued 2026-11-20: 2026-11-21 is the first
+    # day with a forecast from the evening before.
+    assert charts.day_charts(site, now=NOW, live=False)["min_day"] == 0
+    assert charts.day_charts(site, now=LATE, live=False, day=-999)["day"] == -1
+    assert charts.day_charts(site, now=LATE, live=False, day=5)["day"] == 1
+    data = charts.day_charts(site, now=LATE, live=False)
+    assert (data["day"], data["min_day"], data["max_day"]) == (0, -1, 1)
+
+
+def test_empty_log_allows_only_today_and_tomorrow(site, tmp_path):
+    (tmp_path / "forecast_log.jsonl").write_text("")
+    data = charts.day_charts(site, now=LATE, live=False, day=-1)
+    assert (data["day"], data["min_day"]) == (0, 0)
+
+
+def test_past_day_across_dst_keeps_local_midnights(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, "DATA", tmp_path)
+    (tmp_path / "options.json").write_text(json.dumps({"time_zone": "Europe/Berlin"}))
+    entry = _entry(pd.Timestamp("2026-10-24 18:00", tz="UTC"), 1.0)  # 20:00 local
+    (tmp_path / "forecast_log.jsonl").write_text(json.dumps(entry) + "\n")
+    now = datetime(2026, 10, 27, 10, 0, tzinfo=UTC)
+    data = charts.day_charts(None, now=now, live=False, day=-2)
+    day = data["days"][0]
+    assert (data["day"], day["date_iso"]) == (-2, "2026-10-25")  # clocks go back
+    assert len(day["hours"]) == 25
+    assert day["hours"][0]["label"] == "00" and day["hours"][-1]["label"] == "23"
+    assert day["hours"][0]["start_utc"] == "2026-10-24T22:00:00+00:00"
+
+
+@pytest.mark.parametrize(("query", "expected"), [("?day=-3", -3), ("?day=abc", 0), ("", 0)])
+def test_api_passes_the_day_offset(monkeypatch, query, expected):
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    import main
+
+    seen = []
+    monkeypatch.setattr(main, "latest_report", lambda: None)
+    monkeypatch.setattr(
+        main.charts, "day_charts", lambda report, day=0: seen.append(day) or {"days": []}
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), main.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/api/day_charts{query}"
+        with urllib.request.urlopen(url, timeout=10) as response:
+            assert response.status == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert seen == [expected]
