@@ -242,7 +242,8 @@ def test_missing_weather_models_do_not_calibrate_against_other_sources(fake_site
     report = pipeline.run()
     learned = report["data"]["self_learning"]
     assert learned["load"]["pairs"] == 0
-    assert learned["pv"]["pairs"] == 0
+    assert "pv" not in learned  # PV has no daily correction
+    assert learned["drift"]["pv"]["pairs"] == 0
     assert not learned["drift"]["drift"]
 
 

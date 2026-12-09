@@ -57,7 +57,7 @@ The selected model appears in `data.weather_model` in the JSON report.
 ```
 HA history ──► hourly audit + outage log
 weather (Open-Meteo) ──► 48-hour load and solar P10/P50/P90 forecasts
-                         └─ daily correction using errors from the last 2 weeks
+                         └─ daily load correction using errors from the last 2 weeks
 outage log ──► outage series or quiet period ──► outage reserve (SOC floor)
 P50 forecasts + tariff + reserve ──► 48-hour MILP battery plan
 plan + priority scenario ──► night target: enough energy until the following night
@@ -295,11 +295,12 @@ Each hour receives quality flags:
 
 ### 3. Self-learning
 
-- **Daily correction.** Every forecast is logged. Forecast–actual pairs
-  from the last two weeks are used to shift load P50 by hour of day, scale
-  solar P50, and adjust the P10–P90 interval to achieve about 80% coverage.
-  The correction is tied to the model version and starts accumulating
-  again after a model update.
+- **Daily load correction.** Every forecast is logged. Forecast–actual
+  pairs from the last two weeks are used to shift load P50 by hour of day
+  and adjust its P10–P90 interval to achieve about 80% coverage. The
+  correction is tied to the model version and starts accumulating again
+  after a model update. Solar has no such correction: on live data it made
+  the solar forecast worse.
 - **Solar right now (nowcast).** The latest two complete daylight hours
   are compared with what was forecast for them, and the ratio scales the
   solar forecast for the next four hours, fading linearly to no correction.
@@ -434,7 +435,7 @@ trigger automations, such as switching off a water heater or space heater.
 
 A MILP optimizer (EMHASS, CVXPY + HiGHS) plans 48 hours ahead in hourly steps:
 
-- Load and solar use P50 with the daily correction. Excess solar is
+- Load and solar use P50 (load with the daily correction). Excess solar is
   curtailed because grid export is disabled.
 - The plan uses `tariff_cheap_price` during `tariff_cheap_windows` and
   `tariff_normal_price` otherwise. Without a tariff, it uses a single price.

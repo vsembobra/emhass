@@ -436,11 +436,11 @@ const I18N = {
     learn_autotune_off: "выключена (только совет)", learn_autotune: "автонастройка: {v}",
     calib_window: " · калибровка BMS: заряд до 100% в {v}",
     calib_next: " · калибровка BMS: полный заряд {d} дн. назад, следующая через {left} дн.",
-    learn_row_load: "Прогноз нагрузки", learn_row_pv: "Прогноз солнца",
+    learn_row_load: "Прогноз нагрузки",
     learn_shift_load: "сдвиг {v} кВт·ч/сутки", learn_corridor: ", коридор ×{lo}/×{hi}",
     learn_collecting: "копит данные ({n} пар)", learn_coverage: "охват P10–P90 {a} → {b}",
     learn_drift: "Дрейф моделей", learn_drift_state: "переобучение раньше срока",
-    learn_stage_calibration: "Проверка: дневная поправка солнца", learn_stage_snow: "Проверка: снег на панелях",
+    learn_stage_snow: "Проверка: снег на панелях",
     learn_stage_nowcast: "Проверка: солнце сейчас",
     learn_check_collecting: "копит данные ({h} ч)", learn_check_change: "ошибка {v} за {d} сут",
     learn_check_on: "включена", learn_check_off: "выключена: ухудшала прогноз",
@@ -621,11 +621,11 @@ const I18N = {
     learn_autotune_off: "off (advice only)", learn_autotune: "autotune: {v}",
     calib_window: " · BMS calibration: charge to 100% at {v}",
     calib_next: " · BMS calibration: last full charge {d} d. ago, next in {left} d.",
-    learn_row_load: "Load forecast", learn_row_pv: "Solar forecast",
+    learn_row_load: "Load forecast",
     learn_shift_load: "shift {v} kWh/day", learn_corridor: ", corridor ×{lo}/×{hi}",
     learn_collecting: "collecting data ({n} pairs)", learn_coverage: "P10–P90 coverage {a} → {b}",
     learn_drift: "Model drift", learn_drift_state: "retraining ahead of schedule",
-    learn_stage_calibration: "Check: daily PV correction", learn_stage_snow: "Check: snow on the panels",
+    learn_stage_snow: "Check: snow on the panels",
     learn_stage_nowcast: "Check: solar nowcast",
     learn_check_collecting: "collecting data ({h} h)", learn_check_change: "error {v} over {d} days",
     learn_check_on: "on", learn_check_off: "off: it worsened the forecast",
@@ -1392,13 +1392,10 @@ function renderLearning(r) {
   const d = r.data || {}, a = r.advisory || {};
   const rows = [];
   const sl = d.self_learning || {};
-  for (const [key, labelKey] of [["load", "learn_row_load"], ["pv", "learn_row_pv"]]) {
-    const c = sl[key];
-    if (!c) continue;
-    const shift = key === "load"
-      ? t("learn_shift_load", {v: c.hourly.reduce((x, y) => x + y, 0).toFixed(1)})
-      : "×" + (c.hourly.filter(f => Math.abs(f - 1) > 1e-9).reduce((x, y, _, arr) => x + y / arr.length, 0) || 1).toFixed(2);
-    rows.push([t(labelKey), c.active
+  const c = sl.load;
+  if (c) {
+    const shift = t("learn_shift_load", {v: c.hourly.reduce((x, y) => x + y, 0).toFixed(1)});
+    rows.push([t("learn_row_load"), c.active
       ? shift + t("learn_corridor", {lo: c.scale_lo.toFixed(2), hi: c.scale_hi.toFixed(2)})
       : t("learn_collecting", {n: c.pairs}),
       c.active ? t("learn_coverage", {a: share(c.coverage_raw), b: share(c.coverage_calibrated)}) : "—"]);

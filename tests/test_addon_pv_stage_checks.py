@@ -100,9 +100,9 @@ def test_switching_back_needs_a_clear_gain_and_switching_off_a_clear_loss():
 
 
 def test_a_stage_is_compared_with_the_forecast_it_actually_received():
-    # The calibration was off: the nowcast's input is the raw band, not the
-    # calibration's unused candidate.
-    log = [_run(day, [("calibration", False, 2.0), ("nowcast", True, 0.5)]) for day in range(1, 6)]
+    # The snow closure was off: the nowcast's input is the raw band, not the
+    # closure's unused candidate.
+    log = [_run(day, [("snow", False, 2.0), ("nowcast", True, 0.5)]) for day in range(1, 6)]
     actual = learning.stage_actual(_audit()).dropna()
     actual.index = pd.DatetimeIndex(actual.index).tz_convert(UTC)
     pairs = learning.stage_pairs(log, actual, "nowcast", NOW - timedelta(days=14))
@@ -122,7 +122,7 @@ def test_runs_logged_before_the_checks_are_ignored():
     old = _run(1, [])
     del old["pv_stages"]
     checks = learning.stage_checks([old], _audit(), NOW, {})
-    assert checks["calibration"] == {"on": True, "status": "collecting", "hours": 0, "days": 0}
+    assert checks["nowcast"] == {"on": True, "status": "collecting", "hours": 0, "days": 0}
 
 
 def test_a_change_that_is_not_steady_does_not_count():

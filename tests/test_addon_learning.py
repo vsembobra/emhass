@@ -118,20 +118,17 @@ def test_band_scale_is_bounded():
     assert calibration.scale_hi <= learning.SCALE_BOUNDS[1]
 
 
-def test_pv_factor_scales_and_keeps_night_zero():
+def test_pv_gets_no_daily_correction():
+    # On live data the per-hour PV factor made the forecast worse: PV keeps
+    # its model band, and its pairs only feed the drift check.
     log, audit = _history(days=14)
     for entry in log:
         entry["pv"] = {"method": "model", "p10": [1.0] * 24, "p50": [2.0] * 24, "p90": [3.0] * 24}
     audit["pv_measured_kw"] = 1.4  # 70 % of the forecast
     audit["solar_elevation_deg"] = 30.0
-    calibration = learning.self_correct(log, audit, TZ, NOW)[0]["pv"]
-    assert calibration.active
-    assert all(f < 1.0 for f in calibration.hourly)
-    p10, p50, p90 = calibration.apply(
-        [0, 1.0], [0, 2.0], [0, 3.0], pd.date_range(NOW, periods=2, freq="h"), TZ
-    )
-    assert (p10[0], p50[0], p90[0]) == (0.0, 0.0, 0.0)
-    assert p50[1] < 2.0 and p10[1] <= p50[1] <= p90[1]
+    calibrations, drift = learning.self_correct(log, audit, TZ, NOW)
+    assert set(calibrations) == {"load"}
+    assert drift["pv"]["pairs"] > 0
 
 
 def test_drift_flags_persistent_bias():

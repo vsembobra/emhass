@@ -2258,7 +2258,6 @@ def _hardware_note(configured: dict, learned: dict | None, applied: list[str]) -
 
 
 STAGE_NAMES = {
-    "calibration": ("дневная поправка", "daily correction"),
     "snow": ("снег на панелях", "snow on the panels"),
     "nowcast": ("поправка по текущей выработке", "nowcast"),
 }
@@ -2286,10 +2285,6 @@ def _self_learning_note(calibrations: dict, drift: dict) -> str | None:
         parts.append(
             f"нагрузка {day_shift:+.1f} кВт·ч/сутки, коридор ×{load.scale_lo:.2f}/×{load.scale_hi:.2f}"
         )
-    pv = calibrations.get("pv")
-    if pv is not None and pv.active:
-        daylight = [f for f in pv.hourly if abs(f - 1.0) > 1e-9] or [1.0]
-        parts.append(f"солнце ×{float(np.mean(daylight)):.2f}")
     if not parts and not (drift or {}).get("drift"):
         return None
     line = "• Самокоррекция прогноза: " + ("; ".join(parts) if parts else "ещё копит данные")
@@ -3387,8 +3382,8 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
 
     # Self-correction between retrains: the RAW forecasts are logged (below,
     # once the reserve is known) and the last two weeks of issued-vs-actual
-    # pairs shift P50 per hour and rescale the P10/P90 band. Never let it
-    # break the daily plan.
+    # pairs shift load P50 per hour and rescale its P10/P90 band. Never let
+    # it break the daily plan.
     raw_load = tuple(
         load_prediction[f"load_{q}_kw"].to_numpy(dtype=float).tolist() for q in ("p10", "p50", "p90")
     )
@@ -3441,8 +3436,6 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             load_prediction = pd.DataFrame(
                 {"load_p10_kw": c10, "load_p50_kw": c50, "load_p90_kw": c90}, index=starts_plan
             )
-        if pv_method == "model":
-            pv_stage("calibration", stage_on("calibration"), calibrations["pv"].apply(*raw_pv, starts_plan, tz))
     except Exception as exc:
         calibrations, drift = {}, {}
         self_learning_error = self_learning_error or _failure(exc)
@@ -4306,7 +4299,6 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             },
             "self_learning": {
                 "load": calibrations["load"].to_dict() if "load" in calibrations else None,
-                "pv": calibrations["pv"].to_dict() if "pv" in calibrations else None,
                 "drift": drift or None,
                 "pv_nowcast": pv_nowcast,
                 "pv_checks": pv_checks or None,

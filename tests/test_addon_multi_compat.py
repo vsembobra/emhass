@@ -42,7 +42,9 @@ def test_single_report_matches_baseline(fake_site):  # noqa: F811
     report["data"]["self_learning"].pop("pv_checks")  # added in 0.28.0
     report["data"]["self_learning"].pop("pv_ensemble")  # added in 0.28.0
     got = _normalised(json.loads(json.dumps(report, default=str)), str(fake_site["data"]))
-    assert got == json.loads(BASELINE.read_text(encoding="utf-8"))
+    baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
+    baseline["data"]["self_learning"].pop("pv")  # PV daily correction removed in 0.28.0
+    assert got == baseline
 
 
 def test_single_report_fields(fake_site):  # noqa: F811

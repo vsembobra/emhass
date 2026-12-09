@@ -2,11 +2,10 @@
 
 Every run appends the RAW model forecasts it issued (before any correction)
 to an append-only log. Once their hours are observed, the issued-vs-actual
-pairs of the last two weeks drive a daily correction of the next forecasts:
+pairs of the last two weeks drive a daily correction of the next load
+forecasts (PV has none: on live data it made the forecast worse):
 
-* load P50 is shifted per local hour by the median residual (additive kW),
-  PV P50 is scaled per local hour by actual/forecast energy (multiplicative,
-  so night stays exactly zero and dawn cannot fabricate generation);
+* load P50 is shifted per local hour by the median residual (additive kW);
 * the P10/P90 half-widths are scaled so that ~90 % of recent actuals sit
   above the corrected P10 and ~90 % below the corrected P90 — a rolling
   split-conformal recalibration that keeps the P10-P90 band near 80 %
@@ -39,11 +38,10 @@ import pandas as pd
 LOG_RETENTION_DAYS = 21  # calibration and the replay tuner read 14 days
 CALIBRATION_WINDOW_DAYS = 14
 DRIFT_WINDOW_DAYS = 7
-MIN_PAIRS = 48  # below this the calibration is the identity
+MIN_PAIRS = 48  # below this the load calibration is the identity
 HOUR_SHRINK = 10.0  # pairs per hour at which a per-hour shift is half-trusted
 SCALE_SHRINK = 48.0  # pairs at which the band scale is half-trusted
 SCALE_BOUNDS = (0.3, 4.0)
-PV_FACTOR_BOUNDS = (0.5, 1.5)
 TARGET_ONE_SIDED = 0.9  # P10/P90 one-sided target -> 80 % central band
 DRIFT_MIN_PAIRS = 72
 DRIFT_MAX_REL_BIAS = 0.25
@@ -303,11 +301,15 @@ def _coverage(actual, lower, upper) -> float | None:
 
 @dataclass
 class Calibration:
-    """Per-hour P50 correction plus P10/P90 band scales for one target."""
+    """Per-hour load P50 shift (kW) plus P10/P90 band scales.
+
+    Load only: on live data the same daily correction made the PV forecast
+    worse (the PV model's own conformal offsets already set its band).
+    """
 
     target: str
     pairs: int = 0
-    hourly: list[float] = field(default_factory=list)  # load: +kW, pv: x factor
+    hourly: list[float] = field(default_factory=list)  # +kW per local hour
     scale_lo: float = 1.0
     scale_hi: float = 1.0
     coverage_raw: float | None = None
@@ -315,7 +317,7 @@ class Calibration:
 
     def __post_init__(self) -> None:
         if not self.hourly:
-            self.hourly = [0.0 if self.target == "load" else 1.0] * 24
+            self.hourly = [0.0] * 24
 
     @property
     def active(self) -> bool:
@@ -330,15 +332,9 @@ class Calibration:
         if not self.active:
             return p10, p50, p90
         hours = np.asarray(pd.DatetimeIndex(starts).tz_convert(tz).hour)
-        shift = np.asarray(self.hourly, dtype=float)[hours]
-        if self.target == "load":
-            mid = p50 + shift
-            lo = p50 - p10
-            hi = p90 - p50
-        else:
-            mid = p50 * shift
-            lo = (p50 - p10) * shift
-            hi = (p90 - p50) * shift
+        mid = p50 + np.asarray(self.hourly, dtype=float)[hours]
+        lo = p50 - p10
+        hi = p90 - p50
         out = np.vstack(
             [
                 mid - self.scale_lo * np.maximum(lo, 0.0),
@@ -347,9 +343,6 @@ class Calibration:
             ]
         )
         out = np.sort(np.clip(out, 0.0, None), axis=0)
-        if self.target == "pv":
-            night = p90 <= NIGHT_KW
-            out[:, night] = 0.0
         return out[0], out[1], out[2]
 
     def to_dict(self) -> dict:
@@ -382,23 +375,11 @@ def fit_calibration(pairs: pd.DataFrame, target: str, tz: ZoneInfo) -> Calibrati
         mask = hours == hour
         count = int(mask.sum())
         seen = int(starts[mask].nunique()) if count else 0
-        if target == "load":
-            value = float(np.median(actual[mask] - p50[mask])) if count else 0.0
-            hourly.append(_shrink(value, 0.0, seen, HOUR_SHRINK))
-        else:
-            forecast_kwh = float(p50[mask].sum()) if count else 0.0
-            if forecast_kwh > 0.5:
-                factor = float(np.clip(actual[mask].sum() / forecast_kwh, *PV_FACTOR_BOUNDS))
-            else:
-                factor = 1.0
-            hourly.append(_shrink(factor, 1.0, seen, HOUR_SHRINK))
+        value = float(np.median(actual[mask] - p50[mask])) if count else 0.0
+        hourly.append(_shrink(value, 0.0, seen, HOUR_SHRINK))
     calibration.hourly = hourly
 
-    shift = np.asarray(hourly)[hours]
-    if target == "load":
-        mid, lo, hi = p50 + shift, p50 - p10, p90 - p50
-    else:
-        mid, lo, hi = p50 * shift, (p50 - p10) * shift, (p90 - p50) * shift
+    mid, lo, hi = p50 + np.asarray(hourly)[hours], p50 - p10, p90 - p50
     z_lo = (mid - actual) / np.maximum(lo, EPS)
     z_hi = (actual - mid) / np.maximum(hi, EPS)
     count = float(calibration.pairs)
@@ -451,7 +432,7 @@ def self_correct(
     now: datetime,
     versions: dict[str, str | None] | None = None,
 ) -> tuple[dict[str, Calibration], dict]:
-    """Calibrations for both targets plus the drift status, from one log read.
+    """Load calibration plus the drift status of both targets, from one log read.
 
     ``versions`` maps each target to the live model version; its pairs alone
     are used, so a promoted retrain starts from no correction. Without it
@@ -463,14 +444,14 @@ def self_correct(
         target: forecast_pairs(log, audit, target, since, versions.get(target))
         for target in TARGETS
     }
-    calibrations = {target: fit_calibration(pairs[target], target, tz) for target in TARGETS}
+    calibrations = {"load": fit_calibration(pairs["load"], "load", tz)}
     return calibrations, drift_status(pairs, now)
 
 
 # -- nowcast: short-range PV correction from the latest measured hours -------
 #
-# The calibration above is a two-week average per hour of day: it cannot see
-# a cloud deck the weather model missed today. The nowcast compares the
+# The PV model's band is fitted on weeks of history: it cannot see a cloud
+# deck the weather model missed today. The nowcast compares the
 # latest complete daylight hours with what was forecast for them and scales
 # the next hours by that ratio, fading linearly to no correction four hours
 # after the measurement. It is measured at most once in four hours, so the
@@ -600,8 +581,8 @@ def nowcast_state(
 # being judged, and it comes back once it would not have been worse. With too
 # little evidence the previous decision stands (on, initially).
 
-STAGES = ("calibration", "ensemble", "snow", "nowcast")  # order of application
-CHECKED_STAGES = ("calibration", "snow", "nowcast")  # the ensemble judges itself
+STAGES = ("ensemble", "snow", "nowcast")  # order of application
+CHECKED_STAGES = ("snow", "nowcast")  # the ensemble judges itself
 CHECK_WINDOW_DAYS = 14
 CHECK_MIN_HOURS = 24  # distinct measured hours the stage changed
 CHECK_MIN_DAYS = 3
