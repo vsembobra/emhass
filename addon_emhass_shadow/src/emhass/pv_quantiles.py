@@ -18,8 +18,10 @@ Approach:
 * As-of weather inputs (e.g. Open-Meteo ``*_previous_day1`` variables) must be
   supplied by the caller for both training and inference; reanalysis or
   observed weather is a leakage source and is never read here.
-* SOC/export censoring evidence stays at the data-preparation boundary; this
-  module only counts how many rows were excluded before fitting.
+* SOC/export censoring evidence stays at the data-preparation boundary. The
+  caller may mark rows whose measurement is only a lower bound of the
+  array's output (the inverter throttled PV for lack of a sink): they refine
+  P10 and P50 as "at least this much" instead of being dropped (``fit``).
 """
 
 from __future__ import annotations
@@ -37,6 +39,13 @@ import pvlib
 from emhass.load_quantiles import QUANTILE_LABELS, QUANTILES, _row_weights
 
 MODEL_VERSION = "pv-quantiles-1"
+# How lower-bound rows are used; a bundle fitted another way is not a fair
+# champion for one fitted this way (the add-on rebuilds it once).
+TARGET_METHOD = "lower-bound-p10-p50-v1"
+# P90 stays on exact rows: with lower bounds it got worse in a backtest on
+# real history while P10 and P50 lost most of their low bias.
+LOWER_BOUND_QUANTILES = (0.1, 0.5)
+LOWER_BOUND_ROUNDS = 3
 
 DEFAULT_LGB_PARAMS = {
     "objective": "quantile",
@@ -240,6 +249,8 @@ class PvQuantileBundle:
     calibrated_until: str | None = None
     model_version: str = MODEL_VERSION
     lightgbm_version: str | None = None
+    target_method: str | None = None
+    lower_bound_rows: int = 0
 
     def _features(self, frame: pd.DataFrame) -> pd.DataFrame:
         for column in ("pv_measured_kw", "poa_forecast_kw", "cloud_cover_pct", "temp_air_c"):
@@ -264,10 +275,18 @@ class PvQuantileBundle:
         min_clearsky_kw: float = 0.1,
         params: dict | None = None,
         sample_weight: pd.Series | None = None,
+        lower_bound: pd.Series | None = None,
     ) -> PvQuantileBundle:
         """Fit ratio quantiles on rows with a meaningful clear-sky denominator.
 
         ``sample_weight`` (indexed like ``frame``) weights the training rows.
+        ``lower_bound`` (boolean, indexed like ``frame``) marks rows whose
+        ``pv_measured_kw`` is only a lower bound of what the array could give.
+        They stay out of the first fit; then the P10 and P50 boosters are
+        refitted ``LOWER_BOUND_ROUNDS`` times with each such row's target
+        raised to the booster's own prediction where that is higher (an
+        iterative imputation of a censored quantile). Dropping them instead
+        hides exactly the hours that turned out sunnier than forecast.
         """
         lgb = _lightgbm()
         if frame.index.tz is None:
@@ -275,8 +294,15 @@ class PvQuantileBundle:
         bundle = cls(geometry, ratio_max, min_clearsky_kw, boosters={})
         features, clearsky = bundle._features(frame)
         target = pd.to_numeric(frame["pv_measured_kw"], errors="coerce")
-        usable = (clearsky >= min_clearsky_kw) & target.notna() & (target >= 0)
-        bundle.excluded_rows = int((~usable).sum())
+        valid = (clearsky >= min_clearsky_kw) & target.notna() & (target >= 0)
+        bound = (
+            pd.Series(False, index=frame.index)
+            if lower_bound is None
+            else pd.Series(lower_bound).reindex(frame.index).fillna(False).astype(bool)
+        )
+        usable = valid & ~bound
+        bound_rows = valid & bound
+        bundle.excluded_rows = int((~valid).sum())
         ratio = (target[usable] / clearsky[usable]).clip(0, ratio_max)
         if len(ratio) < 24:
             raise ValueError("at least 24 usable daylight rows are required")
@@ -287,6 +313,23 @@ class PvQuantileBundle:
             booster = lgb.LGBMRegressor(alpha=alpha, **merged)
             booster.fit(x_train, ratio.to_numpy(), sample_weight=weights)
             bundle.boosters[alpha] = booster
+        if lower_bound is not None:
+            bundle.target_method = TARGET_METHOD
+        if bound_rows.any():
+            rows = usable | bound_rows
+            x_rows = features.loc[rows, list(DEFAULT_FEATURES)]
+            observed = (target[rows] / clearsky[rows]).clip(0, ratio_max).to_numpy()
+            is_bound = bound_rows[rows].to_numpy()
+            row_weights = _row_weights(sample_weight, frame.index, rows)
+            for alpha in LOWER_BOUND_QUANTILES:
+                booster = bundle.boosters[alpha]
+                for _ in range(LOWER_BOUND_ROUNDS):
+                    own = np.clip(booster.predict(x_rows), 0.0, ratio_max)
+                    y = np.where(is_bound, np.maximum(observed, own), observed)
+                    booster = lgb.LGBMRegressor(alpha=alpha, **merged)
+                    booster.fit(x_rows, y, sample_weight=row_weights)
+                bundle.boosters[alpha] = booster
+            bundle.lower_bound_rows = int(bound_rows.sum())
         bundle.trained_from = frame.index[0].isoformat()
         bundle.trained_until = frame.index[-1].isoformat()
         bundle.lightgbm_version = lgb.__version__
@@ -312,6 +355,11 @@ class PvQuantileBundle:
         # Re-apply the night mask AFTER the conformal offsets: a positive
         # additive correction must not fabricate generation at night.
         clipped.loc[clearsky < self.min_clearsky_kw, :] = 0.0
+        if self.target_method == TARGET_METHOD:
+            # P10/P50 learned from lower bounds, P90 from exact rows only: P50
+            # anchors the band. A plain sort would pull P50 down to a lower P90.
+            clipped["pv_p90_kw"] = clipped[["pv_p50_kw", "pv_p90_kw"]].max(axis=1)
+            clipped["pv_p10_kw"] = clipped[["pv_p10_kw", "pv_p50_kw"]].min(axis=1)
         ordered = np.sort(clipped.to_numpy(dtype=float), axis=1)
         return pd.DataFrame(ordered, index=frame.index, columns=clipped.columns)
 
@@ -349,6 +397,8 @@ class PvQuantileBundle:
             "ratio_max": self.ratio_max,
             "min_clearsky_kw": self.min_clearsky_kw,
             "excluded_rows": self.excluded_rows,
+            "target_method": self.target_method,
+            "lower_bound_rows": self.lower_bound_rows,
             "calibration_offsets": self.calibration_offsets,
             "trained_from": self.trained_from,
             "trained_until": self.trained_until,
@@ -388,6 +438,8 @@ class PvQuantileBundle:
             calibrated_from=metadata["calibrated_from"],
             calibrated_until=metadata["calibrated_until"],
             lightgbm_version=metadata["lightgbm_version"],
+            target_method=metadata.get("target_method"),
+            lower_bound_rows=int(metadata.get("lower_bound_rows") or 0),
         )
         return bundle
 

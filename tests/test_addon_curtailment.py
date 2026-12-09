@@ -117,7 +117,7 @@ def test_audit_keeps_unconstrained_hour():
     assert _audit_row(50, -2000, 5.0)["pv_filter"] == "keep"
 
 
-def test_retrain_excludes_censored_rows_recorded_before_the_fix(monkeypatch, tmp_path):
+def test_retrain_takes_censored_rows_recorded_before_the_fix_as_lower_bounds(monkeypatch, tmp_path):
     monkeypatch.setattr(retrain, "MODELS", tmp_path)
     index = pd.date_range("2026-06-21 06:00", periods=6, freq="h", tz="UTC")
     audit = pd.DataFrame(
@@ -148,6 +148,7 @@ def test_retrain_excludes_censored_rows_recorded_before_the_fix(monkeypatch, tmp
 
     def fake_fit(train, *args, **kwargs):
         captured["train"] = train
+        captured["lower_bound"] = kwargs["lower_bound"]
         raise RuntimeError("stop after capture")
 
     monkeypatch.setattr(retrain.PvQuantileBundle, "fit", fake_fit)
@@ -161,8 +162,9 @@ def test_retrain_excludes_censored_rows_recorded_before_the_fix(monkeypatch, tmp
     }
     with pytest.raises(RuntimeError, match="stop after capture"):
         retrain._retrain_pv(audit, site, weather)
-    kept = captured["train"]["pv_measured_kw"]
-    assert kept.isna().tolist() == [False, True, True, True, False, False]
+    # Censored by today's rules: kept as lower bounds, not as exact targets.
+    assert captured["train"]["pv_measured_kw"].notna().all()
+    assert captured["lower_bound"].tolist() == [False, True, True, True, False, False]
 
 
 def test_fill_audit_temperature_creates_missing_column():

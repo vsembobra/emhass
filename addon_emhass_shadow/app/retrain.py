@@ -43,7 +43,7 @@ from emhass.load_quantiles import (
     LoadQuantileBundle,
     pinball_loss,
 )
-from emhass.pv_quantiles import PvArrays, PvGeometry, PvQuantileBundle
+from emhass.pv_quantiles import TARGET_METHOD, PvArrays, PvGeometry, PvQuantileBundle
 
 DATA = Path(os.environ.get("EMHASS_SHADOW_DATA", "/data"))
 SHARE = Path(os.environ.get("EMHASS_SHADOW_SHARE", "/share/emhass_shadow"))
@@ -548,6 +548,19 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
     ).to_numpy()
     # Hours without as-of weather cannot teach the weather->power mapping.
     frame["pv_measured_kw"] = frame["pv_measured_kw"].where(frame["poa_forecast_kw"].notna())
+    # Throttled hours are "at least this much" for P10/P50 (see
+    # PvQuantileBundle.fit); dropping them hid the hours that came out
+    # sunnier than forecast and biased the model low, most in winter.
+    # Scores and calibration stay on exact rows (``frame``).
+    flagged = audit["pv_filter"] == "possible_curtailment"
+    lower = (
+        audit["pv_filter"].isin(["keep", "grid_quality", "possible_curtailment"])
+        & (censored | flagged)
+        & measured.notna()
+    ).to_numpy() & frame["poa_forecast_kw"].notna().to_numpy()
+    lower_bound = pd.Series(lower, index=frame.index)
+    fit_frame = frame.copy()
+    fit_frame["pv_measured_kw"] = np.where(lower, measured.to_numpy(), frame["pv_measured_kw"])
     weights = recency_weights(frame.index)
     start = _holdout_start(frame.index, champion.trained_until if champion else None)
     pre, holdout = frame.loc[: start - HOUR], frame.loc[start:]
@@ -559,23 +572,34 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
         result["geometry_changed"] = True
     if other_set:
         result["inverter_set_changed"] = True
+    # A champion fitted without lower bounds is scored on exact rows only,
+    # the very sample that hid its low bias: rebuild once, without the duel.
+    method_changed = champion is not None and getattr(champion, "target_method", None) != TARGET_METHOD
+    if method_changed:
+        result["target_method_changed"] = True
     comparable = (
         pre["pv_measured_kw"].notna().sum() >= 48
         and holdout["pv_measured_kw"].notna().sum() >= MIN_HOLDOUT_ROWS // 2
     )
     fit = {"ratio_max": ratio_max, "min_clearsky_kw": min_clearsky}
     if not comparable:
-        if champion is not None:
+        if champion is not None and not method_changed:
             return {**result, "status": "kept", "reason": "мало свежих данных для сравнения"}
         # Fresh install with a short audit: fit on everything instead of failing.
-        bundle = PvQuantileBundle.fit(frame, geometry, **fit, sample_weight=weights)
+        bundle = PvQuantileBundle.fit(
+            fit_frame, geometry, **fit, sample_weight=weights, lower_bound=lower_bound
+        )
         try:
             bundle.calibrate(frame.loc[frame.index[-24:]])
         except ValueError:
             pass  # too few usable calibration rows: keep zero offsets
     else:
         challenger = PvQuantileBundle.fit(
-            pre, geometry, **fit, sample_weight=weights.loc[pre.index]
+            fit_frame.loc[pre.index],
+            geometry,
+            **fit,
+            sample_weight=weights.loc[pre.index],
+            lower_bound=lower_bound.loc[pre.index],
         )
         try:
             challenger.calibrate(
@@ -584,12 +608,16 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
         except ValueError:
             pass
         score_challenger, rows = pv_holdout_score(challenger, holdout)
-        score_champion = pv_holdout_score(champion, holdout)[0] if champion else None
+        score_champion = (
+            pv_holdout_score(champion, holdout)[0] if champion and not method_changed else None
+        )
         result["holdout_rows"] = rows
         reason = _decide(result, score_challenger, score_champion, champion)
         if reason:
             return {**result, "status": "kept", "reason": reason}
-        bundle = PvQuantileBundle.fit(frame, geometry, **fit, sample_weight=weights)
+        bundle = PvQuantileBundle.fit(
+            fit_frame, geometry, **fit, sample_weight=weights, lower_bound=lower_bound
+        )
         try:
             challenger.calibrate(holdout)  # out-of-sample offsets for the refit
             bundle.calibration_offsets = dict(challenger.calibration_offsets)
@@ -607,6 +635,7 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
         **result,
         "status": "promoted",
         "excluded_rows": bundle.excluded_rows,
+        "lower_bound_rows": bundle.lower_bound_rows,
         "trained_until": audit.index[-1].isoformat(),
     }
 

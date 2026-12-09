@@ -320,6 +320,13 @@ Each hour receives quality flags:
   replaces the current one only if it performs at least as well on recent
   days. It is then refitted on the full history, with more weight given to
   recent data.
+- **Throttled solar hours as lower bounds.** Hours where the inverter
+  throttled solar for lack of a sink (battery full or charging at its limit,
+  no export) are not dropped from PV training: P10 and P50 learn them as
+  "at least what was measured", P90 learns from exact hours only and never
+  sits below P50. Dropping them hid the hours that came out sunnier than
+  forecast and biased the model low, most in winter. A model trained the
+  old way is rebuilt once at the next retrain, without the comparison.
 - **Hardware estimates from data** (weekly): battery capacity and
   efficiency from deep cycles, observed charge/discharge power, the hourly
   critical-load profile, and panel orientation. Orientation is considered

@@ -20,7 +20,7 @@ sys.path.insert(0, str(ADDON / "app"))
 import pipeline  # noqa: E402
 import retrain  # noqa: E402
 
-from emhass.pv_quantiles import PvGeometry  # noqa: E402
+from emhass.pv_quantiles import TARGET_METHOD, PvGeometry  # noqa: E402
 
 SITE = {
     "latitude": 41.0,
@@ -86,6 +86,7 @@ class _Champion:
     ratio_max = 1.2
     min_clearsky_kw = 0.1
     trained_until = None
+    target_method = TARGET_METHOD  # a champion of the current fitting method
 
 
 def test_a_settings_change_rebuilds_the_model_on_the_new_geometry(monkeypatch, tmp_path):
@@ -127,11 +128,12 @@ def test_outage_hours_with_a_sink_teach_the_pv_model(monkeypatch, tmp_path):
 
     def fake_fit(frame, geometry, **kwargs):
         captured["target"] = frame["pv_measured_kw"].tolist()
+        captured["lower_bound"] = kwargs["lower_bound"].tolist()
         raise RuntimeError("stop after capture")
 
     monkeypatch.setattr(retrain.PvQuantileBundle, "fit", fake_fit)
     with pytest.raises(RuntimeError, match="stop after capture"):
         retrain._retrain_pv(audit, SITE, weather)
-    target = captured["target"]
-    assert target[:3] == [1.0, 2.0, 3.0] and target[5] == 1.0
-    assert pd.isna(target[3]) and pd.isna(target[4])
+    # The full-battery outage hour and the flagged hour are only lower bounds.
+    assert captured["target"] == [1.0, 2.0, 3.0, 3.0, 2.0, 1.0]
+    assert captured["lower_bound"] == [False, False, False, True, True, False]
