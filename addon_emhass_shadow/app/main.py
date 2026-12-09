@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import charts
 import daily
 import data_store
+import diagnostics
 import discovery
 import options_meta
 import pipeline
@@ -423,11 +424,15 @@ def scheduler() -> None:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def _send(self, code: int, body: bytes, content_type: str, cache_s: int = 0) -> None:
+    def _send(
+        self, code: int, body: bytes, content_type: str, cache_s: int = 0, headers: dict | None = None
+    ) -> None:
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         if cache_s:
             self.send_header("Cache-Control", f"public, max-age={cache_s}")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -544,6 +549,18 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, ui_prefs.load(DATA, ui_prefs.user_key(self.headers.get("X-Remote-User-Id"))))
         elif path.endswith("/api/addon"):
             self._json(200, pipeline.addon_info() or {})
+        elif path.endswith("/api/diagnostics"):
+            now = datetime.now(UTC)
+            name = f"solar_reserve_diagnostics_{now:%Y-%m-%d_%H%M}.zip"
+            self._send(
+                200,
+                diagnostics.archive(DATA, pipeline.addon_info(), now),
+                "application/zip",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{name}"',
+                    "Cache-Control": "no-store",
+                },
+            )
         elif path.endswith("/api/entity_ids") or path == "/api/entity_ids":
             try:
                 states = pipeline.ha_get("/api/states", timeout=30)

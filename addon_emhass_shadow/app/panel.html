@@ -216,7 +216,8 @@
   </div>
 </section>
 <section id="view-history" role="tabpanel" aria-labelledby="tab-history" hidden>
-  <div class="maintenance"><button id="backfill" class="secondary" onclick="backfillNow()" data-i18n="btn_backfill">Загрузить историю</button><button id="retrain" class="secondary" onclick="retrainNow()" data-i18n="btn_retrain">Переобучить модели</button></div>
+  <div class="maintenance"><button id="backfill" class="secondary" onclick="backfillNow()" data-i18n="btn_backfill">Загрузить историю</button><button id="retrain" class="secondary" onclick="retrainNow()" data-i18n="btn_retrain">Переобучить модели</button><button id="diagnostics" class="secondary" onclick="location.href = 'api/diagnostics'" data-i18n="btn_diag">Скачать данные для диагностики</button></div>
+  <div class="sub" data-i18n="diag_note">Архив для разбора прогноза: замеры, прогнозы, отчёты, модели и настройки. В нём координаты установки — передавайте его лично, не в общий чат.</div>
   <div id="status"></div>
   <div class="card full" id="learncard" style="display:none">
     <h3 data-i18n="learn_title" data-hint="hint_learn">Самообучение и автонастройка</h3>
@@ -336,6 +337,8 @@ const I18N = {
     badge_shadow: "только советует · в инвертор не пишет",
     badge_apply: "⚡ применяет план в инвертор",
     btn_backfill: "Загрузить историю", btn_backfilling: "Загружаю историю…",
+    btn_diag: "Скачать данные для диагностики",
+    diag_note: "Архив для разбора прогноза: замеры, прогнозы, отчёты, модели и настройки. В нём координаты установки — передавайте его лично, не в общий чат.",
     btn_retrain: "Переобучить модели", btn_retraining: "Обучаю…",
     btn_recalc: "Пересчитать сейчас", btn_recalcing: "Считаю…",
     btn_save: "Сохранить", btn_saving: "Сохраняю…",
@@ -525,6 +528,8 @@ const I18N = {
     badge_shadow: "advisory only · never writes to the inverter",
     badge_apply: "⚡ applies the plan to the inverter",
     btn_backfill: "Backfill history", btn_backfilling: "Backfilling…",
+    btn_diag: "Download diagnostics data",
+    diag_note: "An archive for checking the forecast: measurements, forecasts, reports, models and settings. It holds the site's coordinates — share it privately, not in a group chat.",
     btn_retrain: "Retrain models", btn_retraining: "Training…",
     btn_recalc: "Recalculate now", btn_recalcing: "Calculating…",
     btn_save: "Save", btn_saving: "Saving…",

@@ -722,7 +722,8 @@ Select **Solar Reserve** in the Home Assistant sidebar.
   **Battery shadow plan** text, including recommendations and explanations.
 - **History**: daily data for 14 days (with **Solar plan**, the forecast
   issued the evening before, next to **Solar actual**), forecast accuracy, self-learning,
-  recommendation history, and buttons for loading history and retraining.
+  recommendation history, and buttons for loading history, retraining, and
+  downloading a diagnostics archive (it holds the site's coordinates).
   Losses from solar curtailment are labelled as estimates.
 - **Settings**: all 57 parameters and sensors. Search matches names,
   help text, and parameter keys, including hidden advanced parameters.
