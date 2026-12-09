@@ -18,6 +18,7 @@ lets the retrain run before its interval.
 """
 
 import json
+import math
 import os
 import shutil
 import time
@@ -173,6 +174,22 @@ HOUR = pd.Timedelta(hours=1)
 # Panel settings this far from the PV model's own geometry retrain it on the
 # new geometry: tilt and azimuth in degrees, peak power as a share.
 GEOMETRY_TOLERANCE = {"tilt_deg": 3.0, "azimuth_deg": 5.0, "kwp": 0.05}
+# Coordinates closer than this are the same place: well inside one cell of a
+# weather model's grid, so rounding in the settings refetches nothing.
+LOCATION_TOLERANCE_KM = 2.0
+
+
+def location_moved(before: dict | None, now: dict) -> bool:
+    """Whether two {latitude, longitude} points are further apart than the
+    tolerance (great-circle distance); an unknown ``before`` counts as moved."""
+    if not before:
+        return True
+    lat1, lon1, lat2, lon2 = (
+        math.radians(float(v))
+        for v in (before["latitude"], before["longitude"], now["latitude"], now["longitude"])
+    )
+    half = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 2 * 6371.0 * math.asin(math.sqrt(half)) > LOCATION_TOLERANCE_KM
 
 
 def configured_geometry(site: dict) -> PvGeometry | PvArrays:
@@ -193,11 +210,18 @@ def geometry_changed(model: PvGeometry | PvArrays, site: dict) -> bool:
 
     The model's features are clear-sky and plane-of-array power of that
     geometry, so a corrected azimuth, tilt or kWp in the settings means
-    nothing until the model is rebuilt on it. Several arrays are compared
-    pairwise in a fixed order, so reordering them changes nothing.
+    nothing until the model is rebuilt on it. The same holds for the site's
+    coordinates, which also decide the weather it learned from. Several
+    arrays are compared pairwise in a fixed order, so reordering them
+    changes nothing.
     """
     configured = sorted(_array_list(configured_geometry(site)), key=_array_order)
     built = sorted(_array_list(model), key=_array_order)
+    if location_moved(
+        {"latitude": built[0].latitude, "longitude": built[0].longitude},
+        {"latitude": configured[0].latitude, "longitude": configured[0].longitude},
+    ):
+        return True
     if len(configured) != len(built):
         return True
     for now, old in zip(configured, built, strict=True):
@@ -432,8 +456,19 @@ def _fetch_weather_chunk(site: dict, start: pd.Timestamp, end: pd.Timestamp) -> 
 def _ensure_weather_history(site: dict, needed_start: pd.Timestamp) -> pd.DataFrame:
     history_path = weather_models.scoped(WEATHER_HIST, weather_models.selected(site))
     history_path.parent.mkdir(parents=True, exist_ok=True)
+    # The history records where it was fetched. Another place's (or one
+    # written before the place was recorded) is refetched whole: extending it
+    # would teach the PV model one site's weather against another's output.
+    location_path = history_path.with_name(history_path.stem + ".location.json")
+    here = {"latitude": float(site["latitude"]), "longitude": float(site["longitude"])}
+    recorded = None
+    if data_store.exists(location_path):
+        try:
+            recorded = data_store.read_json(location_path)
+        except (OSError, ValueError):
+            recorded = None
     existing = None
-    if data_store.exists(history_path):
+    if data_store.exists(history_path) and not location_moved(recorded, here):
         existing = data_store.read_frame(history_path)
         existing["start_utc"] = pd.to_datetime(
             existing["start_utc"], utc=True, format="mixed"
@@ -467,6 +502,7 @@ def _ensure_weather_history(site: dict, needed_start: pd.Timestamp) -> pd.DataFr
     weather = pd.concat(frames)
     weather = weather[~weather.index.duplicated(keep="last")].sort_index()
     data_store.write_text(history_path, weather.reset_index().to_json(orient="records", lines=True, date_format="iso"))
+    data_store.write_json(location_path, here)
     return weather
 
 
@@ -641,10 +677,12 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
 
 
 def _panel_key(site: dict) -> list:
-    """Panel settings as stored in the state; extra arrays are appended only when set."""
+    """Panel settings as stored in the state; extra arrays are appended only
+    when set, then the site's coordinates."""
     key = [site.get(k) for k in ("panel_tilt_deg", "panel_azimuth_deg", "panel_kwp")]
     if site.get("extra_pv_arrays"):
         key.append(site["extra_pv_arrays"])
+    key.extend([site.get("latitude"), site.get("longitude")])
     return key
 
 

@@ -58,6 +58,7 @@ def test_no_refetch_when_complete(tmp_path, monkeypatch):
     full.reset_index(names="start_utc").to_json(
         tmp_path / "weather.jsonl", orient="records", lines=True, date_format="iso"
     )
+    (tmp_path / "weather.location.json").write_text('{"latitude": 45.0, "longitude": 34.0}')
     monkeypatch.setattr(
         retrain,
         "_fetch_weather_chunk",

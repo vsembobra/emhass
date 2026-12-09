@@ -573,7 +573,10 @@ Groups:
   left empty, latitude, longitude and time zone come from the Home Assistant
   settings (home location and time zone), marked “auto · Home Assistant” in
   the panel. Values you enter win. Without a location in either place, the
-  add-on does not plan and asks for one.
+  add-on does not plan and asks for one. When the location moves by more
+  than 2 km, the weather history is downloaded again for the new place and
+  the solar model is rebuilt on it at once, without comparison with the old
+  one.
 - **Battery and inverter:** `capacity_kwh`, `min_soc_pct`, `max_soc_pct`,
   `charge_efficiency`, `discharge_efficiency`, `max_charge_kw` (for grid
   charging, the grid-charge current limit), `max_discharge_kw`,

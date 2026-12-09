@@ -168,6 +168,7 @@ def test_compressed_history_retrains_both_models_and_keeps_quality_masks(tmp_pat
     audit.reset_index(names="start_utc").to_json(audit_path, orient="records", lines=True, date_format="iso")
     weather_path = tmp_path / "weather_previous_day1.jsonl"
     weather.reset_index(names="start_utc").to_json(weather_path, orient="records", lines=True, date_format="iso")
+    (tmp_path / "weather_previous_day1.location.json").write_text('{"latitude": 45.0, "longitude": 30.0}')
     before = retrain._audit_frame()
     store.compact_data(tmp_path)
     after = retrain._audit_frame()
