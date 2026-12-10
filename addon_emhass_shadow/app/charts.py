@@ -48,10 +48,15 @@ def _forecast(
         if key not in starts:
             continue
         index = starts.index(key)
-        return {
-            q: round(float((entry.get(f"{source}_{q}_used") or entry[source][q])[index]), 3)
-            for q in ("p10", "p50", "p90")
-        }
+        values = {}
+        for q in ("p10", "p50", "p90"):
+            series = entry.get(f"{source}_{q}_used") or (entry.get(source) or {}).get(q) or []
+            value = series[index] if index < len(series) else None
+            if value is None:
+                break  # a run without this source (Solcast is optional)
+            values[q] = round(float(value), 3)
+        else:
+            return values
     return None
 
 
@@ -253,6 +258,7 @@ def day_charts(
                 "actual_kw": None if actual is None else round(actual, 3),
                 "load_actual_kw": number(row, "load_kw"),
                 "load_forecast_kw": (_forecast(entries, stamp, "load", before) or {}).get("p50"),
+                "solcast_kw": (_forecast(entries, stamp, "solcast", before) or {}).get("p50"),
                 "throttled": bool(stamp in throttled.index and throttled.loc[stamp]),
                 "soc_pct": None if soc is None else round(soc * 100, 1),
                 "soc_plan_pct": plan.get(key),

@@ -28,6 +28,9 @@ DEFAULTS = {
     "capacity_kwh": 32.0,
     "panel_kwp": 7.0,
     "open_meteo_model": "auto",
+    "solcast_api_key": "",
+    "solcast_rooftop_id": "",
+    "solcast_daily_calls": 4,
     "panel_tilt_deg": 26.0,
     "panel_azimuth_deg": 195.0,
     "min_soc_pct": 10.0,
@@ -148,6 +151,24 @@ OPTION_META = {
         "label": "Погодная модель Open-Meteo", "label_en": "Open-Meteo weather model",
         "hint": "Auto — подбор Open-Meteo; ECMWF — IFS HRES; ICON и GFS — Seamless. При смене модели прогнозы и обучение хранятся отдельно. Первый расчёт может занять дольше из-за обучения.",
         "hint_en": "Auto uses Open-Meteo selection; ECMWF uses IFS HRES; ICON and GFS use Seamless. Each selection has separate forecasts and training. The first run may take longer to train.",
+    },
+    "solcast_api_key": {
+        "type": "secret",
+        "label": "Ключ API Solcast (для сравнения)", "label_en": "Solcast API key (for comparison)",
+        "hint": "Необязательно. Ключ с solcast.com (бесплатный тариф Hobbyist). Прогноз Solcast только записывается рядом с нашим — на графике дня и в «Истории» — и в план не идёт. Сохранённый ключ сюда не возвращается; новый заменяет старый, удалить — в настройках аддона Home Assistant.",
+        "hint_en": "Optional. A key from solcast.com (free Hobbyist plan). The Solcast forecast is only logged next to ours — on the day chart and in History — and never reaches the plan. A saved key is never shown again; a new one replaces it, remove it in the Home Assistant add-on settings.",
+    },
+    "solcast_rooftop_id": {
+        "type": "str",
+        "label": "ID крыш Solcast", "label_en": "Solcast rooftop IDs",
+        "hint": "ID «крыши» (rooftop site) с solcast.com, например ab12-cd34-ef56-7890; несколько — через запятую, их прогнозы складываются. Координаты, мощность и ориентацию вы задаёте на solcast.com — туда они и уходят.",
+        "hint_en": "The rooftop site ID from solcast.com, e.g. ab12-cd34-ef56-7890; several separated by commas, their forecasts are added up. Location, power and orientation are set on solcast.com, and that is where they go.",
+    },
+    "solcast_daily_calls": {
+        "type": "int", "min": 1, "max": 50,
+        "label": "Запросов к Solcast в день", "label_en": "Solcast calls per day",
+        "hint": "Каждая крыша — один запрос; запросы распределяются по суткам. Бесплатный тариф — около 10 в день на ключ, общий с другими программами (например, интеграцией Solcast в Home Assistant): оставьте им запас.",
+        "hint_en": "Each rooftop is one call; calls are spread over the day. The free plan allows about 10 a day per key, shared with other software (such as the Home Assistant Solcast integration): leave them room.",
     },
     # --- Site -------------------------------------------------------------
     "latitude": {
@@ -554,7 +575,7 @@ OPTION_META = {
 # Editable settings; sensor bindings have their own grouped status editor.
 OPTION_GROUPS = [
     {"title": "Погода и прогнозы", "title_en": "Weather and forecasts", "keys": [
-        "open_meteo_model",
+        "open_meteo_model", "solcast_api_key", "solcast_rooftop_id", "solcast_daily_calls",
     ]},
     {"title": "Объект", "title_en": "Site", "keys": [
         "latitude", "longitude", "time_zone",
@@ -691,6 +712,8 @@ def coerce_option(key: str, value, lang: str = "ru"):
             raise ValueError(f"{label}: «{text}» — нужен формат ЧЧ:ММ")
         return text
     text = str(value).strip()
+    if kind == "secret":
+        return text  # never echoed in an error
     check = _TEXT_CHECKS.get(key)
     return check(text, label, lang) if check and text else text
 
@@ -740,6 +763,19 @@ def _zone_template(text: str, label: str, lang: str) -> str:
     return text
 
 
+_ROOFTOP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+
+def _rooftops(text: str, label: str, lang: str) -> str:
+    """Solcast rooftop IDs, comma-separated; returned normalized."""
+    ids = [c.strip() for c in text.split(",") if c.strip()]
+    for rooftop in ids:
+        if not _ROOFTOP_RE.match(rooftop):
+            _fail(label, rooftop, "ожидается ID вида ab12-cd34-ef56-7890",
+                  "expected an ID like ab12-cd34-ef56-7890", lang)
+    return ", ".join(ids)
+
+
 def _holidays(text: str, label: str, lang: str) -> str:
     """Recurring MM-DD dates, comma-separated; returned normalized."""
     days = []
@@ -762,6 +798,7 @@ _TEXT_CHECKS = {
     "tou_time_entity_template": _zone_template,
     "tou_grid_charge_entity_template": _zone_template,
     "load_holidays": _holidays,
+    "solcast_rooftop_id": _rooftops,
 }
 
 
@@ -806,6 +843,10 @@ def options_view(
                 "value": opts.get(key),
                 "source": (sources or {}).get(key),
             }
+            if meta["type"] == "secret":
+                # Write-only: the panel learns whether one is saved, never the value.
+                item["value"] = ""
+                item["is_set"] = bool(opts.get(key))
             if key in (effective or {}):
                 item["effective"] = effective[key]
             for extra in ("unit", "min", "max", "step", "choices", "choice_labels", "choice_labels_en"):

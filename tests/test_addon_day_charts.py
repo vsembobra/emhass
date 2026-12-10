@@ -304,3 +304,19 @@ def test_half_hour_zone_uses_the_utc_hours_of_its_local_day(tmp_path, monkeypatc
     assert today[5]["forecast"]["p50"] == 2.0 and today[5]["actual_kw"] == 1.0
     past = charts.day_charts(None, now=now, live=False, day=-1)["days"][0]
     assert past["forecast_kwh"] == pytest.approx(48.0) and past["actual_kwh"] == 24.0
+
+
+def test_solcast_shows_next_to_our_forecast_when_logged(site, tmp_path):
+    # Solcast rides in its own block of the log entry; runs without it (and
+    # hours it does not cover) leave the line empty, our forecast unchanged.
+    log = learning.read_forecast_log(tmp_path / "forecast_log.jsonl")
+    log[-1]["solcast"] = {"p10": [0.6] * 47 + [None], "p50": [1.2] * 47 + [None], "p90": [2.4] * 47 + [None]}
+    (tmp_path / "forecast_log.jsonl").write_text("\n".join(json.dumps(e) for e in log) + "\n")
+    hours = charts.day_charts(site, now=NOW, live=False)["days"][0]["hours"]
+    assert hours[11]["solcast_kw"] == 1.2 and hours[11]["forecast"]["p50"] == 3.0
+    assert hours[9]["solcast_kw"] is None and hours[9]["forecast"]["p50"] == 1.0
+
+
+def test_no_solcast_anywhere_leaves_the_line_empty(site):
+    hours = charts.day_charts(site, now=NOW, live=False)["days"][0]["hours"]
+    assert all(h["solcast_kw"] is None for h in hours)

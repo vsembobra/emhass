@@ -15,6 +15,20 @@ from datetime import datetime
 from pathlib import Path
 
 TEMP_PREFIX = ".emhass-shadow-"  # data_store's half-written files
+SECRET_MARKERS = ("api_key", "token", "password", "secret")
+
+
+def _redacted_options(raw: bytes) -> bytes:
+    """options.json without secrets (the Solcast API key and the like)."""
+    try:
+        options = json.loads(raw)
+    except ValueError:
+        return b"{}"  # unreadable: better nothing than a key
+    if isinstance(options, dict):
+        for key, value in options.items():
+            if value and any(m in key.lower() for m in SECRET_MARKERS):
+                options[key] = "***"
+    return json.dumps(options, ensure_ascii=False, indent=1).encode()
 
 
 def archive(data: Path, addon: dict | None, now: datetime) -> bytes:
@@ -38,7 +52,9 @@ def archive(data: Path, addon: dict | None, now: datetime) -> bytes:
             if path.is_symlink() or not path.is_file() or path.name.startswith(TEMP_PREFIX):
                 continue
             try:
-                z.writestr("data/" + path.relative_to(data).as_posix(), path.read_bytes())
+                name = path.relative_to(data).as_posix()
+                body = path.read_bytes()
+                z.writestr("data/" + name, _redacted_options(body) if name == "options.json" else body)
             except OSError:
                 continue  # removed while the archive was being built
     return buffer.getvalue()

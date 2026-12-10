@@ -245,7 +245,7 @@
   <div class="card full">
     <h3 data-i18n="daily_title" data-hint="hint_daily">Суточные данные, 14 дней (кВт·ч)</h3>
     <table>
-      <thead><tr><th data-i18n="th_date">Дата</th><th data-i18n="th_consumption">Потребление</th><th data-i18n="th_pv_plan" data-hint="hint_pv_plan">Солнце план</th><th data-i18n="th_pv_fact">Солнце факт</th><th data-i18n="th_curtailment_loss" data-hint="hint_curt_loss">Потери усечения</th><th data-i18n="th_batt_charge">Заряд АКБ</th><th data-i18n="th_batt_discharge">Разряд АКБ</th><th data-i18n="th_from_grid">Из сети</th><th data-i18n="th_min_soc" data-hint="hint_min_soc">Мин. SOC</th><th data-i18n="th_grid_down" data-hint="hint_grid_down">Сеть вниз, ч</th></tr></thead>
+      <thead><tr><th data-i18n="th_date">Дата</th><th data-i18n="th_consumption">Потребление</th><th data-i18n="th_pv_plan" data-hint="hint_pv_plan">Солнце план</th><th id="th-pv-solcast" data-i18n="th_pv_solcast" data-hint="hint_pv_solcast" style="display:none">Solcast</th><th data-i18n="th_pv_fact">Солнце факт</th><th data-i18n="th_curtailment_loss" data-hint="hint_curt_loss">Потери усечения</th><th data-i18n="th_batt_charge">Заряд АКБ</th><th data-i18n="th_batt_discharge">Разряд АКБ</th><th data-i18n="th_from_grid">Из сети</th><th data-i18n="th_min_soc" data-hint="hint_min_soc">Мин. SOC</th><th data-i18n="th_grid_down" data-hint="hint_grid_down">Сеть вниз, ч</th></tr></thead>
       <tbody id="daily"></tbody>
     </table>
   </div>
@@ -378,7 +378,7 @@ const I18N = {
     gc_title: "Заряд из сети по зонам",
     th_now: "Сейчас", th_needed: "Нужно", th_why: "Почему",
     daily_title: "Суточные данные, 14 дней (кВт·ч)",
-    th_date: "Дата", th_consumption: "Потребление", th_pv_plan: "Солнце план", th_pv_fact: "Солнце факт",
+    th_date: "Дата", th_consumption: "Потребление", th_pv_plan: "Солнце план", th_pv_solcast: "Solcast", th_pv_fact: "Солнце факт",
     th_curtailment_loss: "Потери усечения", th_batt_charge: "Заряд АКБ",
     th_batt_discharge: "Разряд АКБ", th_from_grid: "Из сети",
     th_min_soc: "Мин. SOC", th_grid_down: "Сеть вниз, ч",
@@ -418,7 +418,7 @@ const I18N = {
     period_line: "План от <b>{start}</b> · пол и резерв — на <b>{h0}–{h1}</b> · нагрузка и солнце — за 24 ч: <b>{startD} → {endD}</b>",
     hh_forecast: "прогноз", hh_none: "нет", hh_actual: "факт", hh_now: "сейчас",
     hh_throttled: " — урезано: батарея была полной, панели могли больше",
-    hh_soc: "SOC", hh_soc_plan: "план SOC",
+    hh_soc: "SOC", hh_soc_plan: "план SOC", hh_solcast: "Solcast",
     ser_forecast: "Прогноз", ser_band: "Коридор P10–P90", ser_actual: "Факт",
     ser_soc_actual: "Заряд, факт", ser_soc_plan: "Заряд, план",
     ser_charge_plan: "Заряд по плану", ser_floor: "Пол (резерв)", ser_floor_soc: "Пол SOC",
@@ -517,6 +517,8 @@ const I18N = {
     hint_gc: "Включать ли в зоне заряд батареи из сети: в дешёвые часы — да, в дорогие — только если батарея ниже резерва.",
     hint_daily: "Что было на самом деле по дням, из истории Home Assistant.",
     hint_pv_plan: "Прогноз выработки на этот день, выпущенный накануне вечером (P50) — тот же, что на графике прошедшего дня.",
+    hint_pv_solcast: "Прогноз Solcast на этот день, полученный накануне вечером (P50) — только для сравнения с нашим, в план не идёт.",
+    secret_set: "ключ сохранён — введите новый, чтобы заменить",
     hint_curt_loss: "Солнце, которое панели могли дать, но инвертор срезал: батарея была полной, а экспорта в сеть нет.",
     hint_min_soc: "Самый низкий заряд батареи за сутки.",
     hint_grid_down: "Сколько часов за сутки не было сети.",
@@ -569,7 +571,7 @@ const I18N = {
     gc_title: "Grid charging by zone",
     th_now: "Now", th_needed: "Needed", th_why: "Why",
     daily_title: "Daily data, 14 days (kWh)",
-    th_date: "Date", th_consumption: "Consumption", th_pv_plan: "Solar plan", th_pv_fact: "Solar actual",
+    th_date: "Date", th_consumption: "Consumption", th_pv_plan: "Solar plan", th_pv_solcast: "Solcast", th_pv_fact: "Solar actual",
     th_curtailment_loss: "Clipping loss", th_batt_charge: "Battery charge",
     th_batt_discharge: "Battery discharge", th_from_grid: "From grid",
     th_min_soc: "Min SOC", th_grid_down: "Grid down, h",
@@ -609,7 +611,7 @@ const I18N = {
     period_line: "Plan from <b>{start}</b> · floor and reserve for <b>{h0}–{h1}</b> · load and solar over 24 h: <b>{startD} → {endD}</b>",
     hh_forecast: "forecast", hh_none: "none", hh_actual: "actual", hh_now: "now",
     hh_throttled: " — clipped: the battery was full, the panels could give more",
-    hh_soc: "SOC", hh_soc_plan: "plan SOC",
+    hh_soc: "SOC", hh_soc_plan: "plan SOC", hh_solcast: "Solcast",
     ser_forecast: "Forecast", ser_band: "P10–P90 corridor", ser_actual: "Actual",
     ser_soc_actual: "Charge, actual", ser_soc_plan: "Charge, plan",
     ser_charge_plan: "Planned charge", ser_floor: "Floor (reserve)", ser_floor_soc: "SOC floor",
@@ -708,6 +710,8 @@ const I18N = {
     hint_gc: "Whether to enable battery grid charging in a zone: in cheap hours — yes, in expensive ones — only if the battery is below the reserve.",
     hint_daily: "What actually happened by day, from the Home Assistant history.",
     hint_pv_plan: "The day's solar forecast issued the evening before (P50) — the same one the past-day chart shows.",
+    hint_pv_solcast: "Solcast's forecast for the day as received the evening before (P50) — for comparison with ours only, never used by the plan.",
+    secret_set: "key saved — type a new one to replace it",
     hint_curt_loss: "Solar the panels could have produced but the inverter clipped: the battery was full and there is no grid export.",
     hint_min_soc: "The lowest battery charge of the day.",
     hint_grid_down: "How many hours of the day had no grid.",
@@ -872,11 +876,13 @@ function renderMetrics(m) {
 
 function renderDaily(days) {
   const v = x => x == null ? "—" : x;
+  const solcast = days.some(d => d.pv_solcast_kwh != null);
+  document.getElementById("th-pv-solcast").style.display = solcast ? "" : "none";
   document.getElementById("daily").innerHTML = days.slice().reverse().map(d => {
     const loss = d.pv_curtailment_loss_kwh != null
       ? '<span style="color:var(--warn)">-' + d.pv_curtailment_loss_kwh + "</span> <span class='muted'>(" + d.pv_curtailed_hours + " h)</span>"
       : (d.pv_curtailed_hours > 0 ? "<span class='muted'>" + t("daily_curtail_noest", {h: d.pv_curtailed_hours}) + "</span>" : "0");
-    return "<tr><td>" + d.date + "</td><td>" + v(d.load_kwh) + "</td><td>" + v(d.pv_plan_kwh) + "</td><td>" + v(d.pv_measured_kwh) +
+    return "<tr><td>" + d.date + "</td><td>" + v(d.load_kwh) + "</td><td>" + v(d.pv_plan_kwh) + "</td><td>" + (solcast ? v(d.pv_solcast_kwh) + "</td><td>" : "") + v(d.pv_measured_kwh) +
       "</td><td>" + loss + "</td><td>" + v(d.battery_charge_kwh) + "</td><td>" + v(d.battery_discharge_kwh) +
       "</td><td>" + v(d.grid_import_kwh) + "</td><td>" + (d.min_soc_pct == null ? "—" : d.min_soc_pct + "%") +
       "</td><td>" + (d.grid_down_hours || "—") + "</td></tr>";
@@ -1260,6 +1266,9 @@ function renderOptions(groups) {
           (item.max != null ? " max='" + item.max + "'" : "") +
           " step='" + (item.step || 1) + "' value='" + (item.value ?? "") +
           "' data-original='" + (item.value ?? "") + "' oninput='onOptionInput()'>";
+      } else if (item.type === "secret") {
+        input = "<input type='password' autocomplete='new-password' " + attrs + " value='' data-original=''" +
+          (item.is_set ? " placeholder='" + esc(t("secret_set")) + "'" : "") + " oninput='onOptionInput()'>";
       } else {
         input = "<input type='text' " + attrs + " value='" + esc(item.value ?? "") +
           "' data-original='" + esc(item.value ?? "") + "' oninput='onOptionInput()'" +
@@ -1603,6 +1612,7 @@ function hourHint(h, next) {
   if (h.grid_plan_kw != null) txt += " · " + t("hh_grid_plan") + " " + kw(h.grid_plan_kw);
   if (h.soc_pct != null) txt += " · " + t("hh_soc") + " " + Math.round(h.soc_pct) + "%";
   if (h.soc_plan_pct != null) txt += " · " + t("hh_soc_plan") + " " + Math.round(h.soc_plan_pct) + "%";
+  if (h.solcast_kw != null) txt += " · " + t("hh_solcast") + " " + kw(h.solcast_kw);
   if (h.floor_plan_pct != null) txt += " · " + t("hh_floor") + " " + Math.round(h.floor_plan_pct) + "%";
   if (h.cheap) txt += " · " + t("hh_cheap");
   if (h.outage) txt += " · " + t("hh_outage");
@@ -1726,6 +1736,8 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
     t("ser_grid_actual"), t("ser_grid_plan"),
     t("ser_soc_actual"), t("ser_soc_plan"), t("ser_floor_plan"),
     t("ser_load_actual"), t("ser_load_forecast")];
+  const solcast = day.hours.some(h => h.solcast_kw != null);
+  if (solcast) legend.splice(3, 0, t("ser_solcast"));
   return {
     animationDurationUpdate: expanded ? 0 : 600,
     axisPointer: {link: [{xAxisIndex: "all"}], lineStyle: {color: "rgba(230,232,238,.35)"}},
@@ -1756,6 +1768,9 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
        encode: {x: 0, y: 2}, data: actual, z: 3,
        renderItem: columnBar(.38, i => ({fill: actual[i][3] ? hatch() : EC.actual,
          stroke: EC.surface, lineWidth: 2, opacity: actual[i][4] ? .75 : 1}))},
+      ...(solcast ? [{name: t("ser_solcast"), type: "line", xAxisIndex: 0, yAxisIndex: 0, z: 4,
+       showSymbol: false, connectNulls: false, lineStyle: {width: 2, type: "dashed", color: "#b39ddb"},
+       itemStyle: {color: "#b39ddb"}, data: day.hours.map(h => h.solcast_kw ?? null)}] : []),
       {name: t("ser_load_actual"), type: "line", xAxisIndex: 0, yAxisIndex: 0,
        showSymbol: false, connectNulls: false, lineStyle: {width: 2, color: "#e6ac63"},
        itemStyle: {color: "#e6ac63"}, data: day.hours.map(h => h.load_actual_kw ?? null)},

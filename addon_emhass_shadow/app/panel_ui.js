@@ -39,6 +39,7 @@ const PANEL_I18N = {
     decision_series:'Запас повышен из-за недавних отключений.',
     solar_clipping:'Ожидаемое ограничение генерации: ≈{v} кВт·ч (модель)',
     ser_load_actual:'Потребление — факт', ser_load_forecast:'Потребление — прогноз',
+    ser_solcast:'Солнце — Solcast',
     th_curtailment_loss:'Ограничение солнца, оценка',
   },
   en: {
@@ -77,6 +78,7 @@ const PANEL_I18N = {
     decision_series:'Reserve is raised because of recent outages.',
     solar_clipping:'Expected generation clipping: ≈{v} kWh (model)',
     ser_load_actual:'Consumption — actual', ser_load_forecast:'Consumption — forecast',
+    ser_solcast:'Solar — Solcast',
     th_curtailment_loss:'Solar clipping, estimate',
   }
 };

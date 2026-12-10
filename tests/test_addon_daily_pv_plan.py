@@ -119,3 +119,13 @@ def test_half_hour_zone_gets_its_evening_plan(tmp_path, monkeypatch):
     now = pd.Timestamp("2026-11-21 14:00", tz="Asia/Kolkata")
     row = next(r for r in daily.daily_stats(14, now=now) if r["date"] == "2026-11-20")
     assert row["pv_plan_kwh"] == 48.0 and row["pv_measured_kwh"] == 24.0
+
+
+def test_each_day_shows_solcast_from_the_evening_before(site, tmp_path):
+    log = learning.read_forecast_log(tmp_path / "forecast_log.jsonl")
+    log[0]["solcast"] = {"p10": [1.0] * 48, "p50": [1.5] * 48, "p90": [2.0] * 48}
+    (tmp_path / "forecast_log.jsonl").write_text("\n".join(json.dumps(e) for e in log) + "\n")
+    rows = {r["date"]: r for r in daily.daily_stats(14)}
+    yesterday = (site - pd.Timedelta(days=1)).date().isoformat()
+    assert rows[yesterday]["pv_solcast_kwh"] == 36.0 and rows[yesterday]["pv_plan_kwh"] == 48.0
+    assert all(r["pv_solcast_kwh"] is None for d, r in rows.items() if d != yesterday)

@@ -45,6 +45,21 @@ The selection takes effect on the next run with the same LightGBM algorithm.
 The live forecast and the historical forecasts used for training use the same
 weather model. No other weather services or API keys are needed for this setting.
 
+**Solcast, for comparison only.** With a Solcast API key (`solcast_api_key`, the
+free Hobbyist plan is enough) and one or more rooftop site IDs
+(`solcast_rooftop_id`, comma-separated, created on solcast.com with the site's
+location, power and orientation), each run also logs Solcast's P10/P50/P90 next
+to our own forecast. It is drawn as the dashed "Solar — Solcast" line on the day
+chart and as the "Solcast" column in History (the day as forecast the evening
+before), so the two can be compared against the measured PV. **It never
+reaches the plan.** Each rooftop costs one call; `solcast_daily_calls`
+(default 4) spreads the calls over the UTC day, failed calls included, and a
+rate-limit reply stops calls until the next day. The free plan allows about ten
+calls a day per key, shared with other software such as the Home Assistant
+Solcast integration. A saved key is never shown in the dashboard again; it is
+removed from the diagnostics archive and never written to the cache
+(`solcast_cache.json`, which also keeps the last error).
+
 The first time you select another weather model, the add-on downloads its weather history separately and
 trains the load and generation models — this run may take longer than usual.
 If training fails, the standard fallback forecasts are used and identified in the
@@ -210,7 +225,8 @@ are no longer created. Logical filenames:
 log), `forecast_log.jsonl` (issued forecasts), `models/` (models),
 `retrain_state.json`, `drift_state.json`, `hardware.json`, `tuning.json`,
 `metrics.jsonl`, `shadow_reports/` (each day's report), `weather_archive/`
-(weather snapshots from the last 7 days).
+(weather snapshots from the last 7 days), `solcast_cache.json` (the last
+Solcast download, only when Solcast is set).
 
 Hourly history, issued forecasts, weather history, metrics, training state,
 reports, and weather snapshots are stored losslessly in gzip (`.jsonl.gz` / `.json.gz`). Legacy uncompressed
@@ -723,7 +739,7 @@ Select **Solar Reserve** in the Home Assistant sidebar.
 - **History**: daily data for 14 days (with **Solar plan**, the forecast
   issued the evening before, next to **Solar actual**), forecast accuracy, self-learning,
   recommendation history, and buttons for loading history, retraining, and
-  downloading a diagnostics archive (it holds the site's coordinates).
+  downloading a diagnostics archive (it holds the site's coordinates; API keys are removed).
   Losses from solar curtailment are labelled as estimates.
 - **Settings**: all 57 parameters and sensors. Search matches names,
   help text, and parameter keys, including hidden advanced parameters.

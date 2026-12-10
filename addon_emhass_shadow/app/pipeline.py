@@ -41,6 +41,7 @@ import pandas as pd
 import policy
 import settings_lists
 import snow
+import solcast
 import tuner
 import weather_models
 
@@ -1335,6 +1336,33 @@ def archive_weather(site) -> tuple[pd.DataFrame, str, bool]:
         received = files[-1].stem
         payload = data_store.read_json(files[-1])
     return _weather_frame(payload), received + ".json", stale
+
+
+def _solcast_get(url: str, api_key: str) -> str:
+    request = urllib.request.Request(
+        url, headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+    )
+    with urllib.request.urlopen(request, timeout=30, context=TLS_CONTEXT) as response:
+        return response.read().decode("utf-8")
+
+
+def solcast_shadow(opts: dict, starts, now: datetime | None = None, fetch=None) -> dict | None:
+    """Solcast's P10/P50/P90 per hour start, logged next to our forecast for
+    comparison only (never used by the plan); None unless a key and a
+    rooftop are set."""
+    key = str(opts.get("solcast_api_key") or "").strip()
+    roofs = solcast.rooftop_ids(opts.get("solcast_rooftop_id"))
+    if not key or not roofs:
+        return None
+    cache = solcast.cached(
+        DATA / solcast.CACHE_FILE,
+        now or datetime.now(UTC),
+        fetch or _solcast_get,
+        key,
+        roofs,
+        int(opts.get("solcast_daily_calls") or solcast.DEFAULT_DAILY_CALLS),
+    )
+    return solcast.hourly(cache, starts)
 
 
 def fetch_ensemble(site) -> dict | None:
@@ -2957,7 +2985,9 @@ def update_options(changes: dict, lang: str = "ru") -> dict:
         settings_lists.check_topology(opts, lang)
         _post_options(opts)
         _write_options(opts)
-    return {"saved": filtered, "cleared": cleared, "rejected": rejected}
+    secrets = {k for k, m in options_meta.OPTION_META.items() if m["type"] == "secret"}
+    saved = {k: ("***" if k in secrets and v else v) for k, v in filtered.items()}
+    return {"saved": saved, "cleared": cleared, "rejected": rejected}
 
 
 def apply_discovery(candidate: dict, lang: str = "ru") -> dict:
@@ -3628,6 +3658,11 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
     # every TOU zone (see optimize.zone_targets / recommend_zone_socs).
     reserve_floors_plan = [settings.floor_for_energy(kwh)[0] for kwh in reserve_by_hour]
     try:
+        # Shadow only: logged for the comparison against the measured PV.
+        solcast_block = solcast_shadow(opts, starts_plan, issue)
+    except Exception:
+        solcast_block = None
+    try:
         learning.append_forecast_log(
             DATA / "forecast_log.jsonl",
             learning.log_entry(
@@ -3667,6 +3702,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
                     "load_p50_used": [
                         round(float(v), 3) for v in load_prediction["load_p50_kw"].iloc[:PLAN_HOURS]
                     ],
+                    **({"solcast": solcast_block} if solcast_block else {}),
                 },
             ),
         )

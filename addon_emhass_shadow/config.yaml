@@ -9,7 +9,7 @@ description: >-
   хуже, определяет ёмкость батареи и ориентацию панелей. По умолчанию
   только советует; с «Применять план к инвертору» пишет цели в инвертор.
 
-version: "0.31.0"
+version: "0.32.0"
 slug: emhass_shadow
 init: false
 arch:
@@ -57,6 +57,9 @@ schema:
   autotune: bool
   panel_kwp: float(0.5,100)
   open_meteo_model: list(auto|ecmwf|icon|gfs)
+  solcast_api_key: password?
+  solcast_rooftop_id: str?
+  solcast_daily_calls: int(1,50)?
   deferrable_loads:
     - name: str
       power_kw: float(0.1,30)
@@ -130,6 +133,15 @@ translations:
       open_meteo_model:
         name: Погодная модель Open-Meteo
         description: Auto — автоматический подбор; ECMWF — IFS HRES; ICON и GFS — Seamless. История и обучение каждой модели хранятся отдельно.
+      solcast_api_key:
+        name: Ключ API Solcast (для сравнения)
+        description: Необязательно. Ключ с solcast.com (бесплатный тариф Hobbyist). Прогноз Solcast только записывается рядом с нашим для сравнения и в план не идёт.
+      solcast_rooftop_id:
+        name: ID крыш Solcast
+        description: ID «крыши» (rooftop site) с solcast.com; несколько — через запятую. Координаты, мощность и ориентацию вы задаёте там же.
+      solcast_daily_calls:
+        name: Запросов к Solcast в день
+        description: Каждая крыша — один запрос. Бесплатный тариф — около 10 в день на ключ, общий с другими программами (например, интеграцией Solcast в Home Assistant). По умолчанию 4.
       latitude:
         name: Широта
         description: Широта объекта в градусах. Нужна для расчёта высоты солнца и погоды. Пустое поле — берётся расположение дома из настроек Home Assistant.
@@ -315,6 +327,15 @@ translations:
       open_meteo_model:
         name: Open-Meteo weather model
         description: Auto uses automatic selection; ECMWF uses IFS HRES; ICON and GFS use Seamless. Each selection has separate history and training.
+      solcast_api_key:
+        name: Solcast API key (for comparison)
+        description: Optional. A key from solcast.com (free Hobbyist plan). The Solcast forecast is only logged next to ours for comparison and never reaches the plan.
+      solcast_rooftop_id:
+        name: Solcast rooftop IDs
+        description: The rooftop site ID from solcast.com; several separated by commas. Location, power and orientation are set there.
+      solcast_daily_calls:
+        name: Solcast calls per day
+        description: Each rooftop is one call. The free plan allows about 10 a day per key, shared with other software (such as the Home Assistant Solcast integration). Default 4.
       latitude:
         name: Latitude
         description: Site latitude in degrees. Used for solar geometry and weather. Left empty, the home location from the Home Assistant settings is used.

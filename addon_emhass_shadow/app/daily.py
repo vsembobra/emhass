@@ -47,15 +47,18 @@ def _potential_pv(bundle, hours: pd.DatetimeIndex) -> pd.Series:
     return prediction.reindex(hours)
 
 
-def _evening_pv_kwh(entries: list[dict], issues: list[pd.Timestamp], day: pd.Timestamp) -> float | None:
+def _evening_pv_kwh(
+    entries: list[dict], issues: list[pd.Timestamp], day: pd.Timestamp, source: str = "pv"
+) -> float | None:
     """The day's PV P50 (kWh) as forecast the evening before: the same rule
-    as the day chart's past days, so the table and the chart agree."""
+    as the day chart's past days, so the table and the chart agree.
+    ``source="solcast"``: Solcast's, logged in the same runs."""
     before = day.tz_convert("UTC")
     earlier = entries[: bisect.bisect_left(issues, before)]  # the log is in issue order
     if not earlier:
         return None
     hours = charts.day_hours(day)
-    p50 = [f["p50"] for h in hours if (f := charts._forecast(earlier, h, before=before))]
+    p50 = [f["p50"] for h in hours if (f := charts._forecast(earlier, h, source, before))]
     return round(sum(p50), 2) if p50 else None
 
 
@@ -119,6 +122,7 @@ def daily_stats(days: int = 14, now: pd.Timestamp | None = None) -> list[dict]:
                 if pv.notna().any()
                 else None,
                 "pv_plan_kwh": _evening_pv_kwh(entries, issues, day),
+                "pv_solcast_kwh": _evening_pv_kwh(entries, issues, day, "solcast"),
                 "pv_curtailed_hours": int(len(cur_hours)),
                 "pv_curtailment_loss_kwh": round(lost, 2) if lost is not None else None,
                 "battery_charge_kwh": round(abs(float(batt[batt < 0].sum())), 2),
