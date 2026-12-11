@@ -167,3 +167,15 @@ def test_predictions_never_see_the_week_they_forecast(tmp_path, monkeypatch):
     result = backtest.run(data, n_windows=1, days=7)
     start = pd.Timestamp(result["windows"][0]["start_utc"])
     assert seen and max(seen) < start
+
+
+def test_hours_without_archived_weather_are_not_scored(tmp_path):
+    # The day-ahead history trails the audit by a day or two: a model fed no
+    # weather made up a forecast there, and the last week looked far off.
+    data = _site(tmp_path)
+    path = data / "weather_previous_day1.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    path.write_text("\n".join(json.dumps(r) for r in rows[: -48]) + "\n")
+    result = backtest.run(data, n_windows=1, days=7)
+    replay = result["windows"][0]["replay"]
+    assert replay["days"] == 5  # the last two days had no forecast weather

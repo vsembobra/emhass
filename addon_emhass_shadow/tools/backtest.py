@@ -230,8 +230,13 @@ def predict(m: SimpleNamespace, data: Path, wins) -> dict[int, pd.DataFrame | st
             hours = pd.date_range(start, end, freq="h", inclusive="left")
             frame = m.pipeline.pv_weather_frame(bundle.geometry, weather, hours, "_previous_day1")
             prediction = bundle.predict(frame)
+            # The archived day-ahead weather trails the audit by a day or two;
+            # without it the model has nothing to forecast from. Radiation
+            # stamped H+1 is the mean over the hour starting at H.
+            known = weather["shortwave_radiation_previous_day1"].reindex(hours + HOUR).notna().to_numpy()
             out[i] = pd.DataFrame(
-                {q: prediction[f"pv_{q}_kw"].to_numpy(dtype=float) for q in QUANTILES}, index=hours
+                {q: np.where(known, prediction[f"pv_{q}_kw"].to_numpy(dtype=float), np.nan) for q in QUANTILES},
+                index=hours,
             )
         except Exception as error:  # a window too early to train on, an old API
             out[i] = f"{type(error).__name__}: {error}"
