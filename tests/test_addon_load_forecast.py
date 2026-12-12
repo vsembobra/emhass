@@ -176,3 +176,18 @@ def test_rows_of_another_inverter_set_never_feed_the_lags():
     clean["load_filter"] = "keep"
     pipeline.forecast_load(bundle, clean, STARTS_PLAN, ISSUE, _weather())
     assert bundle.calls[-2][1].loc[STARTS_PLAN[:24], "load_lag_24"].notna().all()
+
+
+def test_outage_hours_are_no_lags_as_in_training():
+    """Training blanks hours that are no load targets; the forecast must read the same lags."""
+    bundle = RecordingBundle()
+    audit = _audit(temp=5.0)
+    audit["load_filter"] = "keep"
+    audit["critical_load_kw"] = 0.3  # part of the house only: an outage cuts the load
+    outage = audit.index[-24:-20]  # the same hours of the day as the first plan hours
+    audit.loc[outage, "load_kw"] = 0.3
+    audit.loc[outage, "load_filter"] = "grid_quality"
+    pipeline.forecast_load(bundle, audit, STARTS_PLAN, ISSUE, _weather())
+    day1 = bundle.calls[0][1].loc[STARTS_PLAN[:24]]
+    assert day1["load_lag_24"].iloc[:4].isna().all()
+    assert day1["load_lag_24"].iloc[4:].notna().all()

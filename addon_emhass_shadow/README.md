@@ -181,14 +181,23 @@ of each entity and binding errors. You can also edit names there with autocomple
 
 | Destination | Service | When |
 | --- | --- | --- |
-| TOU zone SOC | `number.set_value` | The change is at least one inverter SOC step |
+| TOU zone SOC | `number.set_value` | Any raise; a lowering of at least one inverter SOC step |
 | Zone grid-charge flag | `select.select_option`, `switch.turn_on/off`, `input_boolean.turn_on/off` | Only if a template is configured |
 
 The add-on only reads the lower SOC threshold (`floor_input_entity`) and never changes it.
 
 Each write is **read back** after 3 seconds: SOC must
-match within half a step, and the switch must be in the requested
+match within half a step (half the change, for a raise smaller than a step),
+and the switch must be in the requested
 position. Otherwise, the write is listed under “write errors”, not “applied”.
+A full write in which nothing was confirmed does not start the write
+interval: the next run writes again.
+
+When the optimizer is on but could not make the plan (an error, or a floor
+the battery cannot reach in time), the stand-in targets only raise zones: a
+lowering waits for the next optimizer plan, and the run does not start the
+write interval. A zone whose grid-charge flag is being switched on is always
+written to its target together with the flag, lowering included.
 
 ### What the add-on publishes (if `publish_sensors` is enabled)
 
@@ -556,8 +565,9 @@ The BMS counts SOC through a shunt and corrects it at full charge. The counting 
 reached 100% for longer than `calibration_interval_days` (14 by default),
 the add-on charges it to 100% during the next overnight window: the
 tariff's cheap hours, or 00:00–07:00 without a tariff. The plan receives a
-100% floor at the end of the window, and its zones receive a 100% target
-with grid charging enabled. A full charge from solar, your automation, or
+100% floor at the end of the window, and the zones lying wholly inside the
+window receive a 100% target with grid charging enabled (a zone that only
+overlaps it would charge at the day price outside the window). A full charge from solar, your automation, or
 a previous calibration resets the timer. Once SOC reaches 99% (or the
 maximum SOC if it is lower), the next recalculation ends calibration.
 Disable it with `calibration_charge_enabled`.

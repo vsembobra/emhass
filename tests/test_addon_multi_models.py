@@ -241,3 +241,24 @@ def test_set_aside_bundle_retrains_without_waiting_for_the_schedule(monkeypatch,
     ran.clear()
     retrain.retrain_if_due()
     assert not ran
+
+
+def test_failed_model_retrains_daily_not_after_the_whole_interval(monkeypatch, tmp_path):
+    from datetime import timedelta
+
+    ran = _scheduled_env(monkeypatch, tmp_path, timedelta(days=2))
+    retrain.retrain_if_due()
+    assert not ran  # no failure on record: the schedule holds
+    state = retrain._load_state()
+    state["models"] = {"load": {"status": "kept"}, "pv": {"status": "failed", "error": "weather"}}
+    retrain._save_state(state)
+    retrain.retrain_if_due()
+    assert ran  # the PV model failed two days ago: try again now
+    from datetime import UTC, datetime
+
+    state = retrain._load_state()
+    state["last_retrain_utc"] = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    retrain._save_state(state)
+    ran.clear()
+    retrain.retrain_if_due()
+    assert not ran  # at most once a day

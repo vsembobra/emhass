@@ -320,3 +320,25 @@ def test_solcast_shows_next_to_our_forecast_when_logged(site, tmp_path):
 def test_no_solcast_anywhere_leaves_the_line_empty(site):
     hours = charts.day_charts(site, now=NOW, live=False)["days"][0]["hours"]
     assert all(h["solcast_kw"] is None for h in hours)
+
+
+def test_current_hour_shows_energy_produced_so_far_not_the_power_right_now(site, monkeypatch):
+    """12:00-12:30 at 1 kW for 20 min then 4 kW for 10 min: 1.0 kWh so far,
+    whatever the inverter reads at this moment (4 kW)."""
+    entity = "sensor.pv"
+    monkeypatch.setattr(pipeline, "_role_pairs", lambda ent, field: [(entity, 1.0)])
+    monkeypatch.setattr(pipeline, "ha_get", lambda path, timeout=10: {"state": "4.0"})
+    monkeypatch.setattr(
+        pipeline,
+        "fetch_history",
+        lambda start, end, entities: {
+            entity: [
+                {"state": "1.0", "last_updated": "2026-11-21T11:50:00+00:00"},
+                {"state": "4.0", "last_updated": "2026-11-21T12:20:00+00:00"},
+            ]
+        },
+    )
+    hour = charts.day_charts(site, now=NOW)["days"][0]["hours"][12]
+    assert hour["current"] is True
+    assert hour["actual_kw"] == pytest.approx(1.0)
+    assert hour["live_kw"] == 4.0

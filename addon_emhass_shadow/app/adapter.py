@@ -45,16 +45,23 @@ class InverterCaps:
 
     @property
     def controls_grid_charge(self) -> bool:
-        return bool(self.grid_charge_template.strip())
+        return bool(self.grid_charge_entities())
 
     def ceil_soc(self, soc: float) -> float:
         """Round a SOC fraction UP to the inverter's step (never shave reserve)."""
         return math.ceil(soc / self.soc_step - 1e-9) * self.soc_step
 
     def grid_charge_entities(self) -> list[str]:
-        if not self.controls_grid_charge:
+        """One grid-charge entity per zone; none without a template or with
+        one that cannot be expanded or names the same entity for two zones
+        (options saved in the Supervisor tab skip the panel's check)."""
+        if not self.grid_charge_template.strip():
             return []
-        return [self.grid_charge_template.format(n=n) for n in range(1, self.zones + 1)]
+        try:
+            entities = [self.grid_charge_template.format(n=n) for n in range(1, self.zones + 1)]
+        except (KeyError, IndexError, ValueError):
+            return []
+        return entities if len(set(entities)) == len(entities) else []
 
 
 RESERVE_SLACK_PP = 2.0  # BMS reading jitter around the floor the inverter holds

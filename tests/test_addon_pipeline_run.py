@@ -765,3 +765,122 @@ def test_optimizer_and_self_correction_failures_are_reported(fake_site, monkeypa
     assert report["data"]["self_learning_error"].startswith("ZeroDivisionError")
     assert "Оптимизатор завершился ошибкой" in report["summary"]
     assert "Самокоррекция прогнозов не сработала" in report["summary"]
+
+
+def test_master_zone_template_without_a_zone_number_writes_nothing(fake_site):
+    """Saved in the Supervisor tab (no panel check): all zones would share one entity."""
+    fake_site["setup"](apply_mode=True, tou_soc_entity_template="number.inverter_program_1_soc")
+    ent = pipeline.resolve_entities(pipeline.options())
+    assert ent["tou_soc"] == [] and ent["tou_time"] == []
+    assert ent["inverters"][0]["tou_soc"] == []
+    report = pipeline.run()
+    assert not _zone_writes(fake_site)
+    assert any("запись пропущена" in e for e in report["advisory"]["apply_errors"])
+    fake_site["setup"](tou_soc_entity_template="number.inverter_program_{zone}_soc")
+    assert pipeline.resolve_entities(pipeline.options())["tou_soc"] == []
+
+
+def test_unconfirmed_full_write_does_not_start_the_write_interval(fake_site, monkeypatch):
+    fake_site["setup"](apply_mode=True)
+    working = pipeline.ha_service
+    monkeypatch.setattr(pipeline, "ha_service", lambda *a: None)  # accepted, not applied
+    report = pipeline.run()
+    assert report["advisory"]["apply_errors"] and report["advisory"]["applied"] == []
+    assert pipeline._last_apply_utc() is None
+    monkeypatch.setattr(pipeline, "ha_service", working)
+    report = pipeline.run()  # the next run is a full write again, not a throttled one
+    assert _zone_writes(fake_site) and report["apply_deferred"]["count"] == 0
+    assert pipeline._last_apply_utc() is not None
+
+
+def test_failed_optimizer_never_lowers_zones_or_starts_the_interval(fake_site, monkeypatch):
+    fake_site["setup"](apply_mode=True)
+    _reset_zones(fake_site, "80")  # e.g. the night charge target of the last good plan
+    fake_site["states"]["number.inverter_program_3_soc"] = "5"  # below min SOC: a raise
+
+    def boom(*args, **kwargs):
+        raise ZeroDivisionError("division by zero")
+
+    run_plan = pipeline.optimize.run_plan
+    monkeypatch.setattr(pipeline.optimize, "run_plan", boom)
+    report = pipeline.run()
+    writes = {s[2]["entity_id"]: float(s[2]["value"]) for s in _zone_writes(fake_site)}
+    assert list(writes) == ["number.inverter_program_3_soc"] and writes["number.inverter_program_3_soc"] > 5
+    assert report["apply_deferred"]["count"] == 5
+    assert "когда оптимизатор снова рассчитает план" in report["summary"]
+    assert pipeline._last_apply_utc() is None
+    monkeypatch.setattr(pipeline.optimize, "run_plan", run_plan)
+    fake_site["services"].clear()
+    pipeline.run()  # the good plan is a full write: it may lower
+    assert any(float(s[2]["value"]) < 80 for s in _zone_writes(fake_site))
+    assert pipeline._last_apply_utc() is not None
+
+
+def test_unreadable_grid_charge_flag_blocks_every_write(fake_site):
+    for n in range(1, 7):
+        fake_site["states"][f"switch.inverter_program_{n}_charging"] = "off"
+    fake_site["states"]["switch.inverter_program_3_charging"] = "unavailable"
+    fake_site["setup"](
+        apply_mode=True, tou_grid_charge_entity_template="switch.inverter_program_{n}_charging"
+    )
+    report = pipeline.run()
+    assert not [s for s in fake_site["services"] if s[1] in ("set_value", "turn_on", "turn_off")]
+    errors = report["advisory"]["apply_errors"]
+    assert any("запись пропущена" in e and "зона 3" in e for e in errors)
+    assert pipeline._last_apply_utc() is None
+
+
+def _one_zone(fake_site, soc_pct):
+    fake_site["setup"](tou_grid_charge_entity_template="switch.inverter_program_{n}_charging")
+    ent = pipeline.resolve_entities(pipeline.options())
+    return ent, {0: [{"n": 1, "from": "00:00", "soc_pct": soc_pct}]}
+
+
+def _flag(current, desired=True):
+    return {
+        "n": 1, "desired": desired, "for_reserve": True, "reason": "резерв",
+        "entity": "switch.inverter_program_1_charging", "current": current,
+        "target_state": "on" if desired else "off",
+    }
+
+
+def test_zone_is_lowered_with_the_flag_that_makes_it_a_charge_target(fake_site):
+    """Throttled: the reserve flag goes on at once; a stale 80 % must not stay next to it."""
+    ent, programs = _one_zone(fake_site, 80.0)
+    opts = pipeline.options()
+    items, deferred = pipeline.write_targets(ent, programs, {1: 40}, [_flag("off")], 5, opts, {1: 40})
+    assert [(i["label"], i["expected"]) for i in items] == [("заряд из сети, зона 1", "on"), ("зона 1", 40.0)]
+    assert deferred == 0
+    # The flag is already on, nothing switches it: the lowering waits as before.
+    items, deferred = pipeline.write_targets(ent, programs, {1: 40}, [_flag("on")], 5, opts, {1: 40})
+    assert items == [] and deferred == 1
+
+
+def test_a_raise_of_under_one_step_is_written_and_a_lowering_is_not(fake_site):
+    ent, _ = _one_zone(fake_site, 0)
+    opts = pipeline.options()
+
+    def write(soc_pct, target, zone_reserve=None):
+        programs = {0: [{"n": 1, "from": "00:00", "soc_pct": soc_pct}]}
+        items, _ = pipeline.write_targets(ent, programs, {1: target}, [], 5, opts, zone_reserve)
+        return [(i["expected"], i["step"]) for i in items]
+
+    assert write(37.0, 40) == [(40.0, 3.0)]  # set by hand, below the reserve
+    assert write(37.0, 90, {1: 40}) == [(40.0, 3.0)]  # throttled: up to the reserve
+    assert write(43.0, 40) == []  # rounding noise downwards: no churn
+    assert write(40.0, 40) == []
+    # An ignored raise of 2 pp is not within the read-back tolerance.
+    fake_site["states"]["number.inverter_program_1_soc"] = "38"
+    item = {
+        "prefix": "", "label": "зона 1", "entity": "number.inverter_program_1_soc",
+        "service": ("number", "noop", {}), "expected": 40.0, "step": 2.0,
+    }
+    confirmed, errors = pipeline.execute_writes([item], 5)
+    assert confirmed == [] and errors == ["зона 1 (запись не подтверждена)"]
+
+
+def test_apply_mode_switched_off_in_the_supervisor_tab_is_seen(fake_site, monkeypatch):
+    opts = fake_site["setup"](apply_mode=True)
+    assert pipeline._apply_mode_still_on()
+    monkeypatch.setattr(pipeline, "supervisor_options", lambda: {**opts, "apply_mode": False})
+    assert not pipeline._apply_mode_still_on()

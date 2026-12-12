@@ -156,6 +156,32 @@ def _live(opts: dict) -> tuple[float | None, float | None]:
     return pipeline.sum_parts(parts), read(ent["soc"], 1.0)
 
 
+def _produced_this_hour(opts: dict, now: datetime) -> float | None:
+    """PV energy (kWh) measured since the current hour began. Each reading is
+    held until the next one, as HA records state changes; None when HA has
+    no history for the hour."""
+    ent = pipeline.resolve_entities(opts)
+    pairs = [(str(e or "").strip(), sc) for e, sc in pipeline._role_pairs(ent, "pv_measured_kw")]
+    pairs = [(e, sc) for e, sc in pairs if e]
+    hour = pd.Timestamp(now).floor("h").to_pydatetime()
+    try:
+        history = pipeline.fetch_history(hour, now, [e for e, _ in pairs])
+    except Exception:
+        return None
+    parts = []
+    for entity, scale in pairs:
+        samples = pipeline.numeric_samples(history.get(entity, []), scale)
+        if not samples:
+            parts.append(None)
+            continue
+        kwh = 0.0
+        for (at, value), (until, _) in zip(samples, [*samples[1:], (now, 0.0)]):
+            seconds = (min(until, now) - max(at, hour)).total_seconds()
+            kwh += value * max(seconds, 0.0) / 3600.0
+        parts.append(kwh)
+    return pipeline.sum_parts(parts)
+
+
 def day_hours(start: pd.Timestamp) -> pd.DatetimeIndex:
     """The whole UTC hours that start within the local day beginning at
     ``start``: forecasts and measurements are kept on that grid, so in a
@@ -224,6 +250,7 @@ def day_charts(
     grid_plan = _grid_plan(reports)
     cheap_windows = optimize._cheap_windows(opts) if opts.get("tariff_enabled", False) else []
     live_pv, live_soc = _live(opts) if live and day == 0 else (None, None)
+    produced = _produced_this_hour(opts, now) if live and day == 0 else None
 
     def number(row, column) -> float | None:
         if row is None or column not in row or pd.isna(row[column]):
@@ -248,7 +275,9 @@ def day_charts(
         )
         is_current = stamp == current
         if is_current:
-            actual = live_pv if live_pv is not None else actual
+            # The bar is the hour's energy, like the forecast it stands next
+            # to: what has been produced so far, not the power at this moment.
+            actual = produced if produced is not None else actual
             soc = live_soc / 100.0 if live_soc is not None else soc
         hours.append(
             {
@@ -256,6 +285,7 @@ def day_charts(
                 "label": stamp.tz_convert(tz).strftime("%H"),
                 "forecast": _forecast(entries, stamp, before=before),
                 "actual_kw": None if actual is None else round(actual, 3),
+                "live_kw": live_pv if is_current else None,
                 "load_actual_kw": number(row, "load_kw"),
                 "load_forecast_kw": (_forecast(entries, stamp, "load", before) or {}).get("p50"),
                 "solcast_kw": (_forecast(entries, stamp, "solcast", before) or {}).get("p50"),

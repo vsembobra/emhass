@@ -66,3 +66,42 @@ def test_no_refetch_when_complete(tmp_path, monkeypatch):
     )
     weather = retrain._ensure_weather_history(SITE, pd.Timestamp("2026-11-06", tz="UTC"))
     assert len(weather) == len(full)
+
+
+def _stored(tmp_path, start, end):
+    stored = _chunk(pd.Timestamp(start, tz="UTC"), pd.Timestamp(end, tz="UTC"))
+    stored.reset_index(names="start_utc").to_json(
+        tmp_path / "weather.jsonl", orient="records", lines=True, date_format="iso"
+    )
+    (tmp_path / "weather.location.json").write_text('{"latitude": 45.0, "longitude": 34.0}')
+    return stored
+
+
+def test_failed_extension_keeps_the_stored_history(tmp_path, monkeypatch):
+    """One timed-out chunk used to drop the whole history for that retrain."""
+    monkeypatch.setattr(retrain, "WEATHER_HIST", tmp_path / "weather.jsonl")
+    monkeypatch.setattr(retrain.time, "sleep", lambda seconds: None)
+    stored = _stored(tmp_path, "2026-11-06", "2026-11-19 23:00")
+
+    def down(site, start, end):
+        raise TimeoutError("previous-runs API timed out")
+
+    monkeypatch.setattr(retrain, "_fetch_weather_chunk", down)
+    weather = retrain._ensure_weather_history(SITE, pd.Timestamp("2026-11-06", tz="UTC"))
+    assert len(weather) == len(stored)
+    # An earlier range that cannot be fetched whole is left for a later retrain.
+    earlier = retrain._ensure_weather_history(SITE, pd.Timestamp("2026-10-01", tz="UTC"))
+    assert earlier.index[0] == stored.index[0] and len(earlier) == len(stored)
+
+
+def test_nothing_stored_and_nothing_fetched_still_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(retrain, "WEATHER_HIST", tmp_path / "weather.jsonl")
+
+    def down(site, start, end):
+        raise TimeoutError("previous-runs API timed out")
+
+    monkeypatch.setattr(retrain, "_fetch_weather_chunk", down)
+    import pytest
+
+    with pytest.raises(TimeoutError):
+        retrain._ensure_weather_history(SITE, pd.Timestamp("2026-11-06", tz="UTC"))

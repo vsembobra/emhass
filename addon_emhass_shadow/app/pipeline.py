@@ -130,6 +130,42 @@ def sum_parts(values: list) -> float | None:
     return float(sum(values))
 
 
+def configured_export_counters(ent: dict) -> list[str]:
+    """Export counter entities that are set (an empty field or "none" is not one)."""
+    counters = ent.get("export_counters") or [ent.get("export_counter")]
+    return [c for c in counters if str(c or "").strip().lower() not in ("", "none")]
+
+
+def assume_no_export(audit: pd.DataFrame, ent: dict, max_charge_kw=None) -> pd.DataFrame:
+    """Audit rows as a site without an export counter means them: no export.
+
+    The counter is optional ("leave the field empty if there is none"), but
+    rows written before export was taken as zero there carry
+    "missing_or_invalid_export" and are no PV target: the PV model of such a
+    site never trained. They are relabelled here, in memory, by the rules of
+    apply_quality_filters; with a counter configured nothing changes.
+    """
+    if configured_export_counters(ent) or "pv_filter" not in audit or "soc_mean" not in audit:
+        return audit
+    export = audit["export_kwh"] if "export_kwh" in audit else pd.Series(np.nan, index=audit.index)
+    rows = (
+        (audit["pv_filter"] == "missing_or_invalid_export")
+        & pd.to_numeric(export, errors="coerce").isna()
+        & pd.to_numeric(audit["soc_mean"], errors="coerce").notna()
+    )
+    if not rows.any():
+        return audit
+    audit = audit.copy()
+    audit["export_kwh"] = pd.to_numeric(export, errors="coerce").mask(rows, 0.0)
+    limited = pv_sink_limited_mask(audit.loc[rows], max_charge_kw)
+    bad_grid = audit.loc[rows, "grid_quality"].isin(["recorded_outage", "low_grid_voltage", "unknown"])
+    audit.loc[rows, "possible_pv_curtailment"] = limited
+    audit.loc[rows, "pv_filter"] = np.where(
+        bad_grid, "grid_quality", np.where(limited, "possible_curtailment", "keep")
+    )
+    return audit
+
+
 def inverter_set_fingerprint(ent: dict) -> str | None:
     """Identity of the summed sensor set, None for a single inverter.
 
@@ -167,13 +203,16 @@ def _extra_template(extra: dict, key: str) -> str:
     return "" if text.strip().lower() == "none" else text
 
 
-def _extra_zone_entities(template: str, zones: range) -> list[str]:
-    """An extra inverter's zone entities; none for a template that cannot be
-    expanded (options saved in the Supervisor tab skip the panel's check)."""
+def _zone_entities(template: str, zones: range) -> list[str]:
+    """One inverter's zone entities; none for a template that cannot be
+    expanded or does not give every zone its own entity (options saved in the
+    Supervisor tab skip the panel's check). Without {n} all zones would share
+    one entity, and every zone's target would be written into it."""
     try:
-        return [template.format(n=n) for n in zones]
+        entities = [template.format(n=n) for n in zones]
     except (KeyError, IndexError, ValueError):
         return []
+    return entities if len(set(entities)) == len(entities) else []
 
 
 def resolve_entities(opts: dict) -> dict:
@@ -185,12 +224,16 @@ def resolve_entities(opts: dict) -> dict:
     caps = adapter.caps(opts)
     zones = range(1, caps.zones + 1)
     master_tou = bool(opts["tou_soc_entity_template"] and opts["tou_time_entity_template"])
+    master_soc = _zone_entities(opts["tou_soc_entity_template"], zones) if master_tou else []
+    master_time = _zone_entities(opts["tou_time_entity_template"], zones) if master_tou else []
+    if not (master_soc and master_time):
+        master_soc, master_time = [], []  # one bad template: no zones, never half of them
     inverters = [
         {
             "name": opts.get("inverter_name", settings_lists.MASTER_INVERTER_NAME),
             "soc": opts["entity_battery_soc"],
-            "tou_soc": [opts["tou_soc_entity_template"].format(n=n) for n in zones] if master_tou else [],
-            "tou_time": [opts["tou_time_entity_template"].format(n=n) for n in zones] if master_tou else [],
+            "tou_soc": master_soc,
+            "tou_time": master_time,
             "tou_grid_charge": caps.grid_charge_entities(),
         }
     ]
@@ -211,15 +254,15 @@ def resolve_entities(opts: dict) -> dict:
         soc_tpl = _extra_template(extra, "tou_soc_entity_template")
         time_tpl = _extra_template(extra, "tou_time_entity_template")
         charge_tpl = _extra_template(extra, "tou_grid_charge_entity_template")
-        tou_soc = _extra_zone_entities(soc_tpl, zones) if soc_tpl and time_tpl else []
-        tou_time = _extra_zone_entities(time_tpl, zones) if tou_soc else []
+        tou_soc = _zone_entities(soc_tpl, zones) if soc_tpl and time_tpl else []
+        tou_time = _zone_entities(time_tpl, zones) if tou_soc else []
         inverters.append(
             {
                 "name": extra.get("name", ""),
                 "soc": str(extra.get("entity_battery_soc") or "").strip(),
                 "tou_soc": tou_soc if tou_time else [],
                 "tou_time": tou_time,
-                "tou_grid_charge": _extra_zone_entities(charge_tpl, zones) if charge_tpl.strip() else [],
+                "tou_grid_charge": _zone_entities(charge_tpl, zones) if charge_tpl.strip() else [],
             }
         )
     return {
@@ -239,12 +282,8 @@ def resolve_entities(opts: dict) -> dict:
             if str(opts.get("entity_grid_voltage") or "").strip()
             else {}
         ),
-        "tou_soc": [
-            opts["tou_soc_entity_template"].format(n=n) for n in range(1, caps.zones + 1)
-        ] if opts["tou_soc_entity_template"] and opts["tou_time_entity_template"] else [],
-        "tou_time": [
-            opts["tou_time_entity_template"].format(n=n) for n in range(1, caps.zones + 1)
-        ] if opts["tou_soc_entity_template"] and opts["tou_time_entity_template"] else [],
+        "tou_soc": master_soc,
+        "tou_time": master_time,
         "tou_grid_charge": caps.grid_charge_entities(),
         "floor_input": opts["floor_input_entity"],
     }
@@ -611,8 +650,11 @@ def build_audit_rows(history, hours, latitude, longitude, ent, max_charge_kw=Non
         carried_soc = None if soc_inside else _carried(soc, hour)
         row["soc_mean"] = float(np.mean(soc_hour)) if soc_hour else carried_soc
         row["soc_max"] = float(max(soc_hour)) if soc_hour else carried_soc
-        counters = ent.get("export_counters") or [ent["export_counter"]]
-        row["export_kwh"] = sum_parts([counter_delta(history.get(c, []), hour) for c in counters])
+        # No counter configured: the site is taken as one that exports nothing.
+        counters = configured_export_counters(ent)
+        row["export_kwh"] = (
+            sum_parts([counter_delta(history.get(c, []), hour) for c in counters]) if counters else 0.0
+        )
         for field, samples in voltages.items():
             row[field] = hourly_min(samples, hour)
         elevation = solar_elevation(latitude, longitude, hour)
@@ -985,8 +1027,10 @@ def statistics_rows(
         soc_mean, soc_max = stat(ent["soc"], "mean"), stat(ent["soc"], "max")
         row["soc_mean"] = None if soc_mean is None else soc_mean / 100.0
         row["soc_max"] = None if soc_max is None else soc_max / 100.0
-        changes = [stat(c, "change") for c in ent.get("export_counters") or [ent["export_counter"]]]
-        row["export_kwh"] = sum_parts([None if c is None else max(0.0, c) for c in changes])
+        changes = [stat(c, "change") for c in configured_export_counters(ent)]
+        row["export_kwh"] = (
+            sum_parts([None if c is None else max(0.0, c) for c in changes]) if changes else 0.0
+        )
         row["solar_elevation_deg"] = float(elevation)
         if has_voltage:
             low = stat(voltage_entity, "min")
@@ -1420,9 +1464,12 @@ def forecast_load(
         pd.to_numeric, errors="coerce"
     )
     if "load_filter" in audit:
-        # Rows kept from another inverter set hold a partial sum: as lags
-        # they would bias the forecast low for a week after a set change.
-        grid.loc[audit["load_filter"] == "inverter_set", "load_kw"] = np.nan
+        # The lags read the same hours the model was trained on
+        # (retrain._fit_load): an outage hour's cut load as lag_24 is a value
+        # the model never saw, and it pulled the forecast for the same hours
+        # of the next day down. Rows kept from another inverter set (a partial
+        # sum) are no targets either.
+        grid.loc[~learning.load_target_mask(audit), "load_kw"] = np.nan
     # Complete UTC hourly grid: audit holes (and hours between the last audit
     # row and issue) become NaN rows, so shift(24) means 24 hours. Without it
     # the model rejects the grid and the run silently takes the fallback.
@@ -1773,6 +1820,7 @@ def write_targets(
     opts: dict,
     zone_reserve: dict[int, int] | None = None,
     aligned: set[int] | frozenset[int] = frozenset(),
+    raise_only: bool = False,
 ) -> tuple[list[dict], int]:
     """Writes that bring each listed inverter to the plan, and the count held back.
 
@@ -1782,8 +1830,14 @@ def write_targets(
     own select options (a slave's flag state comes from its zone read).
     zone_reserve is given when the write interval holds:
     then only lifts to it and the flags that restore it go out, except in
-    the `aligned` zones (inverters that disagree), written as unthrottled. In
-    independent mode every message carries the inverter's name.
+    the `aligned` zones (inverters that disagree), written as unthrottled.
+    raise_only (a plan the optimizer could not make: stand-in targets) holds
+    every lowering back the same way. A zone whose grid-charge flag is being
+    switched on is always written to its plan target, lowering included: the
+    flag makes the zone's Batt% a grid-charge target, so a stale higher value
+    would be bought from the grid. A raise goes out however small; only a
+    lowering needs a whole step. In independent mode every message carries
+    the inverter's name.
     programs_by_inverter is keyed by the inverter's position in
     ent["inverters"]: names are labels only and may repeat.
     """
@@ -1794,6 +1848,7 @@ def write_targets(
             continue
         prefix = f"{inverter['name']}: " if ent["topology"] == "independent" else ""
         zones = {p["n"]: p for p in programs_by_inverter[index]}
+        charging_on: set[int] = set()  # zones whose flag this pass switches on
         for flag in flags:
             entity = inverter["tou_grid_charge"][flag["n"] - 1]
             item = _inverter_flag(flag, entity, zones.get(flag["n"]), opts)
@@ -1811,6 +1866,8 @@ def write_targets(
             ):
                 deferred += 1
                 continue
+            if flag["desired"]:
+                charging_on.add(flag["n"])
             items.append({
                 "inverter": inverter["name"], "prefix": prefix, "n": flag["n"], "label": label,
                 "entity": entity, "service": adapter.flag_service(entity, wanted), "expected": wanted,
@@ -1818,12 +1875,13 @@ def write_targets(
             })
         for p in programs_by_inverter[index]:
             target = zone_pct.get(p["n"])
-            if target is None or abs(target - p["soc_pct"]) < step_pct:
+            if target is None or not (target > p["soc_pct"] or p["soc_pct"] - target >= step_pct):
                 continue
-            if zone_reserve is not None and p["n"] not in aligned:
-                # Only the outage reserve is written early, and only up to it.
-                target = zone_reserve.get(p["n"], 0)
-                if target - p["soc_pct"] < step_pct:
+            if p["n"] not in aligned and p["n"] not in charging_on:
+                if zone_reserve is not None:
+                    # Only the outage reserve is written early, and only up to it.
+                    target = zone_reserve.get(p["n"], 0)
+                if (zone_reserve is not None or raise_only) and target <= p["soc_pct"]:
                     deferred += 1
                     continue
             entity = inverter["tou_soc"][p["n"] - 1]
@@ -1831,6 +1889,8 @@ def write_targets(
                 "inverter": inverter["name"], "prefix": prefix, "n": p["n"], "label": f"зона {p['n']}",
                 "entity": entity, "service": ("number", "set_value", {"entity_id": entity, "value": target}),
                 "expected": float(target),
+                # A device that ignored a raise of under one step must not read back as written.
+                "step": min(step_pct, abs(target - p["soc_pct"])),
                 "ok": f"зона {p['n']} ({p['from'][:5]}) {p['soc_pct']:.0f}→{target}%",
             })
     return items, deferred
@@ -1850,10 +1910,10 @@ def execute_writes(
     """Send every write, pause once, read every one back; with retry, resend
     the unconfirmed ones once and read those back after one more pause.
 
-    HTTP 200 only means HA accepted the call. A write happens only when the
-    value moves by at least one step, so a device that ignored it is still a
-    full step away — the read-back tolerance stays below half a step. Nothing
-    is rolled back: the next run aligns again. Returns the confirmed items and
+    HTTP 200 only means HA accepted the call. The read-back tolerance stays
+    below half of what the write moves the value by (one step at most), so a
+    device that ignored it does not read back as written. Nothing is rolled
+    back: the next run aligns again. Returns the confirmed items and
     the errors; sent items are marked "sent".
     """
     errors: list[str] = []
@@ -1882,7 +1942,8 @@ def execute_writes(
         time.sleep(pause_s)
         missed = []
         for item in pending:
-            (confirmed if readback_ok(item["entity"], item["expected"], step_pct) else missed).append(item)
+            tolerance = item.get("step", step_pct)
+            (confirmed if readback_ok(item["entity"], item["expected"], tolerance) else missed).append(item)
         pending = missed
     errors += [f"{item['prefix']}{item['label']} (запись не подтверждена)" for item in pending]
     return confirmed, errors
@@ -2031,8 +2092,16 @@ def forecast_lines(totals: dict) -> list[str]:
     ]
 
 
-def deferred_line(count: int, next_utc: datetime | None, tz, interval_h: int) -> str:
-    """Changes held back by the write interval (inverter memory)."""
+def deferred_line(
+    count: int, next_utc: datetime | None, tz, interval_h: int, stand_in: bool = False
+) -> str:
+    """Changes held back by the write interval (inverter memory), or, with
+    stand_in, by a plan the optimizer could not make."""
+    if stand_in and next_utc is None:
+        return (
+            f"• Изменений ждут записи: {count}; цели зон понижу, "
+            "когда оптимизатор снова рассчитает план"
+        )
     when = f" не раньше {next_utc.astimezone(tz):%H:%M}" if next_utc is not None else ""
     return (
         f"• Изменений ждут записи: {count}; следующая запись{when} "
@@ -2386,6 +2455,8 @@ def inverter_state(
         notes.append(f"SOC батареи ({ent['soc']}) недоступен — взят из аудита за {recent.index[-1]:%H:%M} UTC")
     programs = []
     missing = []
+    if not ent["tou_soc"]:
+        notes.append("зоны недоступны (шаблоны зон не заданы или неверны)")
     for n, (soc_entity, time_entity) in enumerate(
         zip(ent["tou_soc"], ent["tou_time"], strict=True), start=1
     ):
@@ -3283,7 +3354,16 @@ def _save_alignment_failures(last_apply: datetime, zones: dict) -> None:
 
 
 def _apply_mode_still_on() -> bool:
-    """apply_mode as saved right now (the run's copy is read at its start)."""
+    """apply_mode as saved right now (the run's copy is read at its start).
+
+    The Supervisor's stored options are read again first: an off switch in
+    the add-on's Configuration tab reaches the local file only through
+    sync_options.
+    """
+    try:
+        sync_options()
+    except Exception:
+        pass  # Supervisor unreachable: the local file is the latest we know
     try:
         return bool(options().get("apply_mode", False))
     except Exception:
@@ -3866,6 +3946,9 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
                 item["options"] = list((state.get("attributes") or {}).get("options") or [])
             except Exception:
                 item["current"] = None
+            if item["current"] in (None, "", "unavailable", "unknown") and ent["topology"] != "independent":
+                # inverter_programs says the same for every independent inverter.
+                inverter_notes.append(f"флаг заряда из сети, зона {item['n']} недоступен")
             item["target_state"] = adapter.flag_state(item, opts)
     applied: list[str] = []
     applied_zones: list[tuple[int, int]] = []  # confirmed zone SOC writes, for the summary
@@ -3887,6 +3970,13 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
     )
     next_apply_utc = last_apply + timedelta(hours=interval_h) if throttled else None
     deferred = 0
+    # The optimizer is on but gave no usable plan (an error, an infeasible or
+    # a relaxed solve): the stand-in targets may raise a zone, never lower it,
+    # and do not count as the full write. One failed solve must not wipe the
+    # night charge target and then hold the good plans back for the interval.
+    stand_in_plan = bool(opts.get("optimizer_enabled", True)) and (
+        optimizer_plan is None or bool(optimizer_plan.get("floor_relaxed"))
+    )
     misaligned: dict[int, str] = {}  # zone -> values of inverters that disagree
     if opts.get("apply_mode", False) and inverter_notes:
         # Never write zones planned on a stand-in SOC or zone layout.
@@ -3944,6 +4034,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             opts,
             zone_reserve,
             set(misaligned),
+            raise_only=stand_in_plan,
         )
         # floor_input_entity is read only (the inverter's current SOC floor,
         # shown next to the recommendation); the add-on never writes it.
@@ -3951,11 +4042,14 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         misaligned = {n: v for n, v in misaligned.items() if any(item.get("n") == n for item in items)}
         confirmed, errors = execute_writes(items, caps.soc_step_pct, retry=independent)
         apply_errors += errors
-        if not throttled and any(item.get("sent") for item in items):
-            _save_last_apply(write_now)  # reserve lifts do not move the next full write
-        if not throttled:
+        full_write = not throttled and not stand_in_plan
+        if full_write and confirmed:
+            # Reserve lifts do not move the next full write, and neither does
+            # a write the inverter never confirmed: the next run tries again.
+            _save_last_apply(write_now)
+        if full_write:
             data_store.remove(DATA / ALIGNMENT_FAILURES)  # a full write tries every zone again
-        else:
+        elif throttled:
             failed = {
                 item["n"]: item["expected"]
                 for item in items
@@ -4129,7 +4223,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         elif not deferred:
             lines.append("• Инвертор: все целевые SOC совпадают с текущими — записей не было")
         if deferred:
-            lines.append(deferred_line(deferred, next_apply_utc, tz, interval_h))
+            lines.append(deferred_line(deferred, next_apply_utc, tz, interval_h, stand_in_plan))
         lines += _misaligned_lines(misaligned)
         if apply_errors:
             lines.append(f"• Ошибка записи: {', '.join(apply_errors)}")
@@ -4211,7 +4305,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         if written:
             summary.append(f"• Записал: {'; '.join(written)}")
         if deferred:
-            summary.append(deferred_line(deferred, next_apply_utc, tz, interval_h))
+            summary.append(deferred_line(deferred, next_apply_utc, tz, interval_h, stand_in_plan))
         summary += _misaligned_lines(misaligned)
         if apply_errors:
             summary.append(f"• ⚠️ Не удалось записать: {', '.join(apply_errors)}")

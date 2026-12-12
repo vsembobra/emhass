@@ -370,7 +370,10 @@ def _fit_load(
     if other_set:
         champion = None  # learned part of today's sums: not a fair champion
     config = challenger_config(champion, site)
-    seasonal = champion.seasonal if champion else None
+    # Seasonal features by the span of the history, not by the live model:
+    # a model first trained on under a year would hand "no seasonality" down
+    # to every later one. The duel decides whether the richer recipe wins.
+    seasonal = None
     grid = pd.DataFrame(index=audit.index)
     grid["temp_air_observed_c"] = pd.to_numeric(audit["temp_air_observed_c"], errors="coerce")
     if weather is not None and "temperature_2m_previous_day1" in weather:
@@ -415,7 +418,7 @@ def _fit_load(
         if reason:
             return {**result, "status": "kept", "reason": reason}
         bundle = LoadQuantileBundle.fit(
-            grid, config=challenger.config, seasonal=seasonal, sample_weight=weights
+            grid, config=challenger.config, seasonal=challenger.seasonal, sample_weight=weights
         )
         # Out-of-sample offsets for the refit: errors on the holdout only,
         # features with the full history before it.
@@ -480,25 +483,38 @@ def _ensure_weather_history(site: dict, needed_start: pd.Timestamp) -> pd.DataFr
     # Missing range BEFORE the stored file: happens when the audit grew
     # backwards (recorder backfill) after the weather file was first
     # written — the forward-only cursor would never fill those days.
+    # A failed fetch never costs the history already stored: the retrain goes
+    # on with it, and the missing range is fetched by a later one.
     if existing is not None and len(existing) and needed_start < existing.index[0]:
         cursor = needed_start
         limit = existing.index[0] - pd.Timedelta(hours=1)
-        while cursor <= limit:
-            chunk_end = min(
-                cursor + pd.Timedelta(days=FETCH_CHUNK_DAYS) - pd.Timedelta(hours=1), limit
-            )
-            frames.append(_fetch_weather_chunk(site, cursor, chunk_end))
-            cursor = chunk_end + pd.Timedelta(hours=1)
-            time.sleep(1)
+        earlier = []
+        try:
+            while cursor <= limit:
+                chunk_end = min(
+                    cursor + pd.Timedelta(days=FETCH_CHUNK_DAYS) - pd.Timedelta(hours=1), limit
+                )
+                earlier.append(_fetch_weather_chunk(site, cursor, chunk_end))
+                cursor = chunk_end + pd.Timedelta(hours=1)
+                time.sleep(1)
+        except Exception:
+            # All or nothing: a partly filled range would look complete next time.
+            return existing
+        frames += earlier
     # Missing range after the stored file (the usual daily extension).
     cursor = needed_start
     if existing is not None and len(existing):
         cursor = max(needed_start, existing.index[-1] + pd.Timedelta(hours=1))
-    while cursor <= fetch_end:
-        chunk_end = min(cursor + pd.Timedelta(days=FETCH_CHUNK_DAYS) - pd.Timedelta(hours=1), fetch_end)
-        frames.append(_fetch_weather_chunk(site, cursor, chunk_end))
-        cursor = chunk_end + pd.Timedelta(hours=1)
-        time.sleep(1)
+    try:
+        while cursor <= fetch_end:
+            chunk_end = min(cursor + pd.Timedelta(days=FETCH_CHUNK_DAYS) - pd.Timedelta(hours=1), fetch_end)
+            frames.append(_fetch_weather_chunk(site, cursor, chunk_end))
+            cursor = chunk_end + pd.Timedelta(hours=1)
+            time.sleep(1)
+    except Exception:
+        if not frames:
+            raise  # nothing stored and nothing fetched
+        # The chunks fetched so far follow the stored hours without a gap: keep them.
     weather = pd.concat(frames)
     weather = weather[~weather.index.duplicated(keep="last")].sort_index()
     data_store.write_text(history_path, weather.reset_index().to_json(orient="records", lines=True, date_format="iso"))
@@ -755,7 +771,15 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     last = state.get("last_retrain_utc")
     if not force and not upgrade and last:
         age = datetime.now(UTC) - datetime.fromisoformat(last)
-        due = age >= timedelta(days=interval) or (set_aside and age >= DRIFT_MIN_RETRAIN_GAP)
+        # A model whose last retrain failed (no weather, too little history)
+        # is retried daily like a set-aside one, not after the whole interval.
+        failed = any(
+            isinstance(info, dict) and info.get("status") == "failed"
+            for info in (state.get("models") or {}).values()
+        )
+        due = age >= timedelta(days=interval) or (
+            (set_aside or failed) and age >= DRIFT_MIN_RETRAIN_GAP
+        )
         # Drift (persistent bias or a collapsed P10-P90 band on the last week
         # of issued forecasts) retrains early, at most once a day.
         if not due and _drift_detected() and age >= DRIFT_MIN_RETRAIN_GAP:
@@ -778,6 +802,11 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     except Exception:
         weather = None  # load model can still fit without temperature
     audit = _fill_audit_temperature(audit, weather)
+    try:
+        ent = pipeline.resolve_entities(discovery.load_options(DATA))
+        audit = pipeline.assume_no_export(audit, ent, site.get("max_charge_kw"))
+    except Exception:
+        pass  # options too incomplete to resolve: the rows stay as written
     try:
         result["models"]["load"] = _retrain_load(audit, site, weather)
     except Exception as error:  # keep the live bundle on any failure

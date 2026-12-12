@@ -144,3 +144,28 @@ def test_retrain_note_reports_kept_and_promoted(monkeypatch, tmp_path):
     (tmp_path / "retrain_state.json").write_text(json.dumps(state), encoding="utf-8")
     note = pipeline._retrain_note()
     assert "обновлена (700 строк)" in note and "оставлена текущая" in note
+
+
+def test_seasonality_follows_the_history_not_the_live_model(models):
+    """A first model trained on under a year must not hand "no seasonality" down for good."""
+    short = retrain._retrain_load(_audit(60))
+    assert short["status"] == "promoted"
+    live = models / "load_quantiles_v1"
+    assert LoadQuantileBundle.load(live).seasonal is False
+    seen = []
+    fit = LoadQuantileBundle.fit.__func__
+
+    def recording(cls, grid, config=None, seasonal=None, sample_weight=None):
+        bundle = fit(cls, grid, config, seasonal=seasonal, sample_weight=sample_weight)
+        seen.append((seasonal, bundle.seasonal))
+        return bundle
+
+    import pytest as _pytest
+
+    with _pytest.MonkeyPatch.context() as patch:
+        patch.setattr(LoadQuantileBundle, "fit", classmethod(recording))
+        retrain._retrain_load(_audit(400, end="2026-12-20 00:00"))
+    # The challenger decides by the span of its own history (over a year here).
+    assert seen[0] == (None, True)
+    # A refit after a won duel keeps the recipe the duel was won with.
+    assert all(asked is True for asked, _ in seen[1:])

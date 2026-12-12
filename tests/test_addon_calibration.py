@@ -74,3 +74,17 @@ def test_a_battery_capped_below_99_percent_counts_full_at_its_max():
     assert not calibration.status(_audit(), 0.95, NOW, capped)["due"]
     # The usual 99 % still applies at a 100 % max.
     assert calibration.status(_audit(), 0.95, NOW, {"max_soc_pct": 100})["due"]
+
+
+def test_zone_only_overlapping_the_window_is_left_out():
+    """22:00-00:00 with cheap hours from 23:00 would charge to full at the day price."""
+    starts = pd.date_range("2026-11-20 18:00", periods=24, freq="h", tz="UTC")
+    programs = [
+        {"n": 1, "from": "00:00", "soc_pct": 50},
+        {"n": 2, "from": "07:00", "soc_pct": 50},
+        {"n": 3, "from": "22:00", "soc_pct": 50},
+    ]
+    tariff = {"tariff_enabled": True, "tariff_cheap_windows": "23:00-07:00"}
+    window = calibration.night_window(starts, TZ, tariff)
+    assert window == list(range(5, 13))
+    assert calibration.zones_in_window(programs, starts, TZ, window) == {1}

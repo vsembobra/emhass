@@ -73,7 +73,7 @@ def _states(value, minutes=-5):
     return [{"state": str(value), "last_changed": at, "last_updated": at}]
 
 
-def _audit_row(soc_pct, battery_w, max_charge_kw):
+def _audit_row(soc_pct, battery_w, max_charge_kw, export_counter="sensor.export"):
     ent = {
         "mean_sensors": {
             "load_kw": ("sensor.load", 0.001),
@@ -84,7 +84,7 @@ def _audit_row(soc_pct, battery_w, max_charge_kw):
         },
         "voltages": {},
         "soc": "sensor.soc",
-        "export_counter": "sensor.export",
+        "export_counter": export_counter,
         "grid_binary": "binary_sensor.grid",
     }
     history = {
@@ -174,3 +174,35 @@ def test_fill_audit_temperature_creates_missing_column():
     out = retrain._fill_audit_temperature(audit, weather)
     assert list(out["temp_air_observed_c"]) == [4.0, 5.0, 6.0]
     assert retrain._fill_audit_temperature(audit, None)["temp_air_observed_c"].isna().all()
+
+
+def test_site_without_an_export_counter_still_gets_pv_targets():
+    """The counter is optional; without it every daylight row used to be unusable."""
+    for blank in ("", "none"):
+        row = _audit_row(50, -2000, 5.0, export_counter=blank)
+        assert row["export_kwh"] == 0.0 and row["pv_filter"] == "keep"
+    assert _audit_row(92, -1000, 5.0, export_counter="")["pv_filter"] == "possible_curtailment"
+    # A configured counter with no reading is still an unusable row.
+    ent_row = _audit_row(50, -2000, 5.0, export_counter="sensor.absent")
+    assert ent_row["export_kwh"] is None and ent_row["pv_filter"] == "missing_or_invalid_export"
+
+
+def test_rows_written_before_export_was_assumed_zero_are_relabelled_for_training():
+    index = pd.date_range("2026-06-21 09:00", periods=4, freq="h", tz="UTC")
+    audit = pd.DataFrame(
+        {
+            "pv_filter": ["missing_or_invalid_export"] * 3 + ["outside_daylight"],
+            "soc_mean": [0.5, 0.97, np.nan, 0.5],
+            "grid_quality": ["recorded_up", "recorded_up", "recorded_up", "recorded_up"],
+            "possible_pv_curtailment": False,
+        },
+        index=index,
+    )
+    out = pipeline.assume_no_export(audit, {"export_counter": ""}, 5.0)
+    assert list(out["pv_filter"]) == [
+        "keep", "possible_curtailment", "missing_or_invalid_export", "outside_daylight",
+    ]
+    assert list(out["possible_pv_curtailment"]) == [False, True, False, False]
+    assert list(audit["pv_filter"])[:2] == ["missing_or_invalid_export"] * 2  # the input is untouched
+    with_counter = pipeline.assume_no_export(audit, {"export_counter": "sensor.export"}, 5.0)
+    assert with_counter is audit

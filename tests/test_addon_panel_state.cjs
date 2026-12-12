@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {summary, clampDay, diffPct, dayReply} = require('../addon_emhass_shadow/app/panel_state.js');
+const {summary, plan, reportGroups, clampDay, diffPct, dayReply, daily} = require('../addon_emhass_shadow/app/panel_state.js');
 const now = Date.parse('2026-11-25T12:00:00Z');
 const report = () => ({
   issue_utc: '2026-11-25T11:30:00Z', apply_mode: true, battery_now_pct: 60,
@@ -151,4 +151,117 @@ test('only the latest day request draws, and a failed one is an error, not an em
   assert.equal(dayReply({days: [], error: 'boom'}, 3, 3), 'error');
   assert.equal(dayReply(null, 3, 3), 'error');
   assert.equal(dayReply({...day, day: -1}, 3, 3), 'show');  // the server clamped the offset
+});
+
+test('writes held back by the write interval are not "no changes needed"', () => {
+  const r = report(); r.advisory.applied = [];
+  r.apply_deferred = {count: 3, next_utc: '2026-11-25T20:00:00+00:00', interval_hours: 12};
+  const s = summary(r, status(), now);
+  assert.equal(s.application, 'deferred'); assert.equal(s.deferredCount, 3);
+  assert.equal(s.deferredNextUtc, '2026-11-25T20:00:00+00:00');
+  r.advisory.applied = ['zone 1'];
+  assert.equal(summary(r, status(), now).application, 'verified');
+  assert.equal(summary(r, status(), now).deferredCount, 3);
+  r.advisory.apply_errors = ['zone 2'];
+  assert.equal(summary(r, status(), now).application, 'error');
+});
+const planned = () => ({
+  ...report(),
+  hourly: {
+    starts_utc: Array.from({length: 24}, (_, i) => new Date(Date.parse('2026-11-25T12:00:00Z') + i * 3600000).toISOString()),
+    pv_p50_kw: Array.from({length: 24}, (_, i) => i < 3 ? 4 : 0),
+    load_p50_kw: Array(24).fill(1),
+  },
+  pv_forecast_kwh_24h: {p10: 5, p50: 12}, load_forecast_kwh_24h: {p50: 24},
+  pv_forecast_kwh_day2: {p50: 6}, load_forecast_kwh_day2: {p50: 20},
+  reserve: {critical_load_kw: 1.2, reserve_kwh: 4, duration_hours: 3, regime: {active: true}},
+  advisory: {
+    autonomy_hours: 8, applied: [], apply_errors: [],
+    programs: [
+      {n: 1, from: '00:00:00', soc_pct: 30, recommended_soc_pct: 35},
+      {n: 2, from: '07:00:00', soc_pct: 60, recommended_soc_pct: 35},
+      {n: 3, from: '18:00:00', soc_pct: 37, recommended_soc_pct: 40},
+    ],
+    grid_charge: [
+      {n: 1, desired: true, reason: 'дешёвый тариф', reason_en: 'cheap tariff'},
+      {n: 2, desired: false, reason: 'дорогой тариф'},
+    ],
+    optimizer: {
+      tariff_enabled: true, floor_relaxed: false, grid_charge_kwh_cheap: 6.5, night_margin_kwh: 1,
+      cost_plan_day1: 3.3, savings_day1: 11.7, night_scenario: {pv: 'p10', load: 'p50'},
+      p_curtail_kw: Array.from({length: 24}, (_, i) => i === 1 ? 1 : 0),
+      soc_opt: Array.from({length: 24}, (_, i) => i === 19 ? 0.35 : 0.6),
+      zone_targets: [{n: 1, optimal_soc_pct: 80}, {n: 2, optimal_soc_pct: 35}, {n: 3, optimal_soc_pct: 35}],
+    },
+  },
+});
+test('each zone shows the one value that gets written and why', () => {
+  const zones = plan(planned()).zones;
+  assert.deepEqual(zones.map(z => [z.n, z.from, z.current, z.target, z.change, z.gridCharge]), [
+    [1, '00:00', 30, 80, 'raise', true], [2, '07:00', 60, 35, 'lower', false], [3, '18:00', 37, 35, 'same', null],
+  ]);
+  assert.equal(zones[0].reason, 'дешёвый тариф'); assert.equal(zones[0].reasonEn, 'cheap tariff');
+  assert.equal(zones[2].reason, null);
+  // A plan the optimizer could not make: the reserve floors are what is written.
+  const r = planned(); r.advisory.optimizer.floor_relaxed = true;
+  const fallback = plan(r);
+  assert.equal(fallback.fromOptimizer, false);
+  assert.deepEqual(fallback.zones.map(z => [z.target, z.change]), [[35, 'raise'], [35, 'lower'], [40, 'raise']]);
+});
+test('outage, sun and night charge answers come from the plan', () => {
+  const p = plan(planned());
+  assert.equal(p.outage.active, true); assert.equal(p.outage.reserveKwh, 4);
+  assert.ok(Math.abs(p.outage.availableKwh - 9.6) < 1e-9); assert.equal(p.outage.covered, true);
+  assert.equal(p.solar.pvKwh, 12); assert.equal(p.solar.loadKwh, 24);
+  assert.equal(p.solar.curtailedKwh, 1); assert.equal(p.solar.toHomeKwh, 3); assert.equal(p.solar.toBatteryKwh, 8);
+  assert.equal(p.solar.lowestSocPct, 35); assert.equal(p.solar.lowestSocUtc, '2026-11-26T08:00:00.000Z');
+  assert.equal(p.night.state, 'charge'); assert.equal(p.night.chargeKwh, 6.5);
+  assert.equal(p.night.targetPct, 80); assert.equal(p.night.tomorrowGapKwh, 14); assert.equal(p.night.scenario, 'p10');
+  const low = planned(); low.advisory.autonomy_hours = 2;
+  assert.equal(plan(low).outage.covered, false);
+});
+test('missing plan parts stay unknown instead of zero', () => {
+  const p = plan({advisory: {programs: [{n: 1, from: '00:00:00', soc_pct: null}]}});
+  assert.equal(p.hasPlan, false); assert.equal(p.night.state, 'no_plan');
+  assert.equal(p.solar.pvKwh, null); assert.equal(p.solar.curtailedKwh, null); assert.equal(p.solar.lowestSocPct, null);
+  assert.equal(p.outage.covered, null); assert.equal(p.zones[0].change, 'unknown');
+  const flat = planned(); flat.advisory.optimizer.tariff_enabled = false;
+  assert.equal(plan(flat).night.state, 'no_tariff');
+  const none = planned(); none.advisory.optimizer.grid_charge_kwh_cheap = 0;
+  assert.equal(plan(none).night.state, 'none');
+  assert.equal(plan(null).zones.length, 0);
+});
+test('the full report is grouped by subject and loses no line', () => {
+  const text = [
+    'План батареи на 25.11 — применён в инвертор:',
+    '• Нагрузка 24 ч, кВт·ч: P50 15.29', '• Серия отключений идёт: резерв 2.9 кВт·ч',
+    '• Оптимизатор (MILP): сегодня обойдётся в 3.3', '• Записано в инвертор: зона 1 65→55%',
+    '• Модели прогноза ещё обучаются', '• ⚠️ Проверь настройки сущностей: x', '• Что-то новое',
+  ].join('\n');
+  const {title, groups} = reportGroups(text);
+  assert.equal(title, 'План батареи на 25.11 — применён в инвертор:');
+  assert.deepEqual(groups.map(g => [g.key, g.lines.length]),
+    [['attention', 1], ['forecast', 1], ['reserve', 1], ['plan', 2], ['learning', 1], ['other', 1]]);
+  assert.equal(groups[0].lines[0], '⚠️ Проверь настройки сущностей: x');
+  assert.deepEqual(reportGroups(''), {title: null, groups: []});
+});
+
+test('daily rows carry the own-energy share and the solar miss; totals skip gaps', () => {
+  const data = daily([
+    {date: '2026-12-10', load_kwh: 20, grid_import_kwh: 5, pv_plan_kwh: 10, pv_measured_kwh: 12, grid_down_hours: 0},
+    {date: '2026-12-11', load_kwh: 10, grid_import_kwh: 15, pv_plan_kwh: 8, pv_measured_kwh: 4,
+      pv_curtailment_loss_kwh: 1.5, grid_down_hours: 3},
+    {date: '2026-12-12', load_kwh: null, grid_import_kwh: 2, pv_plan_kwh: null, pv_measured_kwh: null},
+  ]);
+  assert.deepEqual(data.rows.map(r => r.ownPct), [75, 0, null]);
+  assert.deepEqual(data.rows.map(r => r.pvDiffPct), [20, -50, null]);
+  assert.equal(data.pvMaxKwh, 12);
+  assert.deepEqual(data.totals, {days: 3, loadKwh: 30, pvKwh: 16, gridKwh: 22, lostKwh: 1.5,
+    gridDownHours: 3, ownPct: 33});
+  assert.deepEqual(daily(null).totals.ownPct, null);
+});
+
+test('the plan carries the optimistic solar forecast next to the pessimistic one', () => {
+  const sun = plan({pv_forecast_kwh_24h: {p10: 1, p50: 3, p90: 6}}).solar;
+  assert.deepEqual([sun.pvLowKwh, sun.pvKwh, sun.pvHighKwh], [1, 3, 6]);
 });

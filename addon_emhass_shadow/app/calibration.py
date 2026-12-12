@@ -100,11 +100,18 @@ def status(audit: pd.DataFrame, live_soc: float | None, now: datetime, opts: dic
 def zones_in_window(
     programs: list[dict], starts: pd.DatetimeIndex, tz, window: list[int]
 ) -> set[int]:
-    """TOU zones whose current hours overlap the calibration window."""
+    """TOU zones whose current hours lie wholly inside the calibration window.
+
+    These zones get 100 % and the grid-charge flag, and a zone's Batt% is its
+    grid-charge target for all its hours: a zone only overlapping the window
+    (22:00-00:00 with the cheap hours from 23:00) would charge to full at the
+    day price outside it. The plan still reaches full by the window's end
+    through its floor there.
+    """
     hits = set(window)
     zones = optimize.zone_windows(programs, starts, tz)
     return {
         program["n"]
         for program in programs
-        if zones.get(program["n"]) is not None and hits & set(zones[program["n"]].now[0])
+        if zones.get(program["n"]) is not None and set(zones[program["n"]].now[0]) <= hits
     }

@@ -455,7 +455,7 @@ def test_failed_alignment_waits_for_the_next_full_write(site):
     assert not pipeline.data_store.exists(site["data"] / pipeline.ALIGNMENT_FAILURES)
 
 
-def test_misaligned_zone_with_nothing_to_write_prints_no_line(site):
+def test_misaligned_zone_within_a_step_of_the_plan_is_only_raised(site):
     _independent(site)
     pipeline.run()  # the full write
     targets = {n: int(float(site["states"][f"{MASTER}{n}_soc"])) for n in range(1, 7)}
@@ -465,6 +465,6 @@ def test_misaligned_zone_with_nothing_to_write_prints_no_line(site):
     site["states"][f"{SLAVE}{n}_soc"] = str(target + 3)
     site["events"].clear()
     report = pipeline.run()
-    assert not [e for e in site["events"] if e[0] == "write"], report["notification"]
-    assert "выравниваю" not in report["summary"]
-    assert "выравниваю" not in report["notification"]
+    # Below the plan is raised however little; above it by under a step stays.
+    assert [e for e in site["events"] if e[0] == "write"] == [("write", f"{MASTER}{n}_soc", target)]
+    assert "выравниваю" in report["summary"]
