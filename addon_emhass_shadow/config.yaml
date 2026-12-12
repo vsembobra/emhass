@@ -9,7 +9,7 @@ description: >-
   хуже, определяет ёмкость батареи и ориентацию панелей. По умолчанию
   только советует; с «Применять план к инвертору» пишет цели в инвертор.
 
-version: "0.34.0"
+version: "0.35.0"
 slug: emhass_shadow
 init: false
 arch:
@@ -134,8 +134,8 @@ translations:
         name: Погодная модель Open-Meteo
         description: Auto — автоматический подбор; ECMWF — IFS HRES; ICON и GFS — Seamless. История и обучение каждой модели хранятся отдельно.
       solcast_api_key:
-        name: Ключ API Solcast (для сравнения)
-        description: Необязательно. Ключ с solcast.com (бесплатный тариф Hobbyist). Прогноз Solcast только записывается рядом с нашим для сравнения и в план не идёт.
+        name: Ключ API Solcast (необязательно)
+        description: Необязательно. Ключ с solcast.com (бесплатный тариф Hobbyist). Прогноз Solcast записывается рядом с нашим и смешивается с ним в плане, только когда смесь на измеренных часах точнее нашего прогноза; без ключа всё работает как раньше.
       solcast_rooftop_id:
         name: ID крыш Solcast
         description: ID «крыши» (rooftop site) с solcast.com; несколько — через запятую. Координаты, мощность и ориентацию вы задаёте там же.
@@ -328,8 +328,8 @@ translations:
         name: Open-Meteo weather model
         description: Auto uses automatic selection; ECMWF uses IFS HRES; ICON and GFS use Seamless. Each selection has separate history and training.
       solcast_api_key:
-        name: Solcast API key (for comparison)
-        description: Optional. A key from solcast.com (free Hobbyist plan). The Solcast forecast is only logged next to ours for comparison and never reaches the plan.
+        name: Solcast API key (optional)
+        description: Optional. A key from solcast.com (free Hobbyist plan). The Solcast forecast is logged next to ours and blended into the plan only once the blend is more accurate than our forecast on measured hours; without a key everything works as before.
       solcast_rooftop_id:
         name: Solcast rooftop IDs
         description: The rooftop site ID from solcast.com; several separated by commas. Location, power and orientation are set there.

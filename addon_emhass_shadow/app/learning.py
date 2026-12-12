@@ -581,8 +581,8 @@ def nowcast_state(
 # being judged, and it comes back once it would not have been worse. With too
 # little evidence the previous decision stands (on, initially).
 
-STAGES = ("ensemble", "snow", "nowcast")  # order of application
-CHECKED_STAGES = ("snow", "nowcast")  # the ensemble judges itself
+STAGES = ("solcast", "ensemble", "snow", "nowcast")  # order of application
+CHECKED_STAGES = ("snow", "nowcast")  # Solcast and the ensemble judge themselves
 CHECK_WINDOW_DAYS = 14
 CHECK_MIN_HOURS = 24  # distinct measured hours the stage changed
 CHECK_MIN_DAYS = 3

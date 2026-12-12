@@ -1,5 +1,5 @@
 """Solcast in the shadow: fetched within a daily call budget, logged next to
-our forecast, never used by the plan."""
+our forecast; solcast_blend decides whether it reaches the plan."""
 
 import json
 import sys

@@ -1,0 +1,164 @@
+"""Solcast reaches the plan only as a blend the add-on's own log has proven."""
+
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+ADDON = Path(__file__).resolve().parent.parent / "addon_emhass_shadow"
+sys.path.insert(0, str(ADDON / "src"))
+sys.path.insert(0, str(ADDON / "app"))
+
+import learning  # noqa: E402
+import pipeline  # noqa: E402
+import solcast_blend  # noqa: E402
+
+from tests.test_addon_pipeline_run import fake_site  # noqa: E402, F401
+
+NOW = datetime(2026, 12, 9, 10, 20, tzinfo=UTC)
+BAND = (np.array([1.0, 1.0]), np.array([2.0, 2.0]), np.array([3.0, 3.0]))
+
+
+def test_the_band_moves_towards_solcast_by_the_weight():
+    block = {"p10": [3.0, 3.0], "p50": [4.0, 4.0], "p90": [5.0, 5.0]}
+    out = solcast_blend.blend(*BAND, block, 0.25)
+    assert [v.tolist() for v in out] == [[1.5, 1.5], [2.5, 2.5], [3.5, 3.5]]
+
+
+def test_hours_solcast_does_not_cover_stay_ours():
+    block = {"p10": [3.0, None], "p50": [4.0, 4.0], "p90": [5.0, 5.0]}
+    out = solcast_blend.blend(*BAND, block, 0.5)
+    assert [v.tolist() for v in out] == [[2.0, 1.0], [3.0, 2.0], [4.0, 3.0]]
+
+
+def test_no_solcast_or_no_weight_leaves_the_band_ours():
+    block = {"p10": [3.0, 3.0], "p50": [4.0, 4.0], "p90": [5.0, 5.0]}
+    for out in (
+        solcast_blend.blend(*BAND, None, 0.5),
+        solcast_blend.blend(*BAND, block, 0.0),
+        solcast_blend.blend(*BAND, {"p50": [4.0, 4.0]}, 0.5),  # a broken block
+        solcast_blend.blend(*BAND, {k: [4.0] for k in ("p10", "p50", "p90")}, 0.5),  # other length
+    ):
+        assert [v.tolist() for v in out] == [v.tolist() for v in BAND]
+
+
+def _rows(days, solcast_error, seed=1):
+    """Daylight hours: ours is off by a steady 0.8 kW, Solcast by noise of the
+    given size around the truth."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for day in range(days):
+        for hour in range(9, 15):
+            start = (
+                pd.Timestamp(NOW).floor("D")
+                - pd.Timedelta(days=days - day)
+                + pd.Timedelta(hours=hour)
+            )
+            actual = 2.0 + rng.normal(0, 0.3)
+            theirs = max(0.0, actual + rng.normal(0, solcast_error))
+            rows.append(
+                {
+                    "start": start,
+                    "ours_p10": 2.3, "ours_p50": 2.8, "ours_p90": 3.3,
+                    "solcast_p10": max(0.0, theirs - 0.5), "solcast_p50": theirs,
+                    "solcast_p90": theirs + 0.5,
+                    "actual": actual,
+                }
+            )  # fmt: skip
+    return pd.DataFrame(rows)
+
+
+def test_too_few_days_keep_collecting_and_change_nothing():
+    model = solcast_blend.fit(_rows(5, solcast_error=0.1))
+    assert (model["status"], model["weight"], model["days"]) == ("collecting", 0.0, 5)
+
+
+def test_a_more_accurate_solcast_switches_the_blend_on():
+    model = solcast_blend.fit(_rows(10, solcast_error=0.1))
+    assert model["status"] == "on"
+    assert model["weight"] > 0
+    assert model["gain"] >= solcast_blend.MIN_GAIN
+
+
+def test_a_worse_solcast_stays_out_of_the_plan():
+    model = solcast_blend.fit(_rows(10, solcast_error=3.0))
+    assert (model["status"], model["weight"]) == ("off", 0.0)
+
+
+def _entry(issue, method="model", solcast=True):
+    starts = pd.date_range(issue, periods=3, freq="h")
+    entry = learning.log_entry(
+        issue, starts, ([0.4] * 3,) * 3, "model", ([1.0] * 3, [2.0] * 3, [3.0] * 3), method
+    )
+    if solcast:
+        entry["solcast"] = {"p10": [1.5, None, 1.5], "p50": [2.5] * 3, "p90": [3.5] * 3}
+    return entry
+
+
+def test_pairs_need_both_forecasts_and_a_measured_hour():
+    issue = pd.Timestamp("2026-12-08 10:00", tz=UTC)
+    actual = pd.Series([2.2, 2.4], index=pd.DatetimeIndex([issue, issue + pd.Timedelta(hours=1)]))
+    log = [_entry(issue), _entry(issue, method="fallback"), _entry(issue, solcast=False)]
+    since = issue - pd.Timedelta(days=1)
+    assert len(solcast_blend.pairs(log, actual, since, "fallback")) == 1
+    rows = solcast_blend.pairs(log, actual, since)
+    # One model entry counts; its second hour has no Solcast P10, its third no actual.
+    assert rows["start"].tolist() == [issue]
+    assert rows.iloc[0][["ours_p50", "solcast_p50", "actual"]].tolist() == [2.0, 2.5, 2.2]
+
+
+def test_a_run_without_solcast_is_untouched(fake_site):  # noqa: F811
+    report = pipeline.run()
+    [entry] = learning.read_forecast_log(fake_site["data"] / "forecast_log.jsonl")
+    assert "solcast" not in entry["pv_stages"]
+    assert report["data"]["self_learning"]["pv_solcast"] is None
+
+
+def test_a_run_with_solcast_collects_before_it_blends(fake_site, monkeypatch):  # noqa: F811
+    plain = pipeline.run()
+    fake_site["setup"](solcast_api_key="key", solcast_rooftop_id="roof")
+    hours = len(plain["hourly"]["pv_p50_kw"])
+
+    def shadow(opts, starts, now=None, fetch=None):
+        return {q: [9.0] * len(starts) for q in ("p10", "p50", "p90")}
+
+    monkeypatch.setattr(pipeline, "solcast_shadow", shadow)
+    report = pipeline.run()
+    learned = report["data"]["self_learning"]["pv_solcast"]
+    assert (learned["status"], learned["weight"], learned["available"]) == ("collecting", 0.0, True)
+    entry = learning.read_forecast_log(fake_site["data"] / "forecast_log.jsonl")[-1]
+    assert entry["pv_stages"]["solcast"] == {"on": False}
+    assert entry["solcast"]["p50"][0] == 9.0
+    assert report["hourly"]["pv_p50_kw"][:hours] == plain["hourly"]["pv_p50_kw"]
+
+
+def test_a_proven_blend_reaches_the_plan(fake_site, monkeypatch):  # noqa: F811
+    plain = pipeline.run()
+    fake_site["setup"](solcast_api_key="key", solcast_rooftop_id="roof")
+    monkeypatch.setattr(
+        pipeline,
+        "solcast_shadow",
+        lambda opts, starts, now=None, fetch=None: {
+            q: [9.0] * len(starts) for q in ("p10", "p50", "p90")
+        },
+    )
+    monkeypatch.setattr(
+        solcast_blend,
+        "learn",
+        lambda log, audit, now, method: {
+            "status": "on",
+            "weight": 0.5,
+            "gain": 0.1,
+            "days": 9,
+            "min_days": 7,
+        },
+    )
+    report = pipeline.run()
+    entry = learning.read_forecast_log(fake_site["data"] / "forecast_log.jsonl")[-1]
+    assert entry["pv_stages"]["solcast"]["on"] is True
+    raw = entry["pv"]["p50"]
+    assert entry["pv_stages"]["solcast"]["p50"] == [round(0.5 * v + 4.5, 3) for v in raw]
+    assert sum(report["hourly"]["pv_p50_kw"]) > sum(plain["hourly"]["pv_p50_kw"])
+    assert any("Solcast" in line for line in report["notification"].splitlines())

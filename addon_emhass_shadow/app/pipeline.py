@@ -42,6 +42,7 @@ import policy
 import settings_lists
 import snow
 import solcast
+import solcast_blend
 import tuner
 import weather_models
 
@@ -1390,14 +1391,21 @@ def _solcast_get(url: str, api_key: str) -> str:
         return response.read().decode("utf-8")
 
 
+def _solcast_configured(opts: dict) -> bool:
+    return bool(
+        str(opts.get("solcast_api_key") or "").strip()
+        and solcast.rooftop_ids(opts.get("solcast_rooftop_id"))
+    )
+
+
 def solcast_shadow(opts: dict, starts, now: datetime | None = None, fetch=None) -> dict | None:
-    """Solcast's P10/P50/P90 per hour start, logged next to our forecast for
-    comparison only (never used by the plan); None unless a key and a
-    rooftop are set."""
+    """Solcast's P10/P50/P90 per hour start, logged next to our forecast;
+    None unless a key and a rooftop are set. It reaches the plan only as the
+    blend solcast_blend has proven on measured hours."""
+    if not _solcast_configured(opts):
+        return None
     key = str(opts.get("solcast_api_key") or "").strip()
     roofs = solcast.rooftop_ids(opts.get("solcast_rooftop_id"))
-    if not key or not roofs:
-        return None
     cache = solcast.cached(
         DATA / solcast.CACHE_FILE,
         now or datetime.now(UTC),
@@ -2360,8 +2368,11 @@ STAGE_NAMES = {
 }
 
 
-def _pv_checks_note(checks: dict | None, ensemble_model: dict | None) -> str | None:
-    """One notification line when a PV correction is off or the ensemble widens."""
+def _pv_checks_note(
+    checks: dict | None, ensemble_model: dict | None, solcast_model: dict | None = None
+) -> str | None:
+    """One notification line when a PV correction is off, the ensemble widens
+    or Solcast is blended in."""
     parts = []
     for name, info in (checks or {}).items():
         if info and not info.get("on", True) and name in STAGE_NAMES:
@@ -2370,6 +2381,11 @@ def _pv_checks_note(checks: dict | None, ensemble_model: dict | None) -> str | N
             parts.append(f"«{STAGE_NAMES[name][0]}» выключена{worse}")
     if (ensemble_model or {}).get("status") == "on":
         parts.append(f"разброс ансамбля расширяет полосу P10–P90 (точнее на {ensemble_model['gain']:.0%})")
+    if (solcast_model or {}).get("status") == "on":
+        parts.append(
+            f"прогноз смешан с Solcast (доля Solcast {solcast_model['weight']:.0%}, "
+            f"точнее на {solcast_model['gain']:.0%})"
+        )
     return "• Проверка поправок солнца: " + "; ".join(parts) if parts else None
 
 
@@ -3550,6 +3566,30 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         calibrations, drift = {}, {}
         self_learning_error = self_learning_error or _failure(exc)
 
+    # Solcast (optional): logged every run; blended into the band only once
+    # the measured hours show that the blend beats our forecast alone
+    # (solcast_blend.py). No key, no download or no proof: the band is ours.
+    solcast_block: dict | None = None
+    pv_solcast: dict | None = None
+    try:
+        solcast_block = solcast_shadow(opts, starts_plan, issue)
+    except Exception:
+        solcast_block = None
+    if _solcast_configured(opts):
+        try:
+            pv_solcast = solcast_blend.learn(
+                learning.read_forecast_log(DATA / "forecast_log.jsonl"), audit, issue, pv_method
+            )
+            pv_solcast["available"] = solcast_block is not None
+            pv_stage(
+                "solcast",
+                pv_solcast["status"] == "on",
+                solcast_blend.blend(pv_p10, pv_p50, pv_p90, solcast_block, pv_solcast["weight"]),
+            )
+        except Exception as exc:
+            pv_solcast = None
+            self_learning_error = self_learning_error or _failure(exc)
+
     # Ensemble spread (ensemble.py): logged every run; widens the band only
     # once the add-on's own measured week shows that it helps.
     pv_spread = np.full(len(starts_plan), np.nan)
@@ -3737,11 +3777,6 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
     # Outage reserve alone, as device SOC per hour: the hard lower bound of
     # every TOU zone (see optimize.zone_targets / recommend_zone_socs).
     reserve_floors_plan = [settings.floor_for_energy(kwh)[0] for kwh in reserve_by_hour]
-    try:
-        # Shadow only: logged for the comparison against the measured PV.
-        solcast_block = solcast_shadow(opts, starts_plan, issue)
-    except Exception:
-        solcast_block = None
     try:
         learning.append_forecast_log(
             DATA / "forecast_log.jsonl",
@@ -4262,7 +4297,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
     learning_note = _self_learning_note(calibrations, drift)
     if learning_note is not None:
         lines.append(learning_note)
-    checks_note = _pv_checks_note(pv_checks, pv_ensemble)
+    checks_note = _pv_checks_note(pv_checks, pv_ensemble, pv_solcast)
     if checks_note is not None:
         lines.append(checks_note)
     retrain_note = _retrain_note()
@@ -4433,6 +4468,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
                 "pv_nowcast": pv_nowcast,
                 "pv_checks": pv_checks or None,
                 "pv_ensemble": pv_ensemble,
+                "pv_solcast": pv_solcast,
             },
             "snow": dict(
                 snow_state or {},

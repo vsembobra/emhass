@@ -144,7 +144,9 @@
   .decision h2 { font-size: 20px; font-weight: 600; margin-bottom: 5px; }
   .overview .big { font-variant-numeric: tabular-nums; }
   .overview .sub { line-height: 1.5; }
-  .snapshot-time { font-size: 11px; }
+  .info { float: right; color: var(--muted); font-weight: 400; font-size: 15px; text-decoration: none; padding: 0 2px; }
+  .info:hover { color: var(--tint); }
+  #tip { white-space: pre-line; }
   .maintenance, .chart-range { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
   .chart-range button { padding: 5px 10px; font-size: 12px; }
   .chart-range button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); }
@@ -185,10 +187,10 @@
   <div id="content" style="display:none">
   <div class="period" id="period"></div>
   <div class="grid overview">
-    <article class="card answer tint-battery"><h3 data-i18n="overview_battery">Батарея сейчас</h3><div class="big" id="battery-value">—</div><div class="meter" id="battery-meter" hidden><i id="battery-fill"></i><b id="battery-floor"></b></div><div class="sub verdict" id="battery-energy"></div><div class="sub verdict" id="battery-autonomy"></div><div class="sub" id="battery-note"></div><div class="sub snapshot-time"></div></article>
-    <article class="card answer tint-outage" id="card-outage"><h3 data-i18n="q_outage">Если отключат свет</h3><div class="big" id="outage-value">—</div><div class="sub verdict" id="outage-status"></div><div class="sub" id="outage-why"></div></article>
-    <article class="card answer tint-solar" id="card-solar"><h3 data-i18n="q_solar">Солнце на 24 часа</h3><div class="big" id="solar-value">—</div><div class="range" id="solar-range" hidden></div><div class="sub verdict" id="solar-split"></div><div class="sub" id="solar-room"></div><div class="sub" id="solar-tomorrow"></div></article>
-    <article class="card answer tint-night" id="card-night"><h3 data-i18n="q_night">Ночной заряд из сети</h3><div class="big" id="night-value">—</div><div class="sub verdict" id="night-why"></div><div class="sub" id="night-cost"></div></article>
+    <article class="card answer tint-battery"><h3><span data-i18n="overview_battery">Батарея сейчас</span> <span class="info" id="battery-info" hidden>ⓘ</span></h3><div class="big" id="battery-value">—</div><div class="meter" id="battery-meter" hidden><i id="battery-fill"></i><b id="battery-floor"></b></div><div class="sub verdict" id="battery-energy"></div><div class="sub verdict" id="battery-autonomy"></div></article>
+    <article class="card answer tint-outage" id="card-outage"><h3><span data-i18n="q_outage">Если отключат свет</span> <span class="info" id="outage-info" hidden>ⓘ</span></h3><div class="big" id="outage-value">—</div><div class="sub verdict" id="outage-status"></div></article>
+    <article class="card answer tint-solar" id="card-solar"><h3><span data-i18n="q_solar">Солнце на 24 часа</span> <span class="info" id="solar-info" hidden>ⓘ</span></h3><div class="big" id="solar-value">—</div><div class="range" id="solar-range" hidden></div><div class="sub verdict" id="solar-split"></div></article>
+    <article class="card answer tint-night" id="card-night"><h3><span data-i18n="q_night">Ночной заряд из сети</span> <span class="info" id="night-info" hidden>ⓘ</span></h3><div class="big" id="night-value">—</div><div class="sub verdict" id="night-why"></div></article>
   </div>
   <div class="card full" id="daycard" style="display:none">
     <h3 data-i18n="day_title" data-hint="hint_day">Солнце и батарея по часам</h3>
@@ -498,6 +500,10 @@ const I18N = {
     learn_stage_nowcast: "Проверка: солнце сейчас",
     learn_check_collecting: "копит данные ({h} ч)", learn_check_change: "ошибка {v} за {d} сут",
     learn_check_on: "включена", learn_check_off: "выключена: ухудшала прогноз",
+    learn_solcast: "Solcast в прогнозе", learn_solcast_collecting: "копит данные: {d} из {n} сут",
+    learn_solcast_on: "прогноз смешан с Solcast (доля {w}): точнее на {g}",
+    learn_solcast_off: "смесь пока не точнее нашего прогноза, в план идёт наш",
+    learn_solcast_unavailable: "Solcast сейчас не отвечает — прогноз наш",
     learn_ens: "Разброс ансамбля", learn_ens_collecting: "копит данные: {d} из {n} сут",
     learn_ens_on: "полоса шире, где варианты погоды расходятся: точнее на {g}",
     learn_ens_off: "пока не помогает, полоса без изменений",
@@ -565,7 +571,7 @@ const I18N = {
     hint_gc: "Включать ли в зоне заряд батареи из сети: в дешёвые часы — да, в дорогие — только если батарея ниже резерва.",
     hint_daily: "Что было на самом деле по дням, из истории Home Assistant.",
     hint_pv_plan: "Прогноз выработки на этот день, выпущенный накануне вечером (P50) — тот же, что на графике прошедшего дня.",
-    hint_pv_solcast: "Прогноз Solcast на этот день, полученный накануне вечером (P50) — только для сравнения с нашим, в план не идёт.",
+    hint_pv_solcast: "Прогноз Solcast на этот день, полученный накануне вечером (P50) — для сравнения с нашим.",
     secret_set: "ключ сохранён — введите новый, чтобы заменить",
     hint_curt_loss: "Солнце, которое панели могли дать, но инвертор срезал: батарея была полной, а экспорта в сеть нет.",
     hint_min_soc: "Самый низкий заряд батареи за сутки.",
@@ -702,6 +708,10 @@ const I18N = {
     learn_stage_nowcast: "Check: solar nowcast",
     learn_check_collecting: "collecting data ({h} h)", learn_check_change: "error {v} over {d} days",
     learn_check_on: "on", learn_check_off: "off: it worsened the forecast",
+    learn_solcast: "Solcast in the forecast", learn_solcast_collecting: "collecting data: {d} of {n} days",
+    learn_solcast_on: "the forecast is blended with Solcast (share {w}): {g} more accurate",
+    learn_solcast_off: "the blend is not more accurate than our forecast yet; the plan uses ours",
+    learn_solcast_unavailable: "Solcast is not answering now — the forecast is ours",
     learn_ens: "Ensemble spread", learn_ens_collecting: "collecting data: {d} of {n} days",
     learn_ens_on: "wider band where the weather variants disagree: {g} more accurate",
     learn_ens_off: "not helping yet, band unchanged",
@@ -769,7 +779,7 @@ const I18N = {
     hint_gc: "Whether to enable battery grid charging in a zone: in cheap hours — yes, in expensive ones — only if the battery is below the reserve.",
     hint_daily: "What actually happened by day, from the Home Assistant history.",
     hint_pv_plan: "The day's solar forecast issued the evening before (P50) — the same one the past-day chart shows.",
-    hint_pv_solcast: "Solcast's forecast for the day as received the evening before (P50) — for comparison with ours only, never used by the plan.",
+    hint_pv_solcast: "Solcast's forecast for the day as received the evening before (P50) — for comparison with ours.",
     secret_set: "key saved — type a new one to replace it",
     hint_curt_loss: "Solar the panels could have produced but the inverter clipped: the battery was full and there is no grid export.",
     hint_min_soc: "The lowest battery charge of the day.",
@@ -1502,6 +1512,11 @@ function renderLearning(r) {
       : en.status === "off" ? t("learn_ens_off") : t("learn_ens_collecting", {d: en.days, n: en.min_days}),
     en.available === false ? t("learn_ens_unavailable")
       : en.status === "on" ? t("learn_ens_strength", {k: en.k}) : t("learn_ens_daily")]);
+  const sc = sl.pv_solcast;
+  if (sc) rows.push([t("learn_solcast"),
+    sc.status === "on" ? t("learn_solcast_on", {w: share(sc.weight), g: share(sc.gain)})
+      : sc.status === "off" ? t("learn_solcast_off") : t("learn_solcast_collecting", {d: sc.days, n: sc.min_days}),
+    sc.available === false ? t("learn_solcast_unavailable") : t("learn_ens_daily")]);
   if (sl.drift && sl.drift.drift) rows.push([t("learn_drift"), esc(pick(sl.drift, "reasons").join(", ")), t("learn_drift_state")]);
   const hw = (d.hardware || {}).learned;
   if (hw) {

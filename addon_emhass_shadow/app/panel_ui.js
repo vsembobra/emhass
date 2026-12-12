@@ -9,7 +9,7 @@ const PANEL_I18N = {
     overview_battery:'Батарея', overview_autonomy:'Автономия', overview_solar:'Солнце, ближайшие 24 ч',
     autonomy_assumption:'Оценка без притока солнца; зависит от нагрузки',
     autonomy_load:'При критической нагрузке {v} кВт', autonomy_unknown:'Недостаточно данных для оценки',
-    available_energy:'Доступно до нижнего SOC: ≈{v} кВт·ч', snapshot_at:'Снимок при расчёте: {v}',
+    snapshot_at:'Снимок при расчёте: {v}',
     plan_details:'Подробности плана', plan_full:'Полный отчёт', opt_effective:'Сейчас используется {v} — выучено автонастройкой',
     chart_expand:'Развернуть', chart_close:'Закрыть ✕',
     settings_search:'Поиск настроек', settings_advanced:'Расширенные',
@@ -41,10 +41,10 @@ const PANEL_I18N = {
     ser_load_actual:'Потребление — факт', ser_load_forecast:'Потребление — прогноз',
     ser_solcast:'Солнце — Solcast',
     th_curtailment_loss:'Ограничение солнца, оценка',
-    overview_battery:'Батарея сейчас', battery_autonomy:'Если сеть пропадёт прямо сейчас — хватит на ≈{h} ч',
-    battery_spend:'Можно потратить ≈{v} кВт·ч', battery_spend_floor:'Можно потратить ≈{v} кВт·ч — до нижнего предела {f}%',
-    battery_note:'Расчёт для важных приборов ({kw} кВт), без подзарядки от солнца. Оранжевая метка — нижний предел, ниже него батарея не разряжается.',
-    battery_unknown:'Нет данных о заряде', range_low:'пасмурно', range_mid:'ожидаем', range_high:'ясно',
+    overview_battery:'Батарея сейчас', battery_autonomy:'Без сети хватит на ≈{h} ч',
+    battery_spend:'Можно потратить ≈{v} кВт·ч', battery_floor_hint:'Нижний предел {f}% (оранжевая метка): ниже него батарея не разряжается, «можно потратить» считается до него.',
+    battery_note:'«Без сети хватит» — если сеть пропадёт прямо сейчас: расчёт для важных приборов ({kw} кВт), без подзарядки от солнца.',
+    battery_unknown:'Нет данных о заряде', solar_range_hint:'Пасмурно и ясно — границы прогноза: в 8 случаях из 10 выработка окажется между ними.', range_low:'пасмурно', range_mid:'ожидаем', range_high:'ясно',
     application_deferred:'Изменений ждут записи: {n}', application_deferred_at:'Изменений ждут записи: {n}, не раньше {v}',
     q_outage:'Если отключат свет', q_solar:'Солнце на 24 часа', q_night:'Ночной заряд из сети',
     outage_reserve:'Резерв {v} кВт·ч', outage_none:'Резерв не держим',
@@ -104,7 +104,7 @@ const PANEL_I18N = {
     overview_battery:'Battery', overview_autonomy:'Autonomy', overview_solar:'Solar, next 24 h',
     autonomy_assumption:'Estimate without incoming solar; depends on load',
     autonomy_load:'At a critical load of {v} kW', autonomy_unknown:'Not enough data to estimate',
-    available_energy:'Available down to minimum SOC: ≈{v} kWh', snapshot_at:'Snapshot at calculation: {v}',
+    snapshot_at:'Snapshot at calculation: {v}',
     plan_details:'Plan details', plan_full:'Full report', opt_effective:'In use now: {v} — learned by autotune',
     chart_expand:'Expand', chart_close:'Close ✕',
     settings_search:'Search settings', settings_advanced:'Advanced',
@@ -136,10 +136,10 @@ const PANEL_I18N = {
     ser_load_actual:'Consumption — actual', ser_load_forecast:'Consumption — forecast',
     ser_solcast:'Solar — Solcast',
     th_curtailment_loss:'Solar clipping, estimate',
-    overview_battery:'Battery now', battery_autonomy:'If the grid goes down right now, it lasts ≈{h} h',
-    battery_spend:'≈{v} kWh can be used', battery_spend_floor:'≈{v} kWh can be used — down to the {f}% lower limit',
-    battery_note:'Counted for the essential appliances ({kw} kW), without any solar top-up. The orange mark is the lower limit the battery is not discharged below.',
-    battery_unknown:'No charge data', range_low:'overcast', range_mid:'expected', range_high:'clear',
+    overview_battery:'Battery now', battery_autonomy:'Lasts ≈{h} h without the grid',
+    battery_spend:'≈{v} kWh can be used', battery_floor_hint:'Lower limit {f}% (the orange mark): the battery is not discharged below it; the usable energy is counted down to it.',
+    battery_note:'"Lasts without the grid": if the grid goes down right now, counted for the essential appliances ({kw} kW) without any solar top-up.',
+    battery_unknown:'No charge data', solar_range_hint:'Overcast and clear are the bounds of the forecast: in 8 cases out of 10 the production falls between them.', range_low:'overcast', range_mid:'expected', range_high:'clear',
     application_deferred:'Changes waiting to be written: {n}', application_deferred_at:'Changes waiting to be written: {n}, not before {v}',
     q_outage:'If the grid goes down', q_solar:'Solar, next 24 hours', q_night:'Night charge from the grid',
     outage_reserve:'Reserve {v} kWh', outage_none:'No reserve held',
@@ -249,12 +249,14 @@ function renderOverview() {
   const floorPct = Number((lastReport?.advisory || {}).current_floor_soc) * 100;
   const hasFloor = Number.isFinite(floorPct) && floorPct > 0 && floorPct < 100;
   document.getElementById('battery-energy').textContent = s.energyKwh == null ? t('autonomy_unknown')
-    : t(hasFloor ? 'battery_spend_floor' : 'battery_spend',{v:displayNumber(s.energyKwh), f:Math.round(floorPct)});
+    : t('battery_spend',{v:displayNumber(s.energyKwh)});
   document.getElementById('battery-meter').hidden = s.batteryPct == null;
   document.getElementById('battery-fill').style.width = (s.batteryPct || 0)+'%';
   document.getElementById('battery-floor').style.cssText = hasFloor ? 'left:'+floorPct+'%' : 'display:none';
-  document.getElementById('battery-note').textContent = s.autonomyHours == null ? '' : t('battery_note',{kw:displayNumber(s.criticalKw,2)});
-  document.querySelectorAll('.snapshot-time').forEach(el=>el.textContent = s.hasReport ? t('snapshot_at',{v:reportTime(lastReport.issue_utc)}) : '');
+  setInfo('battery', [
+    hasFloor ? t('battery_floor_hint',{f:Math.round(floorPct)}) : '',
+    s.autonomyHours == null ? '' : t('battery_note',{kw:displayNumber(s.criticalKw,2)}),
+    s.hasReport ? t('snapshot_at',{v:reportTime(lastReport.issue_utc)}) : '']);
   document.getElementById('battery-autonomy').textContent = s.autonomyHours == null ? ''
     : t('battery_autonomy',{h:displayNumber(s.autonomyHours)});
   renderPlan(s);
@@ -265,6 +267,14 @@ function localTime(value) {
   return Number.isFinite(stamp) ? new Date(stamp).toLocaleTimeString(locale(), {
     timeZone: lastReport?.site?.time_zone || undefined, hour:'2-digit', minute:'2-digit'
   }) : '—';
+}
+// The card's ⓘ: details that explain the answer, shown on hover or tap by the
+// panel's own tooltip (applyHints); hidden when there is nothing to add.
+function setInfo(id, lines) {
+  const el = document.getElementById(id+'-info'), text = lines.filter(Boolean).join('\n\n');
+  el.hidden = !text;
+  el.classList.toggle('hint', !!text);
+  el.dataset.hintText = text;
 }
 function setAnswer(id, tone, value, lines) {
   const card = document.getElementById('card-'+id);
@@ -308,7 +318,7 @@ function renderPlan(s) {
   if (o.shortfallKwh > 0) { tone = 'bad'; why = t('outage_not_fit',{v:kwhText(o.shortfallKwh)}); }
   setAnswer('outage', tone, holds ? t('outage_reserve',{v:kwhText(o.reserveKwh)}) : t('outage_none'));
   document.getElementById('outage-status').textContent = status;
-  document.getElementById('outage-why').textContent = why;
+  setInfo('outage', [why]);
 
   // 2. The sun.
   const lost = sun.curtailedKwh;
@@ -321,12 +331,12 @@ function renderPlan(s) {
   document.getElementById('solar-split').textContent = sun.toHomeKwh == null
     ? (sun.loadKwh == null ? '' : t('solar_vs_load',{v:kwhText(sun.loadKwh)}))
     : t('solar_split',{home:kwhText(sun.toHomeKwh), batt:kwhText(sun.toBatteryKwh), lost:kwhText(lost)});
-  document.getElementById('solar-room').textContent = sun.lowestSocPct == null ? ''
-    : t('solar_room',{v:sun.lowestSocPct, t:localTime(sun.lowestSocUtc)});
   const gap = night.tomorrowGapKwh;
-  document.getElementById('solar-tomorrow').textContent = gap == null ? ''
-    : t(gap >= 0.5 ? 'solar_tomorrow_short' : 'solar_tomorrow_ok',
-        {pv:kwhText(sun.tomorrowPvKwh), load:kwhText(sun.tomorrowLoadKwh), gap:kwhText(gap)});
+  setInfo('solar', [
+    range.hidden ? '' : t('solar_range_hint'),
+    sun.lowestSocPct == null ? '' : t('solar_room',{v:sun.lowestSocPct, t:localTime(sun.lowestSocUtc)}),
+    gap == null ? '' : t(gap >= 0.5 ? 'solar_tomorrow_short' : 'solar_tomorrow_ok',
+      {pv:kwhText(sun.tomorrowPvKwh), load:kwhText(sun.tomorrowLoadKwh), gap:kwhText(gap)})]);
   if (sun.pvKwh != null && sun.loadKwh != null) {
     head.push(t(lost != null && lost >= 0.5 ? 'head_solar_lost' : 'head_solar',
       {pv:kwhText(sun.pvKwh), load:kwhText(sun.loadKwh), lost:kwhText(lost)}));
@@ -355,8 +365,8 @@ function renderPlan(s) {
   document.getElementById('night-why').textContent = nightWhy;
   const base = night.costDay != null && night.savingsDay != null ? night.costDay + night.savingsDay : null;
   const scenario = night.scenario && night.state !== 'no_plan' && night.state !== 'no_tariff' ? t('night_scenario_'+night.scenario)+'. ' : '';
-  document.getElementById('night-cost').textContent = scenario + (base == null ? ''
-    : t('night_cost',{cost:displayNumber(night.costDay), base:displayNumber(base), save:displayNumber(night.savingsDay)}));
+  setInfo('night', [scenario + (base == null ? ''
+    : t('night_cost',{cost:displayNumber(night.costDay), base:displayNumber(base), save:displayNumber(night.savingsDay)}))]);
 
   // The headline: the three answers in one breath, then what reached the inverter.
   const a = r.advisory || {};

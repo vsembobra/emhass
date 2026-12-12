@@ -154,9 +154,9 @@ OPTION_META = {
     },
     "solcast_api_key": {
         "type": "secret",
-        "label": "Ключ API Solcast (для сравнения)", "label_en": "Solcast API key (for comparison)",
-        "hint": "Необязательно. Ключ с solcast.com (бесплатный тариф Hobbyist). Прогноз Solcast только записывается рядом с нашим — на графике дня и в «Истории» — и в план не идёт. Сохранённый ключ сюда не возвращается; новый заменяет старый, удалить — в настройках аддона Home Assistant.",
-        "hint_en": "Optional. A key from solcast.com (free Hobbyist plan). The Solcast forecast is only logged next to ours — on the day chart and in History — and never reaches the plan. A saved key is never shown again; a new one replaces it, remove it in the Home Assistant add-on settings.",
+        "label": "Ключ API Solcast (необязательно)", "label_en": "Solcast API key (optional)",
+        "hint": "Необязательно. Ключ с solcast.com (бесплатный тариф Hobbyist). Прогноз Solcast записывается рядом с нашим и смешивается с ним в плане, только когда смесь на измеренных часах точнее нашего прогноза; без ключа всё работает как раньше. Сохранённый ключ сюда не возвращается; новый заменяет старый, удалить — в настройках аддона Home Assistant.",
+        "hint_en": "Optional. A key from solcast.com (free Hobbyist plan). The Solcast forecast is logged next to ours and blended into the plan only once the blend is more accurate than our forecast on measured hours; without a key everything works as before. A saved key is never shown again; a new one replaces it, remove it in the Home Assistant add-on settings.",
     },
     "solcast_rooftop_id": {
         "type": "str",

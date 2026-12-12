@@ -45,14 +45,20 @@ The selection takes effect on the next run with the same LightGBM algorithm.
 The live forecast and the historical forecasts used for training use the same
 weather model. No other weather services or API keys are needed for this setting.
 
-**Solcast, for comparison only.** With a Solcast API key (`solcast_api_key`, the
+**Solcast (optional).** With a Solcast API key (`solcast_api_key`, the
 free Hobbyist plan is enough) and one or more rooftop site IDs
 (`solcast_rooftop_id`, comma-separated, created on solcast.com with the site's
 location, power and orientation), each run also logs Solcast's P10/P50/P90 next
 to our own forecast. It is drawn as the dashed "Solar — Solcast" line on the day
 chart and as the "Solcast" column in History (the day as forecast the evening
-before), so the two can be compared against the measured PV. **It never
-reaches the plan.** Each rooftop costs one call; `solcast_daily_calls`
+before), so the two can be compared against the measured PV. It reaches the plan only
+as a proven blend: once a week of clean measured hours carries both forecasts,
+a weight is chosen on the older half of those days and checked on the newer
+half, and `(1 - w) × ours + w × Solcast` replaces our band only if it lowers
+the P10/P50/P90 error there by at least 2 %, steadily. The check is repeated
+every run over the last two weeks, so the blend switches itself off when it
+stops helping. Without a key, with a failed download, or in hours Solcast does
+not cover, the forecast is our own. Each rooftop costs one call; `solcast_daily_calls`
 (default 4) spreads the calls over the UTC day, failed calls included, and a
 rate-limit reply stops calls until the next day. The free plan allows about ten
 calls a day per key, shared with other software such as the Home Assistant
