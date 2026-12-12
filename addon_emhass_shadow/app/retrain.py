@@ -480,6 +480,7 @@ def _ensure_weather_history(site: dict, needed_start: pd.Timestamp) -> pd.DataFr
     # The previous-runs archive publishes with a delay; stay a day behind.
     fetch_end = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(days=1)
     frames = [] if existing is None else [existing]
+    incomplete = False  # a fetch failed: the retrain is retried the next day
     # Missing range BEFORE the stored file: happens when the audit grew
     # backwards (recorder backfill) after the weather file was first
     # written — the forward-only cursor would never fill those days.
@@ -498,8 +499,9 @@ def _ensure_weather_history(site: dict, needed_start: pd.Timestamp) -> pd.DataFr
                 cursor = chunk_end + pd.Timedelta(hours=1)
                 time.sleep(1)
         except Exception:
-            # All or nothing: a partly filled range would look complete next time.
-            return existing
+            # All or nothing: a partly filled range would look complete next
+            # time. The newer hours are still fetched below.
+            earlier, incomplete = [], True
         frames += earlier
     # Missing range after the stored file (the usual daily extension).
     cursor = needed_start
@@ -515,8 +517,10 @@ def _ensure_weather_history(site: dict, needed_start: pd.Timestamp) -> pd.DataFr
         if not frames:
             raise  # nothing stored and nothing fetched
         # The chunks fetched so far follow the stored hours without a gap: keep them.
+        incomplete = True
     weather = pd.concat(frames)
     weather = weather[~weather.index.duplicated(keep="last")].sort_index()
+    weather.attrs["incomplete"] = incomplete
     data_store.write_text(history_path, weather.reset_index().to_json(orient="records", lines=True, date_format="iso"))
     data_store.write_json(location_path, here)
     return weather
@@ -773,7 +777,7 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
         age = datetime.now(UTC) - datetime.fromisoformat(last)
         # A model whose last retrain failed (no weather, too little history)
         # is retried daily like a set-aside one, not after the whole interval.
-        failed = any(
+        failed = bool(state.get("weather_incomplete")) or any(
             isinstance(info, dict) and info.get("status") == "failed"
             for info in (state.get("models") or {}).values()
         )
@@ -797,10 +801,14 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
         state["models"] = result["models"]
         _save_state(state, model)
         return retrain_status(model)
+    # Models fitted on a weather history with a hole are "kept" or "promoted",
+    # not "failed": remembered here so that the retrain is retried in a day.
     try:
         weather = _ensure_weather_history(site, audit.index[0])
+        state["weather_incomplete"] = bool(getattr(weather, "attrs", {}).get("incomplete"))
     except Exception:
         weather = None  # load model can still fit without temperature
+        state["weather_incomplete"] = True
     audit = _fill_audit_temperature(audit, weather)
     try:
         ent = pipeline.resolve_entities(discovery.load_options(DATA))

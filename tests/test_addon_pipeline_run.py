@@ -884,3 +884,70 @@ def test_apply_mode_switched_off_in_the_supervisor_tab_is_seen(fake_site, monkey
     assert pipeline._apply_mode_still_on()
     monkeypatch.setattr(pipeline, "supervisor_options", lambda: {**opts, "apply_mode": False})
     assert not pipeline._apply_mode_still_on()
+
+
+def test_a_partly_confirmed_write_does_not_start_the_interval(fake_site, monkeypatch):
+    """One zone the device ignored used to wait out the whole write interval."""
+    fake_site["setup"](apply_mode=True)
+    _reset_zones(fake_site, "80")
+    working, dropped = pipeline.ha_service, []
+
+    def service(domain, name, payload):
+        if name == "set_value" and (not dropped or dropped[0] == payload["entity_id"]):
+            dropped[:] = [payload["entity_id"]]
+            return None  # accepted by HA, ignored by the device
+        return working(domain, name, payload)
+
+    monkeypatch.setattr(pipeline, "ha_service", service)
+    report = pipeline.run()
+    assert any("запись не подтверждена" in e for e in report["advisory"]["apply_errors"])
+    assert pipeline._last_apply_utc() is None
+    monkeypatch.setattr(pipeline, "ha_service", working)
+    fake_site["services"].clear()
+    pipeline.run()
+    assert [s[2]["entity_id"] for s in _zone_writes(fake_site)] == dropped
+    assert pipeline._last_apply_utc() is not None
+
+
+def test_the_charge_flag_waits_for_its_zone_to_be_lowered(fake_site):
+    """Flag on over a stale 80 % is a grid charge to 80 %: the lowering goes
+    first, and a lowering the device ignored keeps the flag off."""
+    ent, programs = _one_zone(fake_site, 80.0)
+    opts = pipeline.options()
+    zone, flag = "number.inverter_program_1_soc", "switch.inverter_program_1_charging"
+    fake_site["states"].update({zone: "80", flag: "off"})
+
+    def items():
+        return pipeline.write_targets(ent, programs, {1: 40}, [_flag("off")], 5, opts)[0]
+
+    confirmed, errors = pipeline.execute_writes(items(), 5, pause_s=0)
+    assert [s[2]["entity_id"] for s in fake_site["services"][-2:]] == [zone, flag]
+    assert len(confirmed) == 2 and errors == []
+    assert (fake_site["states"][zone], fake_site["states"][flag]) == ("40", "on")
+
+    fake_site["states"].update({zone: "80", flag: "off"})
+    ignored = items()
+    ignored[1]["service"] = ("number", "noop", {})  # the device drops the lowering
+    confirmed, errors = pipeline.execute_writes(ignored, 5, pause_s=0)
+    assert confirmed == [] and fake_site["states"][flag] == "off"
+    assert errors == [
+        "зона 1 (запись не подтверждена)",
+        "заряд из сети, зона 1 (не включён: цель зоны не понижена)",
+    ]
+    # A raise needs no order: the flag does not wait for it.
+    raised = pipeline.write_targets(ent, programs, {1: 90}, [_flag("off")], 5, opts)[0]
+    assert all("needs" not in item for item in raised)
+
+
+def test_a_stand_in_plan_does_not_lower_a_misaligned_zone(fake_site):
+    """Inverters that disagree are aligned at once, but upwards only while the
+    optimizer has no plan: the higher value may be the last good night target."""
+    ent, programs = _one_zone(fake_site, 80.0)
+    opts = pipeline.options()
+
+    def write(target, **kwargs):
+        return pipeline.write_targets(ent, programs, {1: target}, [], 5, opts, None, {1}, **kwargs)
+
+    assert write(20, raise_only=True) == ([], 1)
+    assert [i["expected"] for i in write(90, raise_only=True)[0]] == [90.0]
+    assert [i["expected"] for i in write(20)[0]] == [20.0]  # a real plan aligns downwards

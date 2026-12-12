@@ -172,7 +172,7 @@ statistics, a sensor needs a `state_class` (`measurement` for power and SOC,
 | `entity_battery_soc` | Battery state of charge | % | `sensor.inverter_battery` |
 | `entity_grid_status` | Whether the grid is available | `on` / `off` | `binary_sensor.inverter_grid` |
 | `entity_grid_voltage` | Grid voltage (optional) — a minimum ≤ 50 V in long-term statistics indicates outages | V | `sensor.inverter_grid_l1_voltage` |
-| `entity_export_counter` | Grid export counter — distinguishes solar curtailment from exported energy | kWh | `sensor.inverter_total_energy_export` |
+| `entity_export_counter` | Grid export counter — distinguishes solar curtailment from exported energy; without it, export is read from the grid power sensor (negative = to the grid) | kWh | `sensor.inverter_total_energy_export` |
 | `entity_outdoor_temperature` | Outdoor temperature (optional, defaults to the Open-Meteo temperature) | °C | — |
 | `entity_battery_soh` | Battery state of health: an entity or a number (`99`) | % | `sensor.inverter_battery_soh` |
 | `tou_soc_entity_template` | TOU zone SOC, `{n}` = zone number | % | `number.inverter_program_{n}_soc` |
@@ -196,14 +196,17 @@ Each write is **read back** after 3 seconds: SOC must
 match within half a step (half the change, for a raise smaller than a step),
 and the switch must be in the requested
 position. Otherwise, the write is listed under “write errors”, not “applied”.
-A full write in which nothing was confirmed does not start the write
-interval: the next run writes again.
+A full write starts the write interval only when every value it sent was
+confirmed: otherwise the next run sends again what is still off.
 
 When the optimizer is on but could not make the plan (an error, or a floor
 the battery cannot reach in time), the stand-in targets only raise zones: a
-lowering waits for the next optimizer plan, and the run does not start the
-write interval. A zone whose grid-charge flag is being switched on is always
-written to its target together with the flag, lowering included.
+lowering waits for the next optimizer plan (also in a zone the inverters
+disagree on), and the run does not start the write interval. A zone whose
+grid-charge flag is being switched on is always written to its target,
+lowering included; when the target goes down, the flag is switched on only
+after the lower target is confirmed, so the inverter never charges from the
+grid towards the old value.
 
 ### What the add-on publishes (if `publish_sensors` is enabled)
 

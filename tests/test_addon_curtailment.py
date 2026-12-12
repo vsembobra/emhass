@@ -73,7 +73,7 @@ def _states(value, minutes=-5):
     return [{"state": str(value), "last_changed": at, "last_updated": at}]
 
 
-def _audit_row(soc_pct, battery_w, max_charge_kw, export_counter="sensor.export"):
+def _audit_row(soc_pct, battery_w, max_charge_kw, export_counter="sensor.export", grid_w=0):
     ent = {
         "mean_sensors": {
             "load_kw": ("sensor.load", 0.001),
@@ -92,7 +92,7 @@ def _audit_row(soc_pct, battery_w, max_charge_kw, export_counter="sensor.export"
         "sensor.ups": _states(300),
         "sensor.pv": _states(500 - battery_w),
         "sensor.battery": _states(battery_w),
-        "sensor.grid": _states(0),
+        "sensor.grid": _states(grid_w),
         "sensor.soc": _states(soc_pct, minutes=20),
         "sensor.export": _states(100.0, minutes=-30) + _states(100.0, minutes=70),
         "binary_sensor.grid": _states("on", minutes=-600),
@@ -206,3 +206,21 @@ def test_rows_written_before_export_was_assumed_zero_are_relabelled_for_training
     assert list(audit["pv_filter"])[:2] == ["missing_or_invalid_export"] * 2  # the input is untouched
     with_counter = pipeline.assume_no_export(audit, {"export_counter": "sensor.export"}, 5.0)
     assert with_counter is audit
+
+
+def test_a_site_that_exports_without_a_counter_is_not_taken_for_throttled():
+    """Full battery, 2 kW flowing to the grid: the panels gave all they could.
+    Read as "no export" the hour was a lower bound and pushed the forecast up."""
+    row = _audit_row(98, 0, 5.0, export_counter="", grid_w=-2000)
+    assert row["export_kwh"] == 2.0
+    assert row["pv_filter"] == "keep"
+    # No flow to the grid: the full battery still means throttled panels.
+    idle = _audit_row(98, 0, 5.0, export_counter="", grid_w=-20)
+    assert (idle["export_kwh"], idle["pv_filter"]) == (0.0, "possible_curtailment")
+    # Rows written before 0.34.0 are relabelled the same way.
+    audit = pd.DataFrame(
+        [dict(row, export_kwh=None, pv_filter="missing_or_invalid_export")],
+        index=pd.DatetimeIndex([NOON]),
+    )
+    out = pipeline.assume_no_export(audit, {"export_counter": ""}, 5.0)
+    assert (out["export_kwh"].iloc[0], out["pv_filter"].iloc[0]) == (2.0, "keep")

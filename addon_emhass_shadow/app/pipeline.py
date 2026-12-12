@@ -137,8 +137,21 @@ def configured_export_counters(ent: dict) -> list[str]:
     return [c for c in counters if str(c or "").strip().lower() not in ("", "none")]
 
 
+def export_without_counter(grid_kw) -> float:
+    """Export (kWh in the hour) of a site with no export counter: what the
+    grid power sensor shows flowing out (grid > 0 is import), else none.
+
+    The counter is optional, and most such sites do not export. One that
+    does would otherwise have every full-battery hour taken for throttled
+    PV, though the panels' output went to the grid in full.
+    """
+    grid = _finite(grid_kw)
+    return -grid if grid is not None and grid < -FLOW_EPS_KW else 0.0
+
+
 def assume_no_export(audit: pd.DataFrame, ent: dict, max_charge_kw=None) -> pd.DataFrame:
-    """Audit rows as a site without an export counter means them: no export.
+    """Audit rows as a site without an export counter means them: no export
+    beyond what the grid power sensor shows (export_without_counter).
 
     The counter is optional ("leave the field empty if there is none"), but
     rows written before export was taken as zero there carry
@@ -157,7 +170,11 @@ def assume_no_export(audit: pd.DataFrame, ent: dict, max_charge_kw=None) -> pd.D
     if not rows.any():
         return audit
     audit = audit.copy()
-    audit["export_kwh"] = pd.to_numeric(export, errors="coerce").mask(rows, 0.0)
+    grid = audit["grid_power_kw_raw_sign"] if "grid_power_kw_raw_sign" in audit else None
+    assumed = (
+        pd.Series(0.0, index=audit.index) if grid is None else grid.map(export_without_counter)
+    )
+    audit["export_kwh"] = pd.to_numeric(export, errors="coerce").mask(rows, assumed)
     limited = pv_sink_limited_mask(audit.loc[rows], max_charge_kw)
     bad_grid = audit.loc[rows, "grid_quality"].isin(["recorded_outage", "low_grid_voltage", "unknown"])
     audit.loc[rows, "possible_pv_curtailment"] = limited
@@ -651,10 +668,12 @@ def build_audit_rows(history, hours, latitude, longitude, ent, max_charge_kw=Non
         carried_soc = None if soc_inside else _carried(soc, hour)
         row["soc_mean"] = float(np.mean(soc_hour)) if soc_hour else carried_soc
         row["soc_max"] = float(max(soc_hour)) if soc_hour else carried_soc
-        # No counter configured: the site is taken as one that exports nothing.
+        # No counter configured: only what the grid power sensor shows going out.
         counters = configured_export_counters(ent)
         row["export_kwh"] = (
-            sum_parts([counter_delta(history.get(c, []), hour) for c in counters]) if counters else 0.0
+            sum_parts([counter_delta(history.get(c, []), hour) for c in counters])
+            if counters
+            else export_without_counter(row.get("grid_power_kw_raw_sign"))
         )
         for field, samples in voltages.items():
             row[field] = hourly_min(samples, hour)
@@ -1030,7 +1049,9 @@ def statistics_rows(
         row["soc_max"] = None if soc_max is None else soc_max / 100.0
         changes = [stat(c, "change") for c in configured_export_counters(ent)]
         row["export_kwh"] = (
-            sum_parts([None if c is None else max(0.0, c) for c in changes]) if changes else 0.0
+            sum_parts([None if c is None else max(0.0, c) for c in changes])
+            if changes
+            else export_without_counter(row.get("grid_power_kw_raw_sign"))
         )
         row["solar_elevation_deg"] = float(elevation)
         if has_voltage:
@@ -1840,7 +1861,7 @@ def write_targets(
     then only lifts to it and the flags that restore it go out, except in
     the `aligned` zones (inverters that disagree), written as unthrottled.
     raise_only (a plan the optimizer could not make: stand-in targets) holds
-    every lowering back the same way. A zone whose grid-charge flag is being
+    every lowering back, in the `aligned` zones too. A zone whose grid-charge flag is being
     switched on is always written to its plan target, lowering included: the
     flag makes the zone's Batt% a grid-charge target, so a stale higher value
     would be bought from the grid. A raise goes out however small; only a
@@ -1879,20 +1900,29 @@ def write_targets(
             items.append({
                 "inverter": inverter["name"], "prefix": prefix, "n": flag["n"], "label": label,
                 "entity": entity, "service": adapter.flag_service(entity, wanted), "expected": wanted,
+                "flag_of": (index, flag["n"]),
                 "ok": f"заряд из сети зона {flag['n']}: {wanted} ({flag['reason']})",
             })
         for p in programs_by_inverter[index]:
             target = zone_pct.get(p["n"])
             if target is None or not (target > p["soc_pct"] or p["soc_pct"] - target >= step_pct):
                 continue
-            if p["n"] not in aligned and p["n"] not in charging_on:
-                if zone_reserve is not None:
+            if p["n"] not in charging_on:
+                held = zone_reserve is not None and p["n"] not in aligned
+                if held:
                     # Only the outage reserve is written early, and only up to it.
                     target = zone_reserve.get(p["n"], 0)
-                if (zone_reserve is not None or raise_only) and target <= p["soc_pct"]:
+                # A stand-in plan lowers nothing, the misaligned zones included.
+                if (held or raise_only) and target <= p["soc_pct"]:
                     deferred += 1
                     continue
             entity = inverter["tou_soc"][p["n"] - 1]
+            if p["n"] in charging_on and target < p["soc_pct"]:
+                # The flag makes the zone's Batt% a grid-charge target: it goes
+                # on only once the lower target is confirmed (execute_writes).
+                for item in items:
+                    if item.get("flag_of") == (index, p["n"]):
+                        item["needs"] = entity
             items.append({
                 "inverter": inverter["name"], "prefix": prefix, "n": p["n"], "label": f"зона {p['n']}",
                 "entity": entity, "service": ("number", "set_value", {"entity_id": entity, "value": target}),
@@ -1921,9 +1951,27 @@ def execute_writes(
     HTTP 200 only means HA accepted the call. The read-back tolerance stays
     below half of what the write moves the value by (one step at most), so a
     device that ignored it does not read back as written. Nothing is rolled
-    back: the next run aligns again. Returns the confirmed items and
-    the errors; sent items are marked "sent".
+    back: the next run aligns again. An item with "needs" (a grid-charge flag
+    going on over a zone that is being lowered) is sent only after that
+    entity's write is confirmed. Returns the confirmed items and the errors;
+    sent items are marked "sent".
     """
+    waiting = [item for item in items if "needs" in item]
+    if waiting:
+        confirmed, errors = execute_writes(
+            [item for item in items if "needs" not in item], step_pct, pause_s, retry
+        )
+        lowered = {item["entity"] for item in confirmed}
+        ready = [item for item in waiting if item["needs"] in lowered]
+        errors += [
+            f"{item['prefix']}{item['label']} (не включён: цель зоны не понижена)"
+            for item in waiting
+            if item["needs"] not in lowered
+        ]
+        for item in ready:
+            del item["needs"]
+        more, more_errors = execute_writes(ready, step_pct, pause_s, retry)
+        return confirmed + more, errors + more_errors
     errors: list[str] = []
     pending: list[dict] = []
     for item in items:
@@ -4078,9 +4126,11 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         confirmed, errors = execute_writes(items, caps.soc_step_pct, retry=independent)
         apply_errors += errors
         full_write = not throttled and not stand_in_plan
-        if full_write and confirmed:
+        writable = [item for item in items if "error" not in item]
+        if full_write and confirmed and len(confirmed) == len(writable):
             # Reserve lifts do not move the next full write, and neither does
-            # a write the inverter never confirmed: the next run tries again.
+            # a write the inverter did not confirm in full: the next run sends
+            # what is still off, instead of leaving it for the whole interval.
             _save_last_apply(write_now)
         if full_write:
             data_store.remove(DATA / ALIGNMENT_FAILURES)  # a full write tries every zone again

@@ -132,6 +132,40 @@ def test_retrain_site_carries_the_current_inverter_set(fake_site, monkeypatch): 
     assert expected and seen["load"]["inverter_set"] == expected
 
 
+def test_a_hole_in_the_weather_history_retries_the_retrain_the_next_day(fake_site, monkeypatch):  # noqa: F811
+    """Models fitted on weather with a hole are "kept", not "failed": without
+    the flag the next attempt waited the whole interval."""
+    weather = pd.DataFrame({"temperature_2m": [1.0]}, index=pd.DatetimeIndex(["2026-11-01"], tz="UTC"))
+    weather.attrs["incomplete"] = True
+    runs = []
+    models = fake_site["data"] / "models"
+    for name in (LOAD, pipeline.PV_MODEL):
+        (models / name).mkdir(parents=True, exist_ok=True)
+        (models / name / "bundle.json").write_text("{}")
+    monkeypatch.setattr(retrain, "DATA", fake_site["data"])
+    monkeypatch.setattr(retrain, "STATE", fake_site["data"] / "retrain_state.json")
+    monkeypatch.setattr(retrain, "MODELS", models)
+    monkeypatch.setattr(retrain, "_audit_frame", lambda: _audit(3))
+    monkeypatch.setattr(retrain, "_ensure_weather_history", lambda site, start: weather)
+    monkeypatch.setattr(retrain, "_fill_audit_temperature", lambda audit, w: audit)
+    monkeypatch.setattr(retrain, "pv_geometry_changed", lambda models_dir, site: False)
+    monkeypatch.setattr(retrain, "_retrain_load", lambda a, site, w: runs.append(1) or {"status": "kept"})
+    monkeypatch.setattr(retrain, "_retrain_pv", lambda a, site, w: {"status": "kept"})
+
+    def two_days_later():
+        state = retrain._load_state()
+        state["last_retrain_utc"] = (pd.Timestamp.now("UTC") - pd.Timedelta(days=2)).isoformat()
+        retrain._save_state(state)
+        retrain.retrain_if_due()
+        return len(runs)
+
+    retrain.retrain_if_due(force=True)
+    assert two_days_later() == 2  # the hole: retried well before the interval
+    weather.attrs["incomplete"] = False
+    assert two_days_later() == 3  # still flagged by the last attempt; this one is whole
+    assert two_days_later() == 3  # nothing failed: back on the schedule
+
+
 # -- the live run -------------------------------------------------------------
 
 

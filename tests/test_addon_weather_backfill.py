@@ -92,6 +92,27 @@ def test_failed_extension_keeps_the_stored_history(tmp_path, monkeypatch):
     # An earlier range that cannot be fetched whole is left for a later retrain.
     earlier = retrain._ensure_weather_history(SITE, pd.Timestamp("2026-10-01", tz="UTC"))
     assert earlier.index[0] == stored.index[0] and len(earlier) == len(stored)
+    assert earlier.attrs["incomplete"] is True
+
+
+def test_a_failed_earlier_range_does_not_stop_the_newer_hours(tmp_path, monkeypatch):
+    """The early return left the newest days without weather: the PV retrain
+    then found "too little fresh data" and reported no failure."""
+    monkeypatch.setattr(retrain, "WEATHER_HIST", tmp_path / "weather.jsonl")
+    monkeypatch.setattr(retrain.time, "sleep", lambda seconds: None)
+    stored = _stored(tmp_path, "2026-11-06", "2026-11-19 23:00")
+
+    def only_newer(site, start, end):
+        if start < stored.index[0]:
+            raise TimeoutError("previous-runs API timed out")
+        index = pd.date_range(start, end, freq="h", name="start_utc")
+        return pd.DataFrame(dict.fromkeys(stored.columns, 1.0), index=index)
+
+    monkeypatch.setattr(retrain, "_fetch_weather_chunk", only_newer)
+    weather = retrain._ensure_weather_history(SITE, pd.Timestamp("2026-10-01", tz="UTC"))
+    assert weather.index[0] == stored.index[0]
+    assert weather.index[-1] > stored.index[-1]
+    assert weather.attrs["incomplete"] is True
 
 
 def test_nothing_stored_and_nothing_fetched_still_fails(tmp_path, monkeypatch):
