@@ -1742,8 +1742,11 @@ RISK_MIN_DAYS = 2.0  # ... spread over at least this many days
 def _reserve_line(regime: dict, plan, margin_hours: float, hold_until, autonomy_h: float) -> str:
     """Notification line: outage series or quiet, and what is held for it."""
     if regime["active"]:
+        since = regime.get("days_since_last")
+        # The first outage of the series may still be going: no ended one yet.
+        last = "отключение идёт сейчас" if since is None else f"последнее {since:.1f} дн. назад"
         line = (
-            f"• Серия отключений идёт (последнее {regime['days_since_last']:.1f} дн. назад): "
+            f"• Серия отключений идёт ({last}): "
             f"резерв {plan.reserve_kwh:.1f} кВт·ч — критическая {plan.critical_load_kw:.2f} кВт × "
             f"{plan.duration_hours:.1f} ч"
         )

@@ -174,3 +174,14 @@ def test_autonomy_hours():
     assert pipeline.autonomy(0.6, 0.1, 30.0, 0.95, 1.0) == pytest.approx(14.25)
     assert pipeline.autonomy(0.05, 0.1, 30.0, 0.95, 1.0) == 0.0
     assert pipeline.autonomy(0.6, 0.1, 30.0, 0.95, 0.0) is None
+
+
+def test_reserve_line_with_the_first_outage_still_open():
+    """The first outage is still going: no ended one to count days from."""
+    from types import SimpleNamespace
+
+    regime = policy.outage_regime([Event(NOW - pd.Timedelta(hours=1), None)], NOW, 14.0)
+    assert regime["active"] and regime["days_since_last"] is None
+    plan = SimpleNamespace(reserve_kwh=5.0, critical_load_kw=0.5, duration_hours=10.0)
+    line = pipeline._reserve_line(regime, plan, 0.0, None, 0.0)
+    assert line.startswith("• Серия отключений идёт (отключение идёт сейчас): резерв 5.0 кВт·ч")
