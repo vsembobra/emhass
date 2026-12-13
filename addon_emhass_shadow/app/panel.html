@@ -1780,13 +1780,15 @@ function hatch() {
   return HATCH;
 }
 
-// A bar from lo to hi (kW) centered on hour column i, rounded data end.
-function columnBar(widthShare, styleOf) {
+// A bar from lo to hi (kW) on hour column i, rounded data end; shift moves
+// it off the column's centre (share of the column width), so two bars of one
+// hour stand side by side instead of one hiding the other.
+function columnBar(widthShare, styleOf, shift = 0) {
   return (params, api) => {
     const i = api.value(0), lo = api.value(1), hi = api.value(2);
     const width = api.size([1, 0])[0] * widthShare;
     const top = api.coord([i, hi]), bottom = api.coord([i, lo]);
-    return {type: "rect", shape: {x: top[0] - width / 2, y: top[1], width,
+    return {type: "rect", shape: {x: top[0] - width / 2 + api.size([1, 0])[0] * shift, y: top[1], width,
       height: Math.max(0, bottom[1] - top[1]), r: lo === 0 ? [4, 4, 0, 0] : 3},
       style: styleOf(params.dataIndex, api)};
   };
@@ -1855,14 +1857,15 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
       {name: t("ser_band"), type: "custom", clip: true, xAxisIndex: 0, yAxisIndex: 0,
        itemStyle: {color: EC.band}, encode: {x: 0, y: [1, 2]}, data: f,
        renderItem: columnBar(.8, () => ({fill: EC.band})), markArea: bandArea},
-      // P50 half the corridor width: the P10–P90 band stays visible as a halo.
+      // Forecast on the left half of the hour, actual on the right: both stay
+      // readable, and the P10–P90 band behind them is still visible as a halo.
       {name: t("ser_forecast"), type: "custom", clip: true, xAxisIndex: 0, yAxisIndex: 0, itemStyle: {color: EC.forecast},
        encode: {x: 0, y: 2}, data: f.map(v => [v[0], 0, v[3]]),
-       renderItem: columnBar(.38, () => ({fill: EC.forecast})), markLine: nowLine},
+       renderItem: columnBar(.34, () => ({fill: EC.forecast}), -.18), markLine: nowLine},
       {name: t("ser_actual"), type: "custom", clip: true, xAxisIndex: 0, yAxisIndex: 0, itemStyle: {color: EC.actual},
        encode: {x: 0, y: 2}, data: actual, z: 3,
-       renderItem: columnBar(.38, i => ({fill: actual[i][3] ? hatch() : EC.actual,
-         stroke: EC.surface, lineWidth: 2, opacity: actual[i][4] ? .75 : 1}))},
+       renderItem: columnBar(.34, i => ({fill: actual[i][3] ? hatch() : EC.actual,
+         opacity: actual[i][4] ? .75 : 1}), .18)},
       ...(solcast ? [{name: t("ser_solcast"), type: "line", xAxisIndex: 0, yAxisIndex: 0, z: 4,
        showSymbol: false, connectNulls: false, lineStyle: {width: 2, type: "dashed", color: "#b39ddb"},
        itemStyle: {color: "#b39ddb"}, data: day.hours.map(h => h.solcast_kw ?? null)}] : []),
