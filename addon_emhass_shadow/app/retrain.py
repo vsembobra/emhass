@@ -773,6 +773,10 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
         return retrain_status(model)
     interval = _interval_days()
     last = state.get("last_retrain_utc")
+    # Models to fit: both, or only the failed ones on the daily retry of a
+    # failure. A model that can never be fitted (no PV sensor) must not put
+    # the other one through a fresh duel on a three-day holdout every day.
+    only: set[str] | None = None
     if not force and not upgrade and last:
         age = datetime.now(UTC) - datetime.fromisoformat(last)
         # A model whose last retrain failed (no weather, too little history)
@@ -781,15 +785,22 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
             isinstance(info, dict) and info.get("status") == "failed"
             for info in (state.get("models") or {}).values()
         )
-        due = age >= timedelta(days=interval) or (
-            (set_aside or failed) and age >= DRIFT_MIN_RETRAIN_GAP
+        scheduled = age >= timedelta(days=interval) or (
+            set_aside and age >= DRIFT_MIN_RETRAIN_GAP
         )
         # Drift (persistent bias or a collapsed P10-P90 band on the last week
         # of issued forecasts) retrains early, at most once a day.
-        if not due and _drift_detected() and age >= DRIFT_MIN_RETRAIN_GAP:
-            due = True
-        if not due:
-            return retrain_status(model)
+        if not scheduled and _drift_detected() and age >= DRIFT_MIN_RETRAIN_GAP:
+            scheduled = True
+        if not scheduled:
+            if not failed or age < DRIFT_MIN_RETRAIN_GAP:
+                return retrain_status(model)
+            if not state.get("weather_incomplete"):
+                only = {
+                    name
+                    for name, info in (state.get("models") or {}).items()
+                    if isinstance(info, dict) and info.get("status") == "failed"
+                }
     result = {"started_utc": datetime.now(UTC).isoformat(), "models": {}}
     try:
         audit = _audit_frame()
@@ -815,14 +826,14 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
         audit = pipeline.assume_no_export(audit, ent, site.get("max_charge_kw"))
     except Exception:
         pass  # options too incomplete to resolve: the rows stay as written
-    try:
-        result["models"]["load"] = _retrain_load(audit, site, weather)
-    except Exception as error:  # keep the live bundle on any failure
-        result["models"]["load"] = {"status": "failed", "error": str(error)[:300]}
-    try:
-        result["models"]["pv"] = _retrain_pv(audit, site, weather)
-    except Exception as error:
-        result["models"]["pv"] = {"status": "failed", "error": str(error)[:300]}
+    for name, fit_model in (("load", _retrain_load), ("pv", _retrain_pv)):
+        if only is not None and name not in only:
+            result["models"][name] = (state.get("models") or {}).get(name)
+            continue
+        try:
+            result["models"][name] = fit_model(audit, site, weather)
+        except Exception as error:  # keep the live bundle on any failure
+            result["models"][name] = {"status": "failed", "error": str(error)[:300]}
     try:
         if force or hardware.due(DATA):
             opts = discovery.load_options(DATA)

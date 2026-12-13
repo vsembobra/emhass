@@ -3396,6 +3396,28 @@ def _save_last_apply(at: datetime) -> None:
     tmp.replace(DATA / APPLY_STATE)
 
 
+STAND_IN_STATE = "stand_in_since.json"
+STAND_IN_MAX_HOURS = 24
+
+
+def _stand_in_holds(stand_in: bool, now: datetime) -> bool:
+    """Whether the "raise only" rule of a stand-in plan is still in force:
+    for STAND_IN_MAX_HOURS from the first run without an optimizer plan."""
+    path = DATA / STAND_IN_STATE
+    if not stand_in:
+        data_store.remove(path)
+        return False
+    try:
+        since = datetime.fromisoformat(data_store.read_json(path)["since_utc"])
+    except (OSError, ValueError, KeyError, TypeError):
+        since = now
+        try:
+            data_store.write_json(path, {"since_utc": now.isoformat()})
+        except OSError:
+            pass
+    return now - since < timedelta(hours=STAND_IN_MAX_HOURS)
+
+
 ALIGNMENT_FAILURES = "alignment_failures.json"
 
 
@@ -3461,6 +3483,10 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         ent,
         backfill_days=float(opts.get("history_backfill_days", 14)),
     )
+    # Rows of a site without an export counter written before 0.34.0: read as
+    # the retrain reads them, or the nowcast, the stage checks and the Solcast
+    # blend would have no measured PV for hours the model was trained on.
+    audit = assume_no_export(audit, ent, opts.get("max_charge_kw"))
     new_transitions = update_outage_log(ent)
 
     issue = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
@@ -3623,11 +3649,27 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         solcast_block = solcast_shadow(opts, starts_plan, issue)
     except Exception:
         solcast_block = None
-    if _solcast_configured(opts):
+    # Without weather the band is a deliberate "no sun": Solcast's download
+    # of yesterday must not talk the plan out of it.
+    if _solcast_configured(opts) and weather is not None:
+        blend_state = DATA / "solcast_blend_state.json"
         try:
+            try:
+                was_on = data_store.read_json(blend_state).get(pv_method) is True
+            except (OSError, ValueError, AttributeError):
+                was_on = False
             pv_solcast = solcast_blend.learn(
-                learning.read_forecast_log(DATA / "forecast_log.jsonl"), audit, issue, pv_method
+                learning.read_forecast_log(DATA / "forecast_log.jsonl"),
+                audit,
+                issue,
+                pv_method,
+                tz,
+                was_on,
             )
+            try:
+                data_store.write_json(blend_state, {pv_method: pv_solcast["status"] == "on"})
+            except OSError:
+                pass
             pv_solcast["available"] = solcast_block is not None
             pv_stage(
                 "solcast",
@@ -3881,6 +3923,12 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         except Exception:
             floor_warning = f"сущность порога SOC ({floor_entity}) недоступна"
     battery_now, programs, inverter_notes = inverter_state(ent, audit, issue)
+    if caps.grid_charge_template.strip() and not caps.grid_charge_entities():
+        # Zone targets written without their flags would be charge targets
+        # nobody switches: say so and write nothing, as with the zone templates.
+        inverter_notes.append(
+            "шаблон флагов заряда из сети неверен (нужен {n}, своя сущность на каждую зону)"
+        )
     master_notes = list(inverter_notes)
     try:
         # The panel checks this on save; the Supervisor's Configuration tab
@@ -3915,6 +3963,12 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         calibration.zones_in_window(programs, starts, tz, calib_window) if calib_window else set()
     )
     full_soc = _soc_bounds(opts)[1]
+    if calib_window and not calib_zones:
+        # No zone lies wholly inside the window (yet): nothing would carry the
+        # charge, so the plan is not asked for it and the report does not
+        # promise it. The zone in effect qualifies once the window has begun.
+        calib["no_zone"] = True
+        calib_window = []
     if calib_window:
         calib["window_local"] = (
             f"{starts[calib_window[0]].tz_convert(tz):%H:%M}–"
@@ -4060,6 +4114,10 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
     stand_in_plan = bool(opts.get("optimizer_enabled", True)) and (
         optimizer_plan is None or bool(optimizer_plan.get("floor_relaxed"))
     )
+    # ... but not for ever: zones only ever raised would stay at the highest
+    # value seen (100 % after a calibration). After a day without a plan of
+    # the optimizer the stand-in targets are written like a plan.
+    stand_in_plan = _stand_in_holds(stand_in_plan, issue)
     misaligned: dict[int, str] = {}  # zone -> values of inverters that disagree
     if opts.get("apply_mode", False) and inverter_notes:
         # Never write zones planned on a stand-in SOC or zone layout.
@@ -4074,8 +4132,11 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             for p in programs:
                 if p.get("recommended_soc_pct") is not None:
                     zone_pct[p["n"]] = p["recommended_soc_pct"]
-        min_pct = int(round(_soc_bounds(opts)[0] * 100))
-        max_pct = int(round(_soc_bounds(opts)[1] * 100))
+        # Bounds on the inverter's own step: a value between two steps reads
+        # back rounded and would be sent again on every run.
+        step = max(1, int(caps.soc_step_pct))
+        min_pct = math.ceil(int(round(_soc_bounds(opts)[0] * 100)) / step) * step
+        max_pct = max(min_pct, math.floor(int(round(_soc_bounds(opts)[1] * 100)) / step) * step)
         zone_pct = {n: min(max(int(round(v)), min_pct), max_pct) for n, v in zone_pct.items()}
         zone_reserve = None
         if throttled:
@@ -4467,6 +4528,11 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         summary.append("• ⚠️ Нет интернета — погода взята из последнего сохранённого прогноза")
     if calib.get("window_local"):
         summary.append(f"• Калибровка батареи: зарядит до 100% в {calib['window_local']}")
+    elif calib.get("no_zone"):
+        summary.append(
+            "• Калибровка батареи отложена: ни одна зона инвертора не лежит целиком "
+            "в ночном окне заряда — сдвиньте границы зон к началу и концу дешёвого тарифа"
+        )
     summary += [_deferrable_line(item) for item in flexible if item.get("start_local")]
 
     report = {

@@ -27,6 +27,7 @@ const PANEL_I18N = {
     application_unknown:'Подтверждение применения недоступно', application_shadow:'План только для ознакомления',
     plan_stale:'План устарел — требуется пересчёт. Показан последний доступный снимок.',
     connection_lost:'Нет связи с аддоном. Показаны последние полученные данные.',
+    panel_error:'Страница не смогла показать данные ({v}). Обновите страницу без кэша; если не помогло — перезапустите аддон и пришлите этот текст.',
     reserve_shortfall:'Резерв не помещается в батарею: не хватает {v} кВт·ч.',
     floor_relaxed:'Расчёт не смог обеспечить требуемый резерв. Проверьте подробности плана.',
     outage_alert:'Электросеть отключена. Автономия — оценка по нагрузке на момент расчёта.',
@@ -122,6 +123,7 @@ const PANEL_I18N = {
     application_unknown:'Application confirmation unavailable', application_shadow:'Advisory plan only',
     plan_stale:'Plan is overdue for recalculation. Showing the last available snapshot.',
     connection_lost:'Cannot reach the add-on. Showing the last received data.',
+    panel_error:'The page could not show the data ({v}). Reload it without the cache; if that does not help, restart the add-on and send this text.',
     reserve_shortfall:'Reserve exceeds battery capacity by {v} kWh.',
     floor_relaxed:'The calculation could not provide the required reserve. Check Plan details.',
     outage_alert:'The grid is down. Autonomy is estimated using the load at calculation time.',
@@ -194,7 +196,11 @@ const PANEL_I18N = {
     group_plan:'Plan and inverter writes', group_learning:'Learning and accuracy', group_other:'Other',
   }
 };
-let lastReport = null, lastStatus = {}, panelOnline = true;
+let lastReport = null, lastStatus = {}, panelOnline = true, panelError = '';
+// Last resort when even the overview cannot be drawn.
+function showPanelError() {
+  document.getElementById('alerts').innerHTML = `<div class='notice error'>${esc(t('panel_error',{v:panelError}))}</div>`;
+}
 let chartDay = 0, chartDayRange = [0, 1];  // the day chart: 0 today, 1 tomorrow, <0 past
 let lastSetup = {checks: [], groups: []};
 let setupError = false;
@@ -234,6 +240,7 @@ function renderOverview() {
   document.getElementById('health').innerHTML = items.join('');
   const alerts = [];
   if (!panelOnline) alerts.push(t('connection_lost'));
+  if (panelError) alerts.push(t('panel_error',{v:panelError}));
   if (setupError) alerts.push(t('settings_load_error'));
   if (grid === 'off') alerts.push(t('outage_alert'));
   if (s.hasWriteErrors) alerts.push(t('write_alert'));

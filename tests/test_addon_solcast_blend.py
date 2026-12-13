@@ -3,6 +3,7 @@
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -147,7 +148,7 @@ def test_a_proven_blend_reaches_the_plan(fake_site, monkeypatch):  # noqa: F811
     monkeypatch.setattr(
         solcast_blend,
         "learn",
-        lambda log, audit, now, method: {
+        lambda *args: {
             "status": "on",
             "weight": 0.5,
             "gain": 0.1,
@@ -162,3 +163,70 @@ def test_a_proven_blend_reaches_the_plan(fake_site, monkeypatch):  # noqa: F811
     assert entry["pv_stages"]["solcast"]["p50"] == [round(0.5 * v + 4.5, 3) for v in raw]
     assert sum(report["hourly"]["pv_p50_kw"]) > sum(plain["hourly"]["pv_p50_kw"])
     assert any("Solcast" in line for line in report["notification"].splitlines())
+
+
+def _day_rows(gains_by_day):
+    """Ten daylight hours a day; Solcast's P50 beats ours by the day's gain
+    (ours is 1 kW off, Solcast 1 - gain off)."""
+    rows = []
+    for day, gain in enumerate(gains_by_day):
+        for hour in range(8, 18):
+            start = pd.Timestamp("2026-06-01", tz=UTC) + pd.Timedelta(days=day, hours=hour)
+            ours, theirs = 3.0, 3.0 - gain
+            rows.append(
+                {
+                    "start": start, "actual": 2.0,
+                    "ours_p10": ours - 0.5, "ours_p50": ours, "ours_p90": ours + 0.5,
+                    "solcast_p10": theirs - 0.5, "solcast_p50": theirs, "solcast_p90": theirs + 0.5,
+                }
+            )  # fmt: skip
+    return pd.DataFrame(rows)
+
+
+def test_one_lucky_day_does_not_switch_the_blend_on():
+    """Ten hours of one day are one piece of evidence, not ten: a test on
+    hours took such a day for a steady gain."""
+    lucky = _day_rows([0.5] * 5 + [1.0, 0.0, 0.0, 0.0, 0.0])
+    model = solcast_blend.fit(lucky)
+    assert model["weight_tested"] > 0 and model["gain"] >= solcast_blend.MIN_GAIN
+    assert (model["status"], model["weight"]) == ("off", 0.0)
+    steady = solcast_blend.fit(_day_rows([0.5] * 5 + [0.5, 0.4, 0.6, 0.5, 0.4]))
+    assert steady["status"] == "on"
+
+
+def test_a_blend_in_force_stays_while_it_is_not_worse():
+    lucky = _day_rows([0.5] * 5 + [1.0, 0.0, 0.0, 0.0, 0.0])
+    assert solcast_blend.fit(lucky, was_on=True)["status"] == "on"
+    worse = _day_rows([0.5] * 5 + [-0.5] * 5)
+    assert solcast_blend.fit(worse, was_on=True)["status"] == "off"
+
+
+def test_days_are_counted_in_the_site_time_zone():
+    """Sydney's daylight straddles the UTC midnight: six solar days looked
+    like seven and brought the verdict a day early."""
+    rows = _day_rows([0.5] * 6)
+    rows["start"] = rows["start"] + pd.Timedelta(hours=14)  # 22:00-07:00 UTC
+    assert solcast_blend.fit(rows)["status"] != "collecting"
+    assert solcast_blend.fit(rows, ZoneInfo("Australia/Sydney"))["status"] == "collecting"
+
+
+def test_without_weather_the_zero_solar_assumption_stays(fake_site, monkeypatch):  # noqa: F811
+    fake_site["setup"](solcast_api_key="key", solcast_rooftop_id="roof")
+
+    def no_weather(site):
+        raise OSError("no route to open-meteo")
+
+    monkeypatch.setattr(pipeline, "archive_weather", no_weather)
+    monkeypatch.setattr(
+        pipeline,
+        "solcast_shadow",
+        lambda opts, starts, now=None, fetch=None: {
+            q: [9.0] * len(starts) for q in ("p10", "p50", "p90")
+        },
+    )
+    monkeypatch.setattr(solcast_blend, "learn", lambda *args: {"status": "on", "weight": 1.0})
+    report = pipeline.run()
+    entry = learning.read_forecast_log(fake_site["data"] / "forecast_log.jsonl")[-1]
+    assert "solcast" not in entry["pv_stages"]
+    assert report["data"]["self_learning"]["pv_solcast"] is None
+    assert sum(report["hourly"]["pv_p50_kw"]) == 0

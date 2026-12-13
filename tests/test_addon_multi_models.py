@@ -166,6 +166,38 @@ def test_a_hole_in_the_weather_history_retries_the_retrain_the_next_day(fake_sit
     assert two_days_later() == 3  # nothing failed: back on the schedule
 
 
+def test_the_daily_retry_fits_only_the_model_that_failed(fake_site, monkeypatch):  # noqa: F811
+    """A PV model that can never be fitted re-duelled the load model every day."""
+    weather = pd.DataFrame({"temperature_2m": [1.0]}, index=pd.DatetimeIndex(["2026-11-01"], tz="UTC"))
+    runs = []
+    models = fake_site["data"] / "models"
+    (models / LOAD).mkdir(parents=True, exist_ok=True)
+    (models / LOAD / "bundle.json").write_text("{}")
+    monkeypatch.setattr(retrain, "DATA", fake_site["data"])
+    monkeypatch.setattr(retrain, "STATE", fake_site["data"] / "retrain_state.json")
+    monkeypatch.setattr(retrain, "MODELS", models)
+    monkeypatch.setattr(retrain, "_audit_frame", lambda: _audit(3))
+    monkeypatch.setattr(retrain, "_ensure_weather_history", lambda site, start: weather)
+    monkeypatch.setattr(retrain, "_fill_audit_temperature", lambda audit, w: audit)
+    monkeypatch.setattr(retrain, "pv_geometry_changed", lambda models_dir, site: False)
+    monkeypatch.setattr(retrain, "_retrain_load", lambda a, site, w: runs.append("load") or {"status": "kept"})
+
+    def no_pv(a, site, w):
+        runs.append("pv")
+        raise ValueError("no PV sensor")
+
+    monkeypatch.setattr(retrain, "_retrain_pv", no_pv)
+    retrain.retrain_if_due(force=True)
+    state = retrain._load_state()
+    state["last_retrain_utc"] = (pd.Timestamp.now("UTC") - pd.Timedelta(days=2)).isoformat()
+    state["pv_model_tried"] = pipeline.PV_MODEL
+    retrain._save_state(state)
+    retrain.retrain_if_due()
+    assert runs == ["load", "pv", "pv"]
+    models_state = retrain._load_state()["models"]
+    assert models_state["load"] == {"status": "kept"} and models_state["pv"]["status"] == "failed"
+
+
 # -- the live run -------------------------------------------------------------
 
 

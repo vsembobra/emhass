@@ -868,24 +868,33 @@ const pp = v => (v > 0 ? "+" + v : v) + t("pp");
 // options ask Home Assistant / the Supervisor, so they load once (loadSetup)
 // and after a save; the full entity list only when the entities card opens.
 async function load() {
+  let data;
   try {
-    const [latest, history, status, metrics, dailyData] = await Promise.all([
+    data = await Promise.all([
       fetch("api/latest").then(r => r.ok ? r.json() : null),
       fetch("api/history").then(r => r.ok ? r.json() : []),
       fetch("api/status").then(r => r.json()),
       fetch("api/metrics").then(r => r.ok ? r.json() : {days: [], avg7: {}}),
       fetch("api/daily").then(r => r.ok ? r.json() : {days: []}),
     ]);
-    lastReport = latest; lastStatus = status; panelOnline = true;
+  } catch (e) { console.error(e); panelOnline = false; renderOverview(); return; }
+  // The add-on answered. A failure below is the page's own (an old script in
+  // the browser cache, data it did not expect): say that, not "no connection".
+  const [latest, history, status, metrics, dailyData] = data;
+  lastReport = latest; lastStatus = status; panelOnline = true; panelError = "";
+  try {
     renderOverview();
     loadDayChart();
     renderStatus(status);
     renderMetrics(metrics);
     renderDaily(dailyData.days || []);
     renderHistory(history);
-    if (!latest) return;
-    render(latest);
-  } catch (e) { console.error(e); panelOnline = false; renderOverview(); }
+    if (latest) render(latest);
+  } catch (e) {
+    console.error(e);
+    panelError = String(e && e.message || e);
+    try { renderOverview(); } catch (again) { showPanelError(); }
+  }
 }
 
 function renderStatus(s) {

@@ -951,3 +951,60 @@ def test_a_stand_in_plan_does_not_lower_a_misaligned_zone(fake_site):
     assert write(20, raise_only=True) == ([], 1)
     assert [i["expected"] for i in write(90, raise_only=True)[0]] == [90.0]
     assert [i["expected"] for i in write(20)[0]] == [20.0]  # a real plan aligns downwards
+
+
+def test_calibration_waits_when_no_zone_lies_inside_the_night_window(fake_site):
+    """The plan was asked for 100 % and the report promised it, though no zone
+    could carry the charge."""
+    for n, at in enumerate(["09:00:00", "10:00:00", "12:00:00", "14:00:00", "18:00:00", "21:00:00"], 1):
+        fake_site["states"][f"time.inverter_program_{n}_time"] = at
+    fake_site["setup"](apply_mode=True, calibration_charge_enabled=True)
+    with fixture_clock():
+        report = pipeline.run()
+    calib = report["data"]["calibration"]
+    assert calib["due"] and calib["no_zone"] and "window_local" not in calib
+    assert "Калибровка батареи отложена" in report["summary"]
+    assert all(t["optimal_soc_pct"] < 100 for t in report["advisory"]["optimizer"]["zone_targets"])
+
+
+def test_a_grid_charge_template_that_names_no_zone_blocks_the_write(fake_site):
+    """It silently switched the flags off while charge targets were still written."""
+    fake_site["setup"](apply_mode=True, tou_grid_charge_entity_template="switch.inverter_charging")
+    _reset_zones(fake_site, "80")
+    report = pipeline.run()
+    assert _zone_writes(fake_site) == []
+    assert any("шаблон флагов заряда из сети неверен" in e for e in report["advisory"]["apply_errors"])
+
+
+def test_zone_bounds_follow_the_inverter_step(fake_site):
+    """Max SOC 97 % on a 5 % step: 97 reads back as 95 and was sent again every run."""
+    for n in range(1, 7):
+        entity = f"select.inverter_program_{n}_charging"
+        fake_site["states"][entity] = "Disabled"
+        fake_site["attributes"][entity] = {"options": ["Disabled", "Grid", "Generator", "Both"]}
+    fake_site["setup"](
+        apply_mode=True, calibration_charge_enabled=True, tou_soc_step_pct=5, max_soc_pct=97,
+        tou_grid_charge_entity_template="select.inverter_program_{n}_charging",
+    )
+    with fixture_clock():
+        pipeline.run()  # the calibration asks zone 1 for the full 97 %
+    assert fake_site["states"]["number.inverter_program_1_soc"] == "95"
+
+
+def test_a_day_without_an_optimizer_plan_ends_the_raise_only_rule(fake_site, monkeypatch):
+    fake_site["setup"](apply_mode=True)
+    _reset_zones(fake_site, "80")
+
+    def boom(*args, **kwargs):
+        raise ZeroDivisionError("division by zero")
+
+    monkeypatch.setattr(pipeline.optimize, "run_plan", boom)
+    pipeline.run()
+    assert _zone_writes(fake_site) == [] and pipeline._last_apply_utc() is None
+    since = datetime.now(UTC) - timedelta(hours=pipeline.STAND_IN_MAX_HOURS + 1)
+    pipeline.data_store.write_json(
+        fake_site["data"] / pipeline.STAND_IN_STATE, {"since_utc": since.isoformat()}
+    )
+    pipeline.run()  # still no plan: the stand-in targets are written like one
+    assert any(float(s[2]["value"]) < 80 for s in _zone_writes(fake_site))
+    assert pipeline._last_apply_utc() is not None

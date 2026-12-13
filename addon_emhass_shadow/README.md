@@ -55,7 +55,8 @@ before), so the two can be compared against the measured PV. It reaches the plan
 as a proven blend: once a week of clean measured hours carries both forecasts,
 a weight is chosen on the older half of those days and checked on the newer
 half, and `(1 - w) × ours + w × Solcast` replaces our band only if it lowers
-the P10/P50/P90 error there by at least 2 %, steadily. The check is repeated
+the P10/P50/P90 error there by at least 2 %, steadily from day to day (days in
+the site's time zone). A blend in force stays while it is not worse. The check is repeated
 every run over the last two weeks, so the blend switches itself off when it
 stops helping. Without a key, with a failed download, or in hours Solcast does
 not cover, the forecast is our own. Each rooftop costs one call; `solcast_daily_calls`
@@ -202,7 +203,8 @@ confirmed: otherwise the next run sends again what is still off.
 When the optimizer is on but could not make the plan (an error, or a floor
 the battery cannot reach in time), the stand-in targets only raise zones: a
 lowering waits for the next optimizer plan (also in a zone the inverters
-disagree on), and the run does not start the write interval. A zone whose
+disagree on), and the run does not start the write interval. After 24 hours
+without an optimizer plan the stand-in targets are written like a plan. A zone whose
 grid-charge flag is being switched on is always written to its target,
 lowering included; when the target goes down, the flag is switched on only
 after the lower target is confirmed, so the inverter never charges from the
@@ -576,7 +578,10 @@ the add-on charges it to 100% during the next overnight window: the
 tariff's cheap hours, or 00:00–07:00 without a tariff. The plan receives a
 100% floor at the end of the window, and the zones lying wholly inside the
 window receive a 100% target with grid charging enabled (a zone that only
-overlaps it would charge at the day price outside the window). A full charge from solar, your automation, or
+overlaps it would charge at the day price outside the window). While no zone
+lies wholly inside the window, nothing is planned and the report says the
+calibration is postponed: move the zone boundaries to the start and the end of
+the cheap hours. A full charge from solar, your automation, or
 a previous calibration resets the timer. Once SOC reaches 99% (or the
 maximum SOC if it is lower), the next recalculation ends calibration.
 Disable it with `calibration_charge_enabled`.

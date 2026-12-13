@@ -294,14 +294,21 @@ def zone_windows(
     happening NOW, not tomorrow, and the decisions it drives (target, grid
     charge) must use the measured SOC and those remaining hours.
     """
+    hours = [stamp.tz_convert(tz).hour for stamp in starts]
     matches = {}
+    spills = set()  # horizon indices a zone starts in after the full hour
     for program in programs:
         hour = int(program["from"][:2])
-        matches[program["n"]] = next(
-            (i for i in range(len(starts)) if starts[i].tz_convert(tz).hour == hour),
-            None,
-        )
-    starts_idx = sorted(i for i in matches.values() if i is not None)
+        match = next((i for i, h in enumerate(hours) if h == hour), None)
+        if match is None and len(hours) >= 23:
+            # A day with a clock change: the wall hour is skipped (spring) or
+            # the 24 steps end one wall hour early (autumn). The zone starts
+            # with the nearest hour that follows its start.
+            match = min(range(len(hours)), key=lambda i: ((hours[i] - hour) % 24, i))
+        matches[program["n"]] = match
+        if match is not None and program["from"][3:5].isdigit() and int(program["from"][3:5]):
+            spills.add(match)
+    starts_idx = sorted({i for i in matches.values() if i is not None})
     windows: dict[int, ZoneWindow | None] = {}
     for n, match in matches.items():
         if match is None:
@@ -309,15 +316,21 @@ def zone_windows(
             continue
         later = [i for i in starts_idx if i > match]
         end = later[0] if later else (starts_idx[0] if starts_idx else len(starts))
+        # The next zone starts at HH:MM, not on the hour: this zone still
+        # holds the first minutes of that hour, so the hour is its own too
+        # (a day-price half hour must not pass for a wholly cheap window).
+        spill = 1 if end in spills and end != match else 0
         current = None
         if end > match:
+            end = min(end + spill, len(starts))
             window = list(range(match, end))
+            forward_end = end
         else:
+            end = min(end + spill, match)
             window = list(range(match, len(starts))) + list(range(0, end))
             current = list(range(0, end)) or None
-        windows[n] = ZoneWindow(
-            match, window or [match], later[0] if later else len(starts), current
-        )
+            forward_end = len(starts)
+        windows[n] = ZoneWindow(match, window or [match], forward_end, current)
     return windows
 
 

@@ -26,6 +26,9 @@ def test_panel_modules_are_served_locally(asset):
         with urllib.request.urlopen(url, timeout=10) as response:
             assert response.headers["Content-Type"].startswith("application/javascript")
             assert response.read() == (ADDON / "app" / asset).read_bytes()
+            # Never served from the browser cache: an old script next to a
+            # new page fails there, and the panel showed "no connection".
+            assert response.headers["Cache-Control"] == "no-cache"
     finally:
         server.shutdown()
         server.server_close()
@@ -47,3 +50,14 @@ def test_echarts_is_bundled_and_served_offline():
         assert b"Apache License" in body[:2000] and b'version="5.5.1"' in body
     finally:
         server.shutdown()
+
+
+def test_a_page_failure_is_not_reported_as_a_lost_connection():
+    """Every exception while drawing used to land in the fetch's catch."""
+    panel = (ADDON / "app" / "panel.html").read_text(encoding="utf-8")
+    load = panel[panel.index("async function load()") : panel.index("function renderMetrics")]
+    fetching, drawing = load.split("const [latest, history, status, metrics, dailyData] = data;")
+    assert "panelOnline = false" in fetching and "panelOnline = false" not in drawing
+    assert "panelError = String(" in drawing
+    ui = (ADDON / "app" / "panel_ui.js").read_text(encoding="utf-8")
+    assert "if (panelError) alerts.push(t('panel_error'" in ui

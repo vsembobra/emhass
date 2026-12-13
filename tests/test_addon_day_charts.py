@@ -342,3 +342,26 @@ def test_current_hour_shows_energy_produced_so_far_not_the_power_right_now(site,
     assert hour["current"] is True
     assert hour["actual_kw"] == pytest.approx(1.0)
     assert hour["live_kw"] == 4.0
+
+
+def test_an_unavailable_stretch_of_the_current_hour_produces_nothing(site, monkeypatch):
+    """5 kW for 10 minutes, then the sensor offline: the last reading was held
+    to the end and added energy that was never produced."""
+    monkeypatch.setattr(pipeline, "_role_pairs", lambda ent, field: [("sensor.pv", 1.0), ("2", 1.0)])
+    monkeypatch.setattr(pipeline, "ha_get", lambda path, timeout=10: {"state": "unavailable"})
+    asked = []
+
+    def history(start, end, entities):
+        asked.extend(entities)
+        return {
+            "sensor.pv": [
+                {"state": "6.0", "last_updated": "2026-11-21T12:00:00+00:00"},
+                {"state": "unavailable", "last_updated": "2026-11-21T12:10:00+00:00"},
+            ]
+        }
+
+    monkeypatch.setattr(pipeline, "fetch_history", history)
+    hour = charts.day_charts(site, now=NOW)["days"][0]["hours"][12]
+    # 6 kW x 10 min = 1.0 kWh, plus the 2 kW given as a number for 30 min.
+    assert hour["actual_kw"] == pytest.approx(2.0)
+    assert asked == ["sensor.pv"]  # a number in the settings is not asked from HA

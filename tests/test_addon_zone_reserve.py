@@ -137,3 +137,33 @@ def test_heuristic_active_zone_uses_the_current_hour_floor():
     floors = [0.6] + [0.2] * 22 + [0.3]  # now 60 %, tomorrow's 00:00 only 30 %
     pipeline.recommend_zone_socs(programs, floors, [0.1] * 24, ACTIVE_STARTS, TZ)
     assert programs[0]["recommended_soc_pct"] == 60
+
+
+def test_a_zone_starting_in_a_skipped_or_missing_wall_hour_still_gets_a_window():
+    kyiv = ZoneInfo("Europe/Kyiv")
+    programs = [{"n": 1, "from": "03:00", "soc_pct": 0}, {"n": 2, "from": "12:00", "soc_pct": 0}]
+    # Spring: 03:00 does not exist on 29.03.2026; the zone starts with 04:00.
+    spring = pd.date_range("2026-03-28 20:00", periods=24, freq="h", tz="UTC")
+    zone = optimize.zone_windows(programs, spring, kyiv)[1]
+    assert spring[zone.match].tz_convert(kyiv).hour == 4
+    # Autumn: issued at 02:00, the repeated 03:00 ends the 24 steps at 00:00;
+    # the 01:00 zone is the one in effect now.
+    autumn = pd.date_range("2026-10-24 23:00", periods=24, freq="h", tz="UTC")
+    programs[0]["from"] = "01:00"
+    zone = optimize.zone_windows(programs, autumn, kyiv)[1]
+    assert zone.match == 0 and zone.now[1] is True
+
+
+def test_a_zone_holds_the_hour_its_successor_starts_in_after_the_full_hour():
+    starts = pd.date_range("2026-11-15 20:00", periods=24, freq="h", tz="UTC")
+    night = {"n": 1, "from": "23:00", "soc_pct": 0}
+    on_the_hour = optimize.zone_windows([night, {"n": 2, "from": "07:00", "soc_pct": 0}], starts, TZ)
+    assert on_the_hour[1].window == list(range(3, 11))  # 23:00 .. 06:00
+    half_past = optimize.zone_windows([night, {"n": 2, "from": "07:30", "soc_pct": 0}], starts, TZ)
+    # Until 07:30 the night zone is still in force: the 07:00 hour is its own
+    # too, so a tariff that turns to the day price at 07:00 is not "wholly cheap".
+    assert half_past[1].window == list(range(3, 12))
+    assert half_past[2].window[0] == 11
+    cheap = [(23 * 60, 7 * 60)]
+    assert optimize._charge_target_kept(on_the_hour[1].window, "ladder", cheap, starts, TZ)
+    assert not optimize._charge_target_kept(half_past[1].window, "ladder", cheap, starts, TZ)

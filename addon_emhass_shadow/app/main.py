@@ -443,7 +443,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         path = self.path.split("?")[0].rstrip("/") or "/"
         if path in ("/", "/index.html"):
-            self._send(200, (APP / "panel.html").read_bytes(), "text/html; charset=utf-8")
+            # no-cache: the page and its scripts are one version; a cached
+            # script next to a new page fails in the browser.
+            self._send(
+                200,
+                (APP / "panel.html").read_bytes(),
+                "text/html; charset=utf-8",
+                headers={"Cache-Control": "no-cache"},
+            )
         elif path.endswith("/vendor/echarts.min.js"):
             # Bundled, not from a CDN: the charts must open while an outage
             # has taken the internet down with the grid.
@@ -454,7 +461,12 @@ class Handler(BaseHTTPRequestHandler):
                 cache_s=86400,  # 1 MB, changes only with the add-on version
             )
         elif path.endswith(("/panel_state.js", "/panel_ui.js")):
-            self._send(200, (APP / path.rsplit("/", 1)[-1]).read_bytes(), "application/javascript; charset=utf-8")
+            self._send(
+                200,
+                (APP / path.rsplit("/", 1)[-1]).read_bytes(),
+                "application/javascript; charset=utf-8",
+                headers={"Cache-Control": "no-cache"},
+            )
         elif path.endswith("/api/latest") or path == "/api/latest":
             report = latest_report()
             if report is None:

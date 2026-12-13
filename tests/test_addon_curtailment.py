@@ -65,6 +65,8 @@ def test_mask_tolerates_missing_columns():
     assert list(pipeline.pv_sink_limited_mask(audit, 5.0)) == [True, True, False]
 
 
+from tests.test_addon_pipeline_run import fake_site  # noqa: E402, F401
+
 NOON = datetime(2026, 6, 21, 9, 0, tzinfo=UTC)  # 12:00 local at 45N 34E
 
 
@@ -224,3 +226,19 @@ def test_a_site_that_exports_without_a_counter_is_not_taken_for_throttled():
     )
     out = pipeline.assume_no_export(audit, {"export_counter": ""}, 5.0)
     assert (out["export_kwh"].iloc[0], out["pv_filter"].iloc[0]) == (2.0, "keep")
+
+
+def test_the_run_reads_old_rows_of_a_counterless_site_like_the_retrain(fake_site, monkeypatch):  # noqa: F811
+    """Only the retrain relabelled them: the nowcast and the stage checks of
+    the run had no measured PV for hours the model was trained on."""
+    seen = []
+    relabel = pipeline.assume_no_export
+
+    def spy(audit, ent, max_charge_kw=None):
+        seen.append(max_charge_kw)
+        return relabel(audit, ent, max_charge_kw)
+
+    monkeypatch.setattr(pipeline, "assume_no_export", spy)
+    fake_site["setup"](max_charge_kw=4.0)
+    pipeline.run()
+    assert seen == [4.0]

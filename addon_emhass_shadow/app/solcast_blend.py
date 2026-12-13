@@ -23,7 +23,7 @@ import pandas as pd
 W_GRID = (0.0, 0.25, 0.5, 0.75, 1.0)
 MIN_DAYS = 7  # measured days with both forecasts before the first verdict
 MIN_GAIN = 0.02  # P10/P50/P90 loss on the newer half must drop by at least 2 %
-MIN_T = 2.0  # ... and steadily: mean per-hour gain in standard errors
+MIN_T = 2.0  # ... and steadily: mean per-day gain in standard errors
 WINDOW_DAYS = learning.CHECK_WINDOW_DAYS
 KEYS = learning.QUANTILE_KEYS
 
@@ -103,10 +103,35 @@ def _row_loss(rows: pd.DataFrame, weight: float) -> np.ndarray:
     return np.mean(np.vstack(losses), axis=0)
 
 
-def fit(rows: pd.DataFrame) -> dict:
+def _days(starts, tz) -> pd.DatetimeIndex:
+    """The local day of each hour start: a solar day is one piece of evidence,
+    and a UTC day would cut it in two far from Greenwich."""
+    stamps = pd.DatetimeIndex(starts)
+    return (stamps.tz_convert(tz) if tz is not None else stamps).normalize()
+
+
+def _daily_t(diff: np.ndarray, starts, tz) -> float:
+    """t value of the mean per-DAY difference. PV errors come in whole days
+    (one missed cloud deck spoils ten hours at once), so hours of one day
+    are not independent evidence: a test on hours switched on a Solcast that
+    was worse in the long run in about one window in ten."""
+    hourly = pd.Series(np.asarray(diff, dtype=float)).groupby(np.asarray(starts)).mean()
+    daily = hourly.groupby(_days(hourly.index, tz)).mean()
+    if len(daily) < 2:
+        return 0.0
+    mean, spread = float(daily.mean()), float(daily.std(ddof=1))
+    if spread <= learning.EPS:
+        return float(np.sign(mean)) * np.inf if abs(mean) > learning.EPS else 0.0
+    return mean / (spread / np.sqrt(len(daily)))
+
+
+def fit(rows: pd.DataFrame, tz=None, was_on: bool = False) -> dict:
     """The weight in force: chosen on the older half of the measured days,
-    kept only if it lowers the loss of the newer half by MIN_GAIN, steadily."""
-    days = sorted(pd.DatetimeIndex(rows["start"]).normalize().unique()) if len(rows) else []
+    switched on only if it lowers the loss of the newer half by MIN_GAIN,
+    steadily over the days. A blend already on (``was_on``) stays while it is
+    not worse there: a borderline gain must not flip the forecast between
+    two runs."""
+    days = sorted(_days(rows["start"], tz).unique()) if len(rows) else []
     model = {
         "status": "collecting",
         "weight": 0.0,
@@ -116,14 +141,14 @@ def fit(rows: pd.DataFrame) -> dict:
     }
     if len(days) < MIN_DAYS:
         return model
-    newer = pd.DatetimeIndex(rows["start"]).normalize() >= days[len(days) // 2]
+    newer = _days(rows["start"], tz) >= days[len(days) // 2]
     older_rows, newer_rows = rows[~newer], rows[newer]
     weight = min(W_GRID, key=lambda w: (float(np.mean(_row_loss(older_rows, w))), w))
     base = _row_loss(newer_rows, 0.0)
     better = base - _row_loss(newer_rows, weight)
     gain = float(np.mean(better)) / max(float(np.mean(base)), learning.EPS) if weight else 0.0
-    t_value = learning.steady_t(better, newer_rows["start"]) if weight else 0.0
-    on = weight > 0 and gain >= MIN_GAIN and t_value >= MIN_T
+    t_value = _daily_t(better, newer_rows["start"], tz) if weight else 0.0
+    on = weight > 0 and (gain >= 0 if was_on else gain >= MIN_GAIN and t_value >= MIN_T)
     return dict(
         model,
         status="on" if on else "off",
@@ -134,9 +159,17 @@ def fit(rows: pd.DataFrame) -> dict:
     )
 
 
-def learn(log: list[dict], audit: pd.DataFrame, now: datetime, method: str = "model") -> dict:
+def learn(
+    log: list[dict],
+    audit: pd.DataFrame,
+    now: datetime,
+    method: str = "model",
+    tz=None,
+    was_on: bool = False,
+) -> dict:
     """The blend in force for our ``method``, fitted on the last two weeks of
-    clean measured hours."""
+    clean measured hours; ``was_on``: it was in force for this method at the
+    previous run."""
     actual = learning._utc_actual(learning.actual_series(audit, "pv"))
     since = pd.Timestamp(now).tz_convert(UTC) - pd.Timedelta(days=WINDOW_DAYS)
-    return fit(pairs(log, actual, since, method))
+    return fit(pairs(log, actual, since, method), tz, was_on)

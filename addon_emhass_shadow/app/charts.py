@@ -158,26 +158,35 @@ def _live(opts: dict) -> tuple[float | None, float | None]:
 
 def _produced_this_hour(opts: dict, now: datetime) -> float | None:
     """PV energy (kWh) measured since the current hour began. Each reading is
-    held until the next one, as HA records state changes; None when HA has
-    no history for the hour."""
+    held until the next one, as HA records state changes; a stretch the
+    sensor was unavailable counts as nothing produced, not as its last
+    reading. A part given as a number in the settings is that constant.
+    None when HA has no history for the hour."""
     ent = pipeline.resolve_entities(opts)
     pairs = [(str(e or "").strip(), sc) for e, sc in pipeline._role_pairs(ent, "pv_measured_kw")]
     pairs = [(e, sc) for e, sc in pairs if e]
     hour = pd.Timestamp(now).floor("h").to_pydatetime()
+    sensors = [e for e, _ in pairs if pipeline._plain_number(e) is None]
     try:
-        history = pipeline.fetch_history(hour, now, [e for e, _ in pairs])
+        history = pipeline.fetch_history(hour, now, sensors) if sensors else {}
     except Exception:
         return None
+    elapsed_h = (now - hour).total_seconds() / 3600.0
     parts = []
     for entity, scale in pairs:
-        samples = pipeline.numeric_samples(history.get(entity, []), scale)
-        if not samples:
+        manual = pipeline._plain_number(entity)
+        if manual is not None:
+            parts.append(manual * scale * elapsed_h)
+            continue
+        samples = pipeline.gauge_samples(history.get(entity, []), scale)
+        if not any(value is not None for _, value in samples):
             parts.append(None)
             continue
         kwh = 0.0
-        for (at, value), (until, _) in zip(samples, [*samples[1:], (now, 0.0)]):
+        for (at, value), (until, _) in zip(samples, [*samples[1:], (now, None)], strict=True):
             seconds = (min(until, now) - max(at, hour)).total_seconds()
-            kwh += value * max(seconds, 0.0) / 3600.0
+            if value is not None:
+                kwh += value * max(seconds, 0.0) / 3600.0
         parts.append(kwh)
     return pipeline.sum_parts(parts)
 
