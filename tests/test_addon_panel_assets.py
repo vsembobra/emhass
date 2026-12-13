@@ -61,3 +61,11 @@ def test_a_page_failure_is_not_reported_as_a_lost_connection():
     assert "panelError = String(" in drawing
     ui = (ADDON / "app" / "panel_ui.js").read_text(encoding="utf-8")
     assert "if (panelError) alerts.push(t('panel_error'" in ui
+
+
+def test_figures_missing_from_a_stored_block_do_not_break_the_page():
+    """`x.toFixed` on a field an older stored block lacks threw and took the
+    whole page down: every figure goes through fx(), which prints a dash."""
+    panel = (ADDON / "app" / "panel.html").read_text(encoding="utf-8")
+    assert panel.count(".toFixed(") == 1  # inside fx() itself
+    assert 'function fx(v, digits) { return typeof v === "number"' in panel

@@ -892,7 +892,9 @@ async function load() {
     if (latest) render(latest);
   } catch (e) {
     console.error(e);
-    panelError = String(e && e.message || e);
+    // Where it failed, for the next report: "renderLearning (:1505:40)".
+    const where = String(e && e.stack || "").split("\n").find(line => /:\d+:\d+/.test(line)) || "";
+    panelError = String(e && e.message || e) + (where ? " @ " + where.trim().replace(/^at\s+/, "").replace(/https?:\/\/[^ )]*\//, "") : "");
     try { renderOverview(); } catch (again) { showPanelError(); }
   }
 }
@@ -1483,8 +1485,13 @@ function calibrationNote(c) {
   if (c.window_local) return t("calib_window", {v: c.window_local});
   if (c.days_since_full == null) return "";
   const left = Math.max(0, c.interval_days - c.days_since_full);
-  return t("calib_next", {d: c.days_since_full.toFixed(0), left: left.toFixed(0)});
+  return t("calib_next", {d: fx(c.days_since_full, 0), left: fx(left, 0)});
 }
+
+// A number with fixed decimals; "—" for a value the report does not carry
+// (a block stored by an older version may lack a field): one missing figure
+// must not take the whole page down.
+function fx(v, digits) { return typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : "—"; }
 
 function share(v) { return v == null ? "—" : Math.round(v * 100) + "%"; }
 
@@ -1494,15 +1501,15 @@ function renderLearning(r) {
   const sl = d.self_learning || {};
   const c = sl.load;
   if (c) {
-    const shift = t("learn_shift_load", {v: c.hourly.reduce((x, y) => x + y, 0).toFixed(1)});
+    const shift = t("learn_shift_load", {v: fx((c.hourly || []).reduce((x, y) => x + y, 0), 1)});
     rows.push([t("learn_row_load"), c.active
-      ? shift + t("learn_corridor", {lo: c.scale_lo.toFixed(2), hi: c.scale_hi.toFixed(2)})
+      ? shift + t("learn_corridor", {lo: fx(c.scale_lo, 2), hi: fx(c.scale_hi, 2)})
       : t("learn_collecting", {n: c.pairs}),
       c.active ? t("learn_coverage", {a: share(c.coverage_raw), b: share(c.coverage_calibrated)}) : "—"]);
   }
   const nc = sl.pv_nowcast;
   if (nc) rows.push([t("learn_nowcast"),
-    t("learn_nowcast_val", {r: nc.ratio.toFixed(2), a: nc.actual_kwh.toFixed(1), f: nc.forecast_kwh.toFixed(1)}),
+    t("learn_nowcast_val", {r: fx(nc.ratio, 2), a: fx(nc.actual_kwh, 1), f: fx(nc.forecast_kwh, 1)}),
     t("learn_nowcast_state", {time: new Date(nc.measured_utc).toLocaleTimeString(locale(), {hour: "2-digit", minute: "2-digit"})})]);
   const sn = d.snow || {};
   if (sn.covered && sn.applied !== false) rows.push([t("learn_snow"), t("learn_snow_covered"), t("learn_snow_state")]);
@@ -1531,22 +1538,22 @@ function renderLearning(r) {
   if (hw) {
     const b = hw.battery || {};
     const since = b.battery_change ? new Date(b.battery_change.since_utc).toLocaleDateString(locale()) : null;
-    if (b.status === "ok") rows.push([t("learn_battery"), t("learn_battery_ok", {kwh: b.capacity_kwh.toFixed(1), eff: share(b.round_trip_efficiency)}),
-      t("learn_battery_cycles", {n: b.n_segments.join("/")}) + (since ? t("learn_battery_since", {date: since}) : "")]);
+    if (b.status === "ok") rows.push([t("learn_battery"), t("learn_battery_ok", {kwh: fx(b.capacity_kwh, 1), eff: share(b.round_trip_efficiency)}),
+      t("learn_battery_cycles", {n: (b.n_segments || []).join("/")}) + (since ? t("learn_battery_since", {date: since}) : "")]);
     else if (since) rows.push([t("learn_battery"), t("learn_battery_change", {date: since}), esc(b.status || "—")]);
     else rows.push([t("learn_battery"), t("learn_battery_few"), esc(b.status || "—")]);
     const g = hw.pv_geometry;
-    if (g) rows.push([t("learn_panels"), t("learn_panels_geom", {kwp: g.kwp.toFixed(1), tilt: g.tilt_deg, az: g.azimuth_deg}),
-      g.reliable === false ? t("learn_panels_unreliable", {reason: esc(pick(g, "reason") || "")}) : t("learn_panels_mae", {v: g.mae_kw.toFixed(2)})]);
+    if (g) rows.push([t("learn_panels"), t("learn_panels_geom", {kwp: fx(g.kwp, 1), tilt: g.tilt_deg, az: g.azimuth_deg}),
+      g.reliable === false ? t("learn_panels_unreliable", {reason: esc(pick(g, "reason") || "")}) : t("learn_panels_mae", {v: fx(g.mae_kw, 2)})]);
     const l = hw.limits || {};
-    if (l.max_charge_kw) rows.push([t("learn_batt_power"), t("learn_batt_power_val", {c: l.max_charge_kw.toFixed(1), d: (l.max_discharge_kw || 0).toFixed(1)}), t("learn_observed")]);
+    if (l.max_charge_kw) rows.push([t("learn_batt_power"), t("learn_batt_power_val", {c: fx(l.max_charge_kw, 1), d: fx(l.max_discharge_kw || 0, 1)}), t("learn_observed")]);
   }
   const tun = d.tuning;
   if (tun && tun.best) {
-    const cells = Object.entries(tun.candidates).map(([m, v]) => {
+    const cells = Object.entries(tun.candidates || {}).map(([m, v]) => {
       const best = Number(m) === Number(tun.best);
-      return (best ? "<b>" : "") + t("learn_tuning_cell", {m: marginLabel(m), unserved: v.unserved_critical_kwh.toFixed(1),
-        curtailed: v.curtailed_kwh.toFixed(1), cost: v.net_cost.toFixed(1)}) + (best ? "</b>" : "");
+      return (best ? "<b>" : "") + t("learn_tuning_cell", {m: marginLabel(m), unserved: fx(v.unserved_critical_kwh, 1),
+        curtailed: fx(v.curtailed_kwh, 1), cost: fx(v.net_cost, 1)}) + (best ? "</b>" : "");
     });
     rows.push([t("learn_tuning", {n: tun.windows}), cells.join("<br>"), t("learn_tuning_legend")]);
   } else if (tun) rows.push([t("learn_tuning_empty"), t("learn_tuning_nodata"), esc(pick(tun, "reason") || "")]);
@@ -1560,7 +1567,7 @@ function renderLearning(r) {
   document.getElementById("learnnote").textContent =
     t("learn_priority", {v: prioText}) +
     " · " + (regime.active ? t("learn_outages_live", {v: marginLabel(d.reserve_margin_hours || 0)}) : t("learn_outages_quiet")) +
-    (a.autonomy_hours != null ? t("learn_autonomy", {v: a.autonomy_hours.toFixed(1)}) : "") +
+    (a.autonomy_hours != null ? t("learn_autonomy", {v: fx(a.autonomy_hours, 1)}) : "") +
     " · " + t("learn_autotune", {v: auto ? (appliedList.length ? t("learn_autotune_applied", {v: appliedList.join(", ")}) : t("learn_autotune_on")) : t("learn_autotune_off")}) +
     calibrationNote(d.calibration);
   document.getElementById("learn").innerHTML = rows.map(([w, v, s]) =>
@@ -1572,7 +1579,7 @@ function renderLearning(r) {
   document.getElementById("flex").innerHTML = flex.map(f => "<tr><td>" + esc(f.name) + "</td><td>" +
     (f.start_local ? esc(f.start_local) + "–" + esc(f.end_local) : esc(pick(f, "reason") || "—")) + "</td><td>" +
     (f.start_local ? share(f.solar_share) : "—") + "</td><td>" +
-    (f.start_local ? f.free_solar_kwh.toFixed(1) + " " + t("unit_kwh") : "—") + "</td></tr>").join("");
+    (f.start_local ? fx(f.free_solar_kwh, 1) + " " + t("unit_kwh") : "—") + "</td></tr>").join("");
 
   const gc = a.grid_charge || [];
   document.getElementById("gcwrap").style.display = gc.length ? "block" : "none";
@@ -1684,14 +1691,14 @@ function periodLine(r) {
     startD: fmt(start, true), endD: fmt(end, true)});
 }
 
-const kw = v => v == null ? "—" : v.toFixed(2) + " " + t("unit_kw");
+const kw = v => v == null ? "—" : fx(v, 2) + " " + t("unit_kw");
 
 function hourHint(h, next) {
   const f = h.forecast;
   let txt = h.label + ":00–" + next + ":00 · " + t("hh_forecast") + " " +
-    (f ? kw(f.p50) + " (P10 " + f.p10.toFixed(2) + " … P90 " + f.p90.toFixed(2) + ")" : t("hh_none"));
+    (f ? kw(f.p50) + " (P10 " + fx(f.p10, 2) + " … P90 " + fx(f.p90, 2) + ")" : t("hh_none"));
   if (h.actual_kw != null)
-    txt += " · " + t("hh_actual") + " " + (h.current ? t("hh_so_far", {v: h.actual_kw.toFixed(2)}) + (h.live_kw != null ? t("hh_now", {v: kw(h.live_kw)}) : "") : kw(h.actual_kw)) +
+    txt += " · " + t("hh_actual") + " " + (h.current ? t("hh_so_far", {v: fx(h.actual_kw, 2)}) + (h.live_kw != null ? t("hh_now", {v: kw(h.live_kw)}) : "") : kw(h.actual_kw)) +
       (h.throttled ? t("hh_throttled") : "");
   if (h.grid_actual_kw != null) txt += " · " + t("hh_grid") + " " + kw(h.grid_actual_kw);
   if (h.grid_plan_kw != null) txt += " · " + t("hh_grid_plan") + " " + kw(h.grid_plan_kw);
