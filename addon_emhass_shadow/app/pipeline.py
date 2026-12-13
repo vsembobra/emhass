@@ -15,6 +15,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import ssl
 import threading
 import time
@@ -3073,6 +3074,7 @@ def _check_changes(changes: dict, lang: str) -> tuple[dict, list[str], list[str]
     cleared: list[str] = []
     rejected: list[str] = []
     errors: dict[str, str] = {}
+    changes, nested = _fold_inverter_edits(changes)
     for key, value in changes.items():
         try:
             if key in discovery.AUTO_KEYS and not str(value if value is not None else "").strip():
@@ -3085,7 +3087,50 @@ def _check_changes(changes: dict, lang: str) -> tuple[dict, list[str], list[str]
                 rejected.append(key)
         except ValueError as error:
             errors[key] = str(error)
+    if nested and "extra_inverters" in errors:
+        # The list as a whole was refused: mark the fields that were edited.
+        message = errors.pop("extra_inverters")
+        named = [k for k in nested if not k.startswith("!")]
+        hit = [k for k in named if k.rsplit(".", 1)[-1] in message] or named
+        errors.update(dict.fromkeys(hit, message))
+    rejected += [k[1:] for k in nested if k.startswith("!")]
     return filtered, cleared, rejected, errors
+
+
+_INVERTER_EDIT = re.compile(r"^extra_inverters\.(\d+)\.(\w+)$")
+
+
+def _fold_inverter_edits(changes: dict) -> tuple[dict, list[str]]:
+    """Edits of one extra inverter's sensor (extra_inverters.<index>.<option>,
+    the entities card) folded into the whole extra_inverters list: the one in
+    this save when it is there, the stored one otherwise.
+
+    Returns the changes without those keys and the keys folded; one that names
+    no stored inverter or no sensor option comes back with a leading "!".
+    """
+    edits = {k: v for k, v in changes.items() if _INVERTER_EDIT.match(str(k))}
+    if not edits:
+        return changes, []
+    rest = {k: v for k, v in changes.items() if k not in edits}
+    base = rest.get("extra_inverters")
+    if not isinstance(base, list):
+        base = options().get("extra_inverters") or []
+    rows = [dict(row) if isinstance(row, dict) else row for row in base]
+    folded = []
+    for key, value in edits.items():
+        index, option = _INVERTER_EDIT.match(key).groups()
+        if (
+            option not in settings_lists.INVERTER_ENTITY_KEYS
+            or int(index) >= len(rows)
+            or not isinstance(rows[int(index)], dict)
+        ):
+            folded.append("!" + key)
+            continue
+        rows[int(index)][option] = "" if value is None else value
+        folded.append(key)
+    if any(not k.startswith("!") for k in folded):
+        rest["extra_inverters"] = rows
+    return rest, folded
 
 
 def validate_options(changes: dict, lang: str = "ru") -> dict[str, str]:
@@ -3122,6 +3167,8 @@ def update_options(changes: dict, lang: str = "ru") -> dict:
         _write_options(opts)
     secrets = {k for k, m in options_meta.OPTION_META.items() if m["type"] == "secret"}
     saved = {k: ("***" if k in secrets and v else v) for k, v in filtered.items()}
+    # The panel clears the mark of an edited field by its own key.
+    saved.update({k: v for k, v in changes.items() if _INVERTER_EDIT.match(str(k)) and k not in rejected})
     return {"saved": saved, "cleared": cleared, "rejected": rejected}
 
 
@@ -3255,31 +3302,44 @@ def validate_entities() -> list[dict]:
     specs.append(("Порог SOC (helper)", "SOC floor (helper)", str(ent["floor_input"] or ""), "number", "floor_input_entity"))
     specs.append(("SoH батареи", "Battery SoH", str(opts.get("entity_battery_soh") or ""), "soh", "entity_battery_soh"))
 
-    for inverter, extra in zip(ent["inverters"][1:], opts.get("extra_inverters") or []):
+    # Several inverters: each one's sensors and zones form their own group
+    # ("Инвертор 1", "Инвертор 2"), and an extra inverter's sensors are edited
+    # in place (key extra_inverters.<index>.<option>), empty ones included.
+    multi = len(ent["inverters"]) > 1
+    inverter_of: dict[int, int] = {}  # spec index -> inverter index
+    if multi:
+        for at, spec in enumerate(specs):
+            if spec[4] in settings_lists.INVERTER_ENTITY_KEYS or zone_source.get(spec[0]):
+                inverter_of[at] = 0
+    extra_labels = [
+        *((ENTITY_CHECK_LABELS[f], ENTITY_CHECK_LABELS_EN[f], MEAN_SENSOR_FIELDS[f][0]) for f in SUMMED_FIELDS),
+        ("Счётчик экспорта", "Export counter", "entity_export_counter"),
+        ("SOC батареи", "Battery SOC", "entity_battery_soc"),
+    ]
+    for index, (inverter, extra) in enumerate(
+        zip(ent["inverters"][1:], opts.get("extra_inverters") or []), start=1
+    ):
         name = inverter["name"]
-        for field in SUMMED_FIELDS:
-            entity = str(extra.get(MEAN_SENSOR_FIELDS[field][0]) or "")
-            if entity.strip():
-                specs.append((f"{name}: {ENTITY_CHECK_LABELS[field]}", f"{name}: {ENTITY_CHECK_LABELS_EN[field]}", entity, "number", None))
-        counter = str(extra.get("entity_export_counter") or "")
-        if counter.strip():
-            specs.append((f"{name}: Счётчик экспорта", f"{name}: Export counter", counter, "number", None))
-        if inverter["soc"]:
-            specs.append((f"{name}: SOC батареи", f"{name}: Battery SOC", inverter["soc"], "number", None))
+        first = len(specs)
+        for label, label_en, option in extra_labels:
+            entity = str(extra.get(option) or "")
+            specs.append((f"{name}: {label}", f"{name}: {label_en}", entity, "number", f"extra_inverters.{index - 1}.{option}"))
         for n in range(len(inverter["tou_soc"])):
             specs.append((f"{name}: Зона {n + 1}: SOC", f"{name}: Zone {n + 1}: SOC", inverter["tou_soc"][n], "number", None))
             specs.append((f"{name}: Зона {n + 1}: время старта", f"{name}: Zone {n + 1}: start time", inverter["tou_time"][n], "time", None))
         for n, entity in enumerate(inverter["tou_grid_charge"], start=1):
             kind = "select" if entity.startswith("select.") else "binary"
             specs.append((f"{name}: Зона {n}: заряд из сети", f"{name}: Zone {n}: grid charge", entity, kind, None))
+        inverter_of.update(dict.fromkeys(range(first, len(specs)), index))
 
     try:
         sources = option_sources()
     except Exception:
         sources = {}
     results = []
-    for label, label_en, entity, kind, key in specs:
+    for at, (label, label_en, entity, kind, key) in enumerate(specs):
         entity = entity.strip()
+        option = (key or "").rsplit(".", 1)[-1]  # the option an extra inverter's row stands for
         row = {
             "label": label,
             "label_en": label_en,
@@ -3287,11 +3347,22 @@ def validate_entities() -> list[dict]:
             "state": None,
             "status": "ok",
             "key": key,
-            "hint": options_meta.entity_hint(key) if key else None,
-            "hint_en": options_meta.entity_hint(key, "en") if key else None,
+            "hint": options_meta.entity_hint(option) if key else None,
+            "hint_en": options_meta.entity_hint(option, "en") if key else None,
             "source": sources.get(key or zone_source.get(label, "")),
             **options_meta.entity_group(key or zone_source.get(label, "")),
         }
+        if at in inverter_of:
+            name = ent["inverters"][inverter_of[at]]["name"]
+            prefix = f"{name}: "
+            row.update(
+                group=name,
+                group_en=name,
+                # Before every site-wide group, in the order of the inverters.
+                group_order=inverter_of[at] - len(ent["inverters"]),
+                short=label.removeprefix(prefix),
+                short_en=label_en.removeprefix(prefix),
+            )
         if not entity:
             row["status"] = "missing" if key in discovery.REQUIRED_KEYS else "skipped"
             results.append(row)
@@ -4237,6 +4308,11 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
     snow_line = None
     if snow_applied and snow.covered(snow_state):
         snow_line = "• Снег на панелях: прогноз солнца обнулён, пока выработка не подтвердит, что они очистились"
+    elif (snow_state or {}).get("unmeasured"):
+        snow_line = (
+            "• ⚠️ Шёл снег, но выработка панелей не измеряется: прогноз солнца не обнулён. "
+            "Проверьте датчики мощности солнца у каждого инвертора"
+        )
     elif snow_closed.any():
         snow_line = (
             f"• Ожидается снег с {pd.Timestamp(snow_state['future_snowfall_utc']).astimezone(tz):%d.%m %H:%M}: "

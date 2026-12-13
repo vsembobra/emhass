@@ -69,3 +69,11 @@ def test_figures_missing_from_a_stored_block_do_not_break_the_page():
     panel = (ADDON / "app" / "panel.html").read_text(encoding="utf-8")
     assert panel.count(".toFixed(") == 1  # inside fx() itself
     assert 'function fx(v, digits) { return typeof v === "number"' in panel
+
+
+def test_panels_row_with_several_arrays_shows_no_undefined_figures():
+    """With several arrays or inverters the orientation is not fitted: the
+    stored block is {"skipped": ...} and the row must say so, not print undefined."""
+    panel = (ADDON / "app" / "panel.html").read_text(encoding="utf-8")
+    assert 'if (g && g.skipped) rows.push([t("learn_panels"), t("learn_panels_settings")' in panel
+    assert "tilt: g.tilt_deg" not in panel and "az: g.azimuth_deg" not in panel

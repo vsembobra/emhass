@@ -96,7 +96,57 @@ def test_validate_entities_lists_extra_inverter_rows(monkeypatch):
     pv = [r for label, r in rows.items() if label.startswith("Инвертор 2: ") and r["entity"] == "sensor.i2_pv"]
     assert pv and pv[0]["status"] == "ok"
     batt = [r for label, r in rows.items() if label.startswith("Инвертор 2: ") and r["entity"] == "sensor.i2_batt"]
-    assert batt and batt[0]["status"] == "missing" and batt[0]["key"] is None
+    assert batt and batt[0]["status"] == "missing"
+    assert batt[0]["key"] == "extra_inverters.0.entity_battery_power"
+
+
+def test_entities_are_grouped_by_inverter(monkeypatch):
+    """Two inverters: each one's sensors sit under its own heading, the
+    second one's are editable in place and its empty sensors are listed too."""
+    opts = multi_options()
+    monkeypatch.setattr(pipeline, "options", lambda: opts)
+    monkeypatch.setattr(pipeline, "option_sources", lambda: {})
+    monkeypatch.setattr(pipeline, "ha_get", lambda path, timeout=10: [])
+    monkeypatch.setattr(pipeline, "_STATES", None)
+    rows = pipeline.validate_entities()
+    by_key = {r["key"]: r for r in rows if r["key"]}
+    master, extra = by_key["entity_pv_power"], by_key["extra_inverters.0.entity_pv_power"]
+    assert (master["group"], extra["group"]) == ("Инвертор 1", "Инвертор 2")
+    assert master["group_order"] < extra["group_order"] < 0
+    assert extra["short"] == "Мощность солнца" and extra["hint"] == master["hint"]
+    assert by_key["extra_inverters.0.entity_critical_load_power"]["status"] == "skipped"
+    # Site-wide sensors stay in their own groups, after the inverters.
+    assert by_key["entity_grid_status"]["group"] == "Электросеть"
+    assert by_key["entity_grid_status"]["group_order"] >= 0
+    zones = [r for r in rows if r["label"] == "Зона 1: SOC"]
+    assert zones and zones[0]["group"] == "Инвертор 1"
+
+
+def test_single_inverter_keeps_the_usual_groups(monkeypatch):
+    opts = default_options()
+    monkeypatch.setattr(pipeline, "options", lambda: opts)
+    monkeypatch.setattr(pipeline, "option_sources", lambda: {})
+    monkeypatch.setattr(pipeline, "ha_get", lambda path, timeout=10: [])
+    monkeypatch.setattr(pipeline, "_STATES", None)
+    rows = pipeline.validate_entities()
+    assert all("short" not in r and r["group_order"] >= 0 for r in rows)
+
+
+def test_an_edit_of_one_extra_sensor_is_folded_into_the_list(monkeypatch):
+    opts = multi_options()
+    monkeypatch.setattr(pipeline, "options", lambda: opts)
+    key = "extra_inverters.0.entity_pv_power"
+    filtered, _, rejected, errors = pipeline._check_changes({key: " sensor.i2_pv_new "}, "ru")
+    assert not errors and not rejected
+    assert filtered["extra_inverters"][0]["entity_pv_power"] == "sensor.i2_pv_new"
+    assert filtered["extra_inverters"][0]["entity_load_power"] == "sensor.i2_load"  # the rest is kept
+    assert opts["extra_inverters"][0]["entity_pv_power"] == "sensor.i2_pv"  # stored list untouched
+    # A bad value is reported on the edited field, an unknown inverter is rejected.
+    assert key in pipeline._check_changes({key: "not an entity"}, "ru")[3]
+    assert pipeline._check_changes({"extra_inverters.5.entity_pv_power": "sensor.x"}, "ru")[2] == [
+        "extra_inverters.5.entity_pv_power"
+    ]
+    assert pipeline._check_changes({"extra_inverters.0.name": "x"}, "ru")[2] == ["extra_inverters.0.name"]
 
 
 def _legacy_audit(ent) -> list[str]:

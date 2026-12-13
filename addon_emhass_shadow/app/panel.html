@@ -520,6 +520,7 @@ const I18N = {
     learn_battery_few: "мало глубоких циклов",
     learn_panels: "Панели", learn_panels_geom: "{kwp} кВтп, наклон {tilt}°, азимут {az}°",
     learn_panels_unreliable: "ненадёжно: {reason}", learn_panels_mae: "ошибка {v} кВт",
+    learn_panels_settings: "берутся из настроек", learn_panels_several: "несколько полей или инверторов — по сумме не оценить",
     learn_batt_power: "Мощность АКБ", learn_batt_power_val: "заряд до {c} кВт, разряд до {d} кВт",
     learn_observed: "наблюдалось",
     learn_tuning: "Подбор запаса на истории ({n} сут)",
@@ -728,6 +729,7 @@ const I18N = {
     learn_battery_few: "too few deep cycles",
     learn_panels: "Panels", learn_panels_geom: "{kwp} kWp, tilt {tilt}°, azimuth {az}°",
     learn_panels_unreliable: "unreliable: {reason}", learn_panels_mae: "error {v} kW",
+    learn_panels_settings: "taken from the settings", learn_panels_several: "several arrays or inverters — the sum cannot be fitted",
     learn_batt_power: "Battery power", learn_batt_power_val: "charge up to {c} kW, discharge up to {d} kW",
     learn_observed: "observed",
     learn_tuning: "Margin tuning on history ({n} d)",
@@ -1220,7 +1222,7 @@ function renderEntities(checks) {
       : "<span class='muted'>" + (c.entity || "—") + "</span>";
     const entityWithSource = entityCell + autoTag(c.source);
     const hint = pick(c, "hint");
-    const labelCell = esc(pick(c, "label")) +
+    const labelCell = esc(pick(c, "short") || pick(c, "label")) +
       (hint ? "<details class='opthint ent setting-help'><summary>" + esc(t("setting_help")) + "</summary><div>" + esc(hint) + "</div></details>" : "");
     const search = [pick(c, "label"), c.key, c.entity, hint, group].join(" ").toLocaleLowerCase();
     return heading + "<tr data-search='" + esc(search) + "'><td>" + labelCell + "</td><td>" + entityWithSource + "</td><td>" +
@@ -1543,7 +1545,8 @@ function renderLearning(r) {
     else if (since) rows.push([t("learn_battery"), t("learn_battery_change", {date: since}), esc(b.status || "—")]);
     else rows.push([t("learn_battery"), t("learn_battery_few"), esc(b.status || "—")]);
     const g = hw.pv_geometry;
-    if (g) rows.push([t("learn_panels"), t("learn_panels_geom", {kwp: fx(g.kwp, 1), tilt: g.tilt_deg, az: g.azimuth_deg}),
+    if (g && g.skipped) rows.push([t("learn_panels"), t("learn_panels_settings"), t("learn_panels_several")]);
+    else if (g) rows.push([t("learn_panels"), t("learn_panels_geom", {kwp: fx(g.kwp, 1), tilt: fx(g.tilt_deg, 0), az: fx(g.azimuth_deg, 0)}),
       g.reliable === false ? t("learn_panels_unreliable", {reason: esc(pick(g, "reason") || "")}) : t("learn_panels_mae", {v: fx(g.mae_kw, 2)})]);
     const l = hw.limits || {};
     if (l.max_charge_kw) rows.push([t("learn_batt_power"), t("learn_batt_power_val", {c: fx(l.max_charge_kw, 1), d: fx(l.max_discharge_kw || 0, 1)}), t("learn_observed")]);

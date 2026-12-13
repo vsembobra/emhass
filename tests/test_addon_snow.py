@@ -202,3 +202,20 @@ def test_a_run_without_snow_data_is_unchanged(fake_site):  # noqa: F811
     assert report["data"]["snow"]["covered"] is False
     assert report["data"]["snow"]["closed_hours"] == 0
     assert max(report["hourly"]["pv_p50_kw"]) > 0.0
+
+
+def test_snow_without_any_pv_measurement_does_not_close_for_good():
+    """A PV sensor of one inverter unavailable: the summed measurement is
+    empty, nothing can ever confirm clear panels, and the forecast would stay
+    at zero. After a day's worth of unmeasured daylight the closure is given up."""
+    audit = _audit({})
+    audit["pv_measured_kw"] = np.nan
+    state = snow.update({}, _weather({_h(-20): 1.0}), audit, _log(), NOW)
+    assert state["unmeasured"] and not snow.covered(state)
+    assert not snow.closed_mask(state, pd.date_range(HOUR, periods=48, freq="h")).any()
+    # Too few unmeasured hours yet: still closed, as before.
+    state = snow.update({}, _weather({_h(-4): 1.0}), audit, _log(), NOW)
+    assert not state["unmeasured"] and snow.covered(state)
+    # Measured and producing nothing is real evidence of a covered array.
+    state = snow.update({}, _weather({_h(-20): 1.0}), _audit({}), _log(), NOW)
+    assert not state["unmeasured"] and snow.covered(state)

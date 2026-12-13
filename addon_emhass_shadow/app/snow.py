@@ -31,6 +31,10 @@ SNOW_DEPTH_MIN_M = 0.01  # Open-Meteo snow_depth, metres
 CONFIRM_SHARE = 0.5  # of the snow-free forecast for the hour
 CONFIRM_MIN_KW = 0.3
 DAYLIGHT_DEG = 10.0
+# Daylight hours after a snowfall with no measured PV at all (a sensor of one
+# inverter unavailable, say) before the closure is given up: nothing could
+# ever confirm clear panels, and the forecast would stay at zero for good.
+UNMEASURED_HOURS = 6
 FILTER = "snow_cover"
 STATE_FILE = "snow_state.json"
 # What the hour was forecast before the closure; older entries had no closure.
@@ -74,13 +78,27 @@ def _confirming_hour(audit, log, after, before) -> pd.Timestamp | None:
     return None
 
 
+def _unmeasured(audit, after, before) -> bool:
+    """No PV measurement in any daylight hour of [after, before), over at
+    least UNMEASURED_HOURS of them: the closure cannot be judged."""
+    if audit is None or "pv_measured_kw" not in audit or "solar_elevation_deg" not in audit:
+        return False
+    index = pd.DatetimeIndex(audit.index).tz_convert(UTC)
+    sun = pd.to_numeric(audit["solar_elevation_deg"], errors="coerce").to_numpy()
+    pv = pd.to_numeric(audit["pv_measured_kw"], errors="coerce").to_numpy()
+    window = np.asarray((index >= after) & (index < before)) & (sun > DAYLIGHT_DEG)
+    return int(window.sum()) >= UNMEASURED_HOURS and not np.isfinite(pv[window]).any()
+
+
 def update(state: dict, weather, audit, log: list[dict], now: datetime) -> dict:
     """The snow state after this run.
 
     ``last_snowfall_utc``: start of the latest past snowfall hour (kept beyond
     the 48 h weather window); ``confirmed_utc``: the first hour after it that
     proved the panels clear, None while they may be covered;
-    ``future_snowfall_utc``: the first snowfall hour from the current one on.
+    ``future_snowfall_utc``: the first snowfall hour from the current one on;
+    ``unmeasured``: PV has not been measured since the snowfall, so the
+    closure is not applied (see UNMEASURED_HOURS).
     """
     hour = pd.Timestamp(now).tz_convert(UTC).floor("h")
     events = snowfall_starts(weather)
@@ -95,13 +113,18 @@ def update(state: dict, weather, audit, log: list[dict], now: datetime) -> dict:
         "last_snowfall_utc": last.isoformat() if last is not None else None,
         "confirmed_utc": confirmed.isoformat() if confirmed is not None else None,
         "future_snowfall_utc": future.min().isoformat() if len(future) else None,
+        "unmeasured": last is not None and confirmed is None and _unmeasured(audit, last + HOUR, hour),
     }
 
 
 def covered(state: dict | None) -> bool:
     """May the panels be under snow right now?"""
     state = state or {}
-    return bool(state.get("last_snowfall_utc")) and not state.get("confirmed_utc")
+    return (
+        bool(state.get("last_snowfall_utc"))
+        and not state.get("confirmed_utc")
+        and not state.get("unmeasured")
+    )
 
 
 def closed_mask(state: dict | None, starts: pd.DatetimeIndex) -> np.ndarray:
