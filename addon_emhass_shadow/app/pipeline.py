@@ -3313,8 +3313,8 @@ def validate_entities() -> list[dict]:
                 inverter_of[at] = 0
     extra_labels = [
         *((ENTITY_CHECK_LABELS[f], ENTITY_CHECK_LABELS_EN[f], MEAN_SENSOR_FIELDS[f][0]) for f in SUMMED_FIELDS),
-        ("Счётчик экспорта", "Export counter", "entity_export_counter"),
         ("SOC батареи", "Battery SOC", "entity_battery_soc"),
+        ("Счётчик экспорта", "Export counter", "entity_export_counter"),
     ]
     for index, (inverter, extra) in enumerate(
         zip(ent["inverters"][1:], opts.get("extra_inverters") or []), start=1
@@ -3585,6 +3585,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             audit,
             learning.read_forecast_log(DATA / "forecast_log.jsonl"),
             issue,
+            [(a["tilt_deg"], a["kwp"]) for a in pv_arrays_report(opts)],
         )
         snow.save_state(DATA / snow.STATE_FILE, snow_state)
         audit, marked = snow.mark_audit(audit, snow_state, issue)
@@ -3768,17 +3769,26 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         pv_ensemble = None
         self_learning_error = self_learning_error or _failure(exc)
 
-    # Snow closes the PV forecast (all quantiles) from the covered hours on.
+    # Snow cuts the PV forecast (all quantiles) by the share of the array
+    # it covers in each hour (snow.py).
     pv_p50_before_snow = list(pv_p50)
-    snow_closed = snow.closed_mask(snow_state, starts_plan)
+    snow_left = snow.factor(snow_state, starts_plan)
     snow_applied = stage_on("snow")
     pv_stage(
         "snow",
         snow_applied,
-        tuple(np.where(snow_closed, 0.0, np.asarray(v, dtype=float)) for v in (pv_p10, pv_p50, pv_p90)),
+        tuple(np.asarray(v, dtype=float) * snow_left for v in (pv_p10, pv_p50, pv_p90)),
     )
     if not snow_applied:
-        snow_closed = np.zeros(len(starts_plan), dtype=bool)
+        snow_left = np.ones(len(starts_plan))
+    snow_closed = snow_left <= 0.0
+    # Share of the first day's snow-free sun that the snow takes away.
+    sun_24h = float(np.sum(pv_p50_before_snow[:HORIZON_HOURS]))
+    snow_loss_pct = (
+        round(100.0 * (1.0 - float(np.sum(pv_p50[:HORIZON_HOURS])) / sun_24h))
+        if snow_applied and sun_24h > 0 and (snow_left < 1.0).any()
+        else 0
+    )
 
     # Nowcast: the latest clean daylight hours against their forecast steer
     # the next four hours (fading), measured at most once in four hours.
@@ -4306,17 +4316,25 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         else "• Солнце: прогноз недоступен (нет интернета и архива) — считаем худший случай 0 кВт·ч"
     )
     snow_line = None
-    if snow_applied and snow.covered(snow_state):
-        snow_line = "• Снег на панелях: прогноз солнца обнулён, пока выработка не подтвердит, что они очистились"
+    if snow_applied and (snow_state or {}).get("held"):
+        snow_line = (
+            "• Снег на панелях: выработки почти нет, прогноз солнца обнулён, "
+            "пока она не покажет, что панели очистились"
+        )
+    elif snow_applied and snow_loss_pct > 0:
+        snow_line = (
+            f"• Снег на панелях: прогноз солнца на 24 ч снижен на {snow_loss_pct}% "
+            "(по погоде и наклону панелей); вернётся раньше, если выработка покажет, что они чистые"
+        )
     elif (snow_state or {}).get("unmeasured"):
         snow_line = (
             "• ⚠️ Шёл снег, но выработка панелей не измеряется: прогноз солнца не обнулён. "
             "Проверьте датчики мощности солнца у каждого инвертора"
         )
-    elif snow_closed.any():
+    elif (snow_left < 1.0).any() and (snow_state or {}).get("future_snowfall_utc"):
         snow_line = (
             f"• Ожидается снег с {pd.Timestamp(snow_state['future_snowfall_utc']).astimezone(tz):%d.%m %H:%M}: "
-            "прогноз солнца с этого часа обнулён"
+            "прогноз солнца после него снижен, пока снег не сойдёт с панелей"
         )
     apply_mode = bool(opts.get("apply_mode", False))
     if apply_mode:
@@ -4667,6 +4685,8 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
                 covered=snow.covered(snow_state),
                 applied=snow_applied,
                 closed_hours=int(snow_closed.sum()),
+                reduced_hours=int((snow_left < 1.0).sum()),
+                loss_pct=snow_loss_pct,
                 error=snow_error,
             ),
         },

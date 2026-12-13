@@ -344,13 +344,19 @@ Each hour receives quality flags:
   four hours; replans in between keep the same measurement. Hours where the
   inverter throttled solar for lack of a sink are not measured, and the
   ratio is bounded to 0.2–1.5.
-- **Snow on the panels.** Open-Meteo snowfall onto a lying cover (≥ 1 cm)
-  closes the solar forecast to zero: every plan hour after a past snowfall,
-  from its hour on for a forecast one. It reopens after the first daylight
-  hour after the snowfall that produces at least half of the snow-free
-  forecast and at least 0.3 kW. Lying snow alone never closes it again; only
-  new snowfall does. Covered hours are marked `snow_cover` in the audit and
-  are excluded from training, calibration and the nowcast.
+- **Snow on the panels.** An hour with at least 1 cm of Open-Meteo snowfall
+  onto a lying cover (≥ 1 cm) covers the array. From there the covered share
+  follows the NREL model (`pvlib.snow.coverage_nrel`): while it is warm or
+  bright enough, the snow slides off by 0.197 · sin(tilt) of the array per
+  hour, so steep panels clear in hours and flat ones in days; arrays of
+  different tilt are weighted by their kWp. The solar forecast of each hour
+  is cut by that share instead of being closed outright. Measured production
+  overrules the model: a daylight hour that produces at least half of the
+  snow-free forecast and at least 0.3 kW proves the panels clear at once, and
+  an hour that should have given 0.6 kW or more and gave under a tenth of it
+  keeps the forecast closed. If production is not measured at all, nothing is
+  cut. Covered hours are marked `snow_cover` in the audit and are excluded
+  from training, calibration and the nowcast.
 - **Every solar correction is checked.** Each run logs what the daily
   correction, the snow closure and the nowcast made of the forecast they
   received, also while one is switched off. Once the hours are measured,

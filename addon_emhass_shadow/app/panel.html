@@ -72,6 +72,11 @@
   .autotag { color: var(--good); font-size: 11px; margin-left: 6px; white-space: nowrap; }
   .opthint.ent { grid-column: auto; margin-top: 2px; }
   .entitygroup th { color: var(--accent); padding-top: 18px; text-transform: none; }
+  /* One inverter's block: a band across the table, so two inverters never read as one list. */
+  .entitygroup.inverter th { color: var(--text); font-size: 15px; font-weight: 600; padding: 10px 12px;
+    background: rgba(57,135,229,.14); background-clip: padding-box; box-shadow: inset 0 2px 0 var(--accent);
+    border-top: 18px solid transparent; }
+  .entitygroup.inverter:first-child th { border-top-width: 0; }
   .optinput[data-type="loads"] { max-width: none; background: transparent; border: 0; padding: 0; }
   .optinput[data-type="loads"].changed { outline: 1px solid var(--warn); outline-offset: 5px; }
   .optinput[data-type="inverters"], .optinput[data-type="arrays"] { max-width: none; background: transparent; border: 0; padding: 0; }
@@ -187,9 +192,9 @@
   <div id="content" style="display:none">
   <div class="period" id="period"></div>
   <div class="grid overview">
+    <article class="card answer tint-solar" id="card-solar"><h3><span data-i18n="q_solar">Солнце на 24 часа</span> <span class="info" id="solar-info" hidden>ⓘ</span></h3><div class="big" id="solar-value">—</div><div class="range" id="solar-range" hidden></div><div class="sub verdict" id="solar-split"></div></article>
     <article class="card answer tint-battery"><h3><span data-i18n="overview_battery">Батарея сейчас</span> <span class="info" id="battery-info" hidden>ⓘ</span></h3><div class="big" id="battery-value">—</div><div class="meter" id="battery-meter" hidden><i id="battery-fill"></i><b id="battery-floor"></b></div><div class="sub verdict" id="battery-energy"></div><div class="sub verdict" id="battery-autonomy"></div></article>
     <article class="card answer tint-outage" id="card-outage"><h3><span data-i18n="q_outage">Если отключат свет</span> <span class="info" id="outage-info" hidden>ⓘ</span></h3><div class="big" id="outage-value">—</div><div class="sub verdict" id="outage-status"></div></article>
-    <article class="card answer tint-solar" id="card-solar"><h3><span data-i18n="q_solar">Солнце на 24 часа</span> <span class="info" id="solar-info" hidden>ⓘ</span></h3><div class="big" id="solar-value">—</div><div class="range" id="solar-range" hidden></div><div class="sub verdict" id="solar-split"></div></article>
     <article class="card answer tint-night" id="card-night"><h3><span data-i18n="q_night">Ночной заряд из сети</span> <span class="info" id="night-info" hidden>ⓘ</span></h3><div class="big" id="night-value">—</div><div class="sub verdict" id="night-why"></div></article>
   </div>
   <div class="card full" id="daycard" style="display:none">
@@ -512,8 +517,9 @@ const I18N = {
     learn_nowcast: "Солнце сейчас", learn_nowcast_val: "×{r} к прогнозу: {a} из {f} кВт·ч",
     learn_nowcast_state: "замер {time}, действует 4 ч с затуханием",
     learn_snow: "Снег на панелях", learn_snow_covered: "прогноз солнца обнулён",
-    learn_snow_future: "ожидается с {time}, прогноз солнца с этого часа обнулён",
-    learn_snow_state: "до подтверждения выработкой",
+    learn_snow_reduced: "прогноз солнца на 24 ч снижен на {p}%",
+    learn_snow_future: "ожидается с {time}, прогноз солнца после него снижен",
+    learn_snow_state: "до подтверждения выработкой", learn_snow_model: "по погоде и наклону панелей; раньше — если выработка подтвердит",
     learn_battery: "Батарея", learn_battery_ok: "{kwh} кВт·ч, КПД цикла {eff}",
     learn_battery_cycles: "по {n} циклам", learn_battery_since: " с {date} (смена батареи)",
     learn_battery_change: "смена батареи {date} — копит циклы новой",
@@ -721,8 +727,9 @@ const I18N = {
     learn_nowcast: "Sun right now", learn_nowcast_val: "×{r} of the forecast: {a} of {f} kWh",
     learn_nowcast_state: "measured {time}, fades out over 4 h",
     learn_snow: "Snow on the panels", learn_snow_covered: "solar forecast set to zero",
-    learn_snow_future: "expected from {time}, solar forecast zero from that hour",
-    learn_snow_state: "until production confirms clear panels",
+    learn_snow_reduced: "24 h solar forecast cut by {p}%",
+    learn_snow_future: "expected from {time}, solar forecast cut after it",
+    learn_snow_state: "until production confirms clear panels", learn_snow_model: "by the weather and the panel tilt; sooner if production confirms",
     learn_battery: "Battery", learn_battery_ok: "{kwh} kWh, cycle efficiency {eff}",
     learn_battery_cycles: "from {n} cycles", learn_battery_since: " since {date} (battery change)",
     learn_battery_change: "battery changed {date} — collecting cycles of the new one",
@@ -1208,11 +1215,15 @@ function renderEntities(checks) {
     not_numeric: [t("ent_not_numeric"), "var(--warn)"], unexpected: [t("ent_unexpected"), "var(--warn)"],
   };
   const order = {missing: 0, not_numeric: 1, unexpected: 2, ok: 3, ok_number: 3, skipped: 4};
-  const rows = checks.slice().sort((a, b) => (a.group_order ?? 99) - (b.group_order ?? 99) || (order[a.status] ?? 3) - (order[b.status] ?? 3));
+  // An inverter's rows keep one fixed order (the same for every inverter);
+  // the site-wide groups show their broken rows first.
+  const rows = checks.slice().sort((a, b) => (a.group_order ?? 99) - (b.group_order ?? 99)
+    || (a.short || b.short ? 0 : (order[a.status] ?? 3) - (order[b.status] ?? 3)));
   let previousGroup = null;
   document.getElementById("ents").innerHTML = rows.map(c => {
     const group = pick(c, "group") || t("entities_other");
-    const heading = group === previousGroup ? "" : "<tr class='entitygroup'><th colspan='4'>" + esc(group) + "</th></tr>";
+    const heading = group === previousGroup ? "" :
+      "<tr class='entitygroup" + (c.short ? " inverter" : "") + "'><th colspan='4'>" + esc(group) + "</th></tr>";
     previousGroup = group;
     const [text, color] = label[c.status] || [c.status, "var(--muted)"];
     const entityCell = c.key
@@ -1514,8 +1525,11 @@ function renderLearning(r) {
     t("learn_nowcast_val", {r: fx(nc.ratio, 2), a: fx(nc.actual_kwh, 1), f: fx(nc.forecast_kwh, 1)}),
     t("learn_nowcast_state", {time: new Date(nc.measured_utc).toLocaleTimeString(locale(), {hour: "2-digit", minute: "2-digit"})})]);
   const sn = d.snow || {};
-  if (sn.covered && sn.applied !== false) rows.push([t("learn_snow"), t("learn_snow_covered"), t("learn_snow_state")]);
-  else if (sn.closed_hours && sn.future_snowfall_utc) rows.push([t("learn_snow"),
+  if (sn.applied !== false && (sn.held || (sn.covered && sn.loss_pct == null)))
+    rows.push([t("learn_snow"), t("learn_snow_covered"), t("learn_snow_state")]);
+  else if (sn.applied !== false && sn.loss_pct > 0)
+    rows.push([t("learn_snow"), t("learn_snow_reduced", {p: sn.loss_pct}), t("learn_snow_model")]);
+  else if ((sn.reduced_hours || sn.closed_hours) && sn.future_snowfall_utc) rows.push([t("learn_snow"),
     t("learn_snow_future", {time: new Date(sn.future_snowfall_utc).toLocaleString(locale(), {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})}),
     t("learn_snow_state")]);
   for (const [name, c] of Object.entries(sl.pv_checks || {})) {

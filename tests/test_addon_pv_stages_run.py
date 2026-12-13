@@ -48,7 +48,8 @@ def test_a_switched_off_snow_closure_is_logged_but_not_applied(fake_site, monkey
 
     def snowy(site):
         weather, name, stale = clear_sky(site)
-        weather = weather.assign(snow_depth=0.2, snowfall=0.0)
+        # Frost: the snow stays on the panels (snow.py), the closure is full.
+        weather = weather.assign(snow_depth=0.2, snowfall=0.0, temperature_2m=-15.0)
         weather.iloc[40, weather.columns.get_loc("snowfall")] = 2.0
         return weather, name, stale
 

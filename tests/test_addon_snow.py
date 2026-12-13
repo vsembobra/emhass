@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 ADDON = Path(__file__).resolve().parent.parent / "addon_emhass_shadow"
 sys.path.insert(0, str(ADDON / "src"))
@@ -183,7 +184,8 @@ def test_a_run_under_fresh_snow_plans_without_sun(fake_site, monkeypatch):  # no
 
     def snowy(site):
         weather, name, stale = clear_sky(site)
-        weather = weather.assign(snow_depth=0.2, snowfall=0.0)
+        # Hard frost: the snow cannot slide off, whatever the tilt.
+        weather = weather.assign(snow_depth=0.2, snowfall=0.0, temperature_2m=-15.0)
         weather.iloc[40, weather.columns.get_loc("snowfall")] = 2.0  # eight hours ago
         return weather, name, stale
 
@@ -191,6 +193,7 @@ def test_a_run_under_fresh_snow_plans_without_sun(fake_site, monkeypatch):  # no
     report = pipeline.run()
     assert report["data"]["snow"]["covered"] is True
     assert report["data"]["snow"]["closed_hours"] == pipeline.PLAN_HOURS
+    assert report["data"]["snow"]["loss_pct"] == 100
     assert max(report["hourly"]["pv_p50_kw"]) == 0.0
     assert "Снег на панелях" in report["notification"]
     [entry] = learning.read_forecast_log(fake_site["data"] / "forecast_log.jsonl")
@@ -230,3 +233,76 @@ def test_the_state_says_what_the_closure_was_judged_on():
     assert snow.covered(dull) and dull["daylight_hours"] == 7 and dull["best_kw"] == 0.2
     clear = snow.update({}, _weather({_h(-8): 1.0}), _audit({_h(-3): 1.5}), _log(), NOW)
     assert not snow.covered(clear) and "best_kw" not in clear
+
+
+def _mild(snowfall, temperature=2.0, radiation=0.0):
+    """Weather with what the sliding needs: air temperature and irradiance."""
+    return _weather(snowfall).assign(temperature_2m=temperature, shortwave_radiation=radiation)
+
+
+def _share(state, hours_ahead):
+    return 1.0 - snow.factor(state, pd.DatetimeIndex([_h(hours_ahead)]))[0]
+
+
+def test_steep_panels_shed_the_snow_sooner_than_flat_ones():
+    """Above freezing the snow slides off by 0.197 * sin(tilt) of the array an hour."""
+    night = _audit({}, elevation=0.0)
+    steep = snow.update({}, _mild({_h(-2): 2.0}), night, _log(), NOW, [(60.0, 5.0)])
+    flat = snow.update({}, _mild({_h(-2): 2.0}), night, _log(), NOW, [(10.0, 5.0)])
+    assert 0.0 < _share(steep, 0) < _share(flat, 0) < 1.0
+    assert _share(steep, 6) == 0.0 and _share(flat, 6) > 0.5
+    # The forecast is cut by the share, not closed.
+    assert not snow.closed_mask(steep, pd.date_range(HOUR, periods=4, freq="h")).any()
+
+
+def test_frost_under_a_dark_sky_keeps_the_snow_and_sun_releases_it():
+    night = _audit({}, elevation=0.0)
+    frost = snow.update({}, _mild({_h(-2): 2.0}, temperature=-5.0), night, _log(), NOW, [(45.0, 5.0)])
+    assert _share(frost, 0) == 1.0 and _share(frost, 24) == 1.0
+    # -5 C under 500 W/m2 is above -500/80: the sun starts the slide.
+    sunny = snow.update({}, _mild({_h(-2): 2.0}, -5.0, 500.0), night, _log(), NOW, [(45.0, 5.0)])
+    assert _share(sunny, 12) == 0.0
+
+
+def test_light_snow_does_not_cover_the_panels():
+    state = snow.update({}, _mild({_h(-2): 0.4, _h(-1): 0.4}, -5.0), _audit({}), _log(), NOW)
+    assert not snow.covered(state) and state["last_snowfall_utc"] is None
+    assert snow.factor(state, pd.date_range(HOUR, periods=48, freq="h")).min() == 1.0
+
+
+def test_arrays_of_different_tilt_are_weighted_by_their_power():
+    night = _audit({}, elevation=0.0)
+    both = snow.update({}, _mild({_h(-2): 2.0}), night, _log(), NOW, [(60.0, 3.0), (10.0, 1.0)])
+    steep = snow.update({}, _mild({_h(-2): 2.0}), night, _log(), NOW, [(60.0, 1.0)])
+    flat = snow.update({}, _mild({_h(-2): 2.0}), night, _log(), NOW, [(10.0, 1.0)])
+    assert _share(both, 3) == pytest.approx(0.75 * _share(steep, 3) + 0.25 * _share(flat, 3), abs=2e-3)
+
+
+def test_production_overrules_the_model_both_ways():
+    # The model still has snow on flat panels, but they produce: clear at once.
+    producing = snow.update({}, _mild({_h(-8): 2.0}), _audit({_h(-3): 1.5}), _log(), NOW, [(10.0, 5.0)])
+    assert producing["confirmed_utc"] and "plan_coverage" not in producing
+    # The model has steep panels clear, but an hour that should have given
+    # 2 kW gave nothing: still covered, closed until production returns.
+    dead = snow.update({}, _mild({_h(-20): 2.0}, 5.0), _audit({}), _log(), NOW, [(60.0, 5.0)])
+    assert dead["held"] and snow.covered(dead)
+    assert snow.closed_mask(dead, pd.date_range(HOUR, periods=48, freq="h")).all()
+
+
+def test_the_model_clearing_ends_the_covered_hours():
+    """Once the snow is gone by the model (and nothing proves a cover), the
+    hours after it teach the PV model again."""
+    weak = _log(p50=0.4)  # too little expected sun to prove anything either way
+    state = snow.update({}, _mild({_h(-20): 2.0}, 5.0), _audit({}), weak, NOW, [(60.0, 5.0)])
+    assert state["cleared_utc"] and not state["held"] and not snow.covered(state)
+    hours = snow.covered_hours(state, pd.date_range(_h(-24), _h(-1), freq="h"), NOW)
+    assert hours.any() and not hours[-1]
+
+
+def test_the_next_run_picks_the_model_up_where_this_one_left_it():
+    night = _audit({}, elevation=0.0)
+    first = snow.update({}, _mild({_h(-2): 2.0}), night, _log(), NOW, [(30.0, 5.0)])
+    later = NOW + timedelta(hours=3)
+    # A newer weather vintage that no longer shows the snowfall of the past.
+    second = snow.update(first, _mild({}), night, _log(), later, [(30.0, 5.0)])
+    assert second["coverage"] == pytest.approx(_share(first, 3), abs=2e-3)
