@@ -182,3 +182,6 @@ addon_emhass_shadow/models/*
 # Home Assistant exports (private site data)
 ha_states.json
 ha_history*.json
+
+# Diagnostics archives of real sites (private data)
+/output/

@@ -146,7 +146,7 @@ def test_an_edit_of_one_extra_sensor_is_folded_into_the_list(monkeypatch):
     assert pipeline._check_changes({"extra_inverters.5.entity_pv_power": "sensor.x"}, "ru")[2] == [
         "extra_inverters.5.entity_pv_power"
     ]
-    assert pipeline._check_changes({"extra_inverters.0.name": "x"}, "ru")[2] == ["extra_inverters.0.name"]
+    assert pipeline._check_changes({"extra_inverters.0.color": "x"}, "ru")[2] == ["extra_inverters.0.color"]
 
 
 def _legacy_audit(ent) -> list[str]:
@@ -214,3 +214,57 @@ def test_none_in_extra_templates_means_not_set(word):
     ent = pipeline.resolve_entities(multi_options(tou_grid_charge_entity_template=word))
     assert len(ent["inverters"][1]["tou_soc"]) == 6
     assert ent["inverters"][1]["tou_grid_charge"] == []
+
+
+def test_an_inverter_is_added_renamed_and_removed_from_its_block(monkeypatch):
+    opts = default_options()
+    opts["extra_pv_arrays"] = [{"name": "Поле 2", "kwp": 3.0, "tilt_deg": 30.0, "azimuth_deg": 90.0}]
+    monkeypatch.setattr(pipeline, "options", lambda: opts)
+    # Added: the index right after the last one; a single site becomes parallel.
+    filtered, _, rejected, errors = pipeline._check_changes(
+        {"extra_inverters.0.name": "Гараж", "extra_inverters.0.entity_pv_power": "sensor.g_pv"}, "ru"
+    )
+    assert not errors and not rejected
+    assert filtered["extra_inverters"][0]["name"] == "Гараж"
+    assert filtered["extra_inverters"][0]["entity_pv_power"] == "sensor.g_pv"
+    assert filtered["inverter_topology"] == "parallel"
+    # Renamed: an array bound to it follows the new name.
+    opts.update(extra_inverters=filtered["extra_inverters"], inverter_topology="parallel", panel_inverter="Гараж")
+    opts["extra_pv_arrays"][0]["inverter"] = "Гараж"
+    filtered = pipeline._check_changes({"extra_inverters.0.name": "Сарай"}, "ru")[0]
+    assert filtered["extra_pv_arrays"][0]["inverter"] == "Сарай" and filtered["panel_inverter"] == "Сарай"
+    # Removed: its arrays fall back to the main inverter, the site is single again.
+    filtered, _, rejected, errors = pipeline._check_changes({"extra_inverters.0": None}, "ru")
+    assert not errors and not rejected and filtered["extra_inverters"] == []
+    assert filtered["inverter_topology"] == "single"
+    assert "inverter" not in filtered["extra_pv_arrays"][0] and filtered["panel_inverter"] == ""
+
+
+def test_an_array_cannot_name_an_inverter_that_does_not_exist():
+    opts = multi_options()
+    opts["extra_pv_arrays"] = [{"name": "Поле 2", "kwp": 3.0, "tilt_deg": 30.0, "azimuth_deg": 90.0, "inverter": "Инвертор 2"}]
+    pipeline.settings_lists.check_topology(opts)
+    opts["extra_pv_arrays"][0]["inverter"] = "Инвертор 9"
+    with pytest.raises(ValueError, match="Инвертор 9"):
+        pipeline.settings_lists.check_topology(opts)
+    opts["extra_pv_arrays"] = []
+    opts["panel_inverter"] = "Инвертор 9"
+    with pytest.raises(ValueError, match="Поле 1"):
+        pipeline.settings_lists.check_topology(opts)
+
+
+def test_each_inverter_block_lists_its_arrays_name_and_templates(monkeypatch):
+    opts = multi_options()
+    opts["extra_pv_arrays"] = [{"name": "Поле 2", "kwp": 3.0, "tilt_deg": 30.0, "azimuth_deg": 90.0, "inverter": "Инвертор 2"}]
+    monkeypatch.setattr(pipeline, "options", lambda: opts)
+    monkeypatch.setattr(pipeline, "option_sources", lambda: {})
+    monkeypatch.setattr(pipeline, "ha_get", lambda path, timeout=10: [])
+    monkeypatch.setattr(pipeline, "_STATES", None)
+    rows = {r["label"]: r for r in pipeline.validate_entities()}
+    assert rows["Инвертор 1: Панели"]["entity"].startswith("Поле 1:")
+    assert rows["Инвертор 2: Панели"]["entity"].startswith("Поле 2: 3 кВтп")
+    assert rows["Инвертор 2: Название"]["key"] == "extra_inverters.0.name"
+    template = rows["Инвертор 2: Шаблон SOC зон"]
+    assert template["key"] == "extra_inverters.0.tou_soc_entity_template"
+    assert template["entity"] == "number.i2_program_{n}_soc" and template["hint"] and template["plain"]
+    assert all(r["status"] != "missing" for r in (template, rows["Инвертор 2: Название"]))

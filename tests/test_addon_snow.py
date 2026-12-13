@@ -114,14 +114,14 @@ def test_production_before_or_during_the_snowfall_does_not_count():
 
 
 def test_forecast_snowfall_closes_from_its_hour():
-    state = snow.update({}, _weather({_h(10): 1.0}), _audit({}), _log(), NOW)
+    state = snow.update({}, _weather({_h(10): 10.0}), _audit({}), _log(), NOW)
     assert not snow.covered(state)
     mask = snow.closed_mask(state, pd.date_range(HOUR, periods=48, freq="h"))
     assert not mask[:10].any() and mask[10:].all()
 
 
 def test_snow_falling_this_hour_closes_from_now():
-    state = snow.update({}, _weather({_h(0): 1.0}), _audit({}), _log(), NOW)
+    state = snow.update({}, _weather({_h(0): 10.0}), _audit({}), _log(), NOW)
     assert snow.closed_mask(state, pd.date_range(HOUR, periods=3, freq="h")).all()
 
 
@@ -186,7 +186,7 @@ def test_a_run_under_fresh_snow_plans_without_sun(fake_site, monkeypatch):  # no
         weather, name, stale = clear_sky(site)
         # Hard frost: the snow cannot slide off, whatever the tilt.
         weather = weather.assign(snow_depth=0.2, snowfall=0.0, temperature_2m=-15.0)
-        weather.iloc[40, weather.columns.get_loc("snowfall")] = 2.0  # eight hours ago
+        weather.iloc[40, weather.columns.get_loc("snowfall")] = 10.0  # eight hours ago: a deep layer
         return weather, name, stale
 
     monkeypatch.setattr(pipeline, "archive_weather", snowy)
@@ -241,7 +241,8 @@ def _mild(snowfall, temperature=2.0, radiation=0.0):
 
 
 def _share(state, hours_ahead):
-    return 1.0 - snow.factor(state, pd.DatetimeIndex([_h(hours_ahead)]))[0]
+    """Share of the array under snow at that hour, as the state has it."""
+    return (state.get("plan_coverage") or [0.0] * 200)[hours_ahead]
 
 
 def test_steep_panels_shed_the_snow_sooner_than_flat_ones():
@@ -306,3 +307,36 @@ def test_the_next_run_picks_the_model_up_where_this_one_left_it():
     # A newer weather vintage that no longer shows the snowfall of the past.
     second = snow.update(first, _mild({}), night, _log(), later, [(30.0, 5.0)])
     assert second["coverage"] == pytest.approx(_share(first, 3), abs=2e-3)
+
+
+def _left(state, quantile, hours_ahead=0):
+    return snow.factor(state, pd.DatetimeIndex([_h(hours_ahead)]), quantile)[0]
+
+
+def test_the_depth_of_the_snow_is_unknown_so_the_scenarios_part_ways():
+    """Frost keeps the array covered. Pessimistic: nothing. Optimistic: no
+    snow at all. Expected: what gets through the layer, by its depth."""
+    night = _audit({}, elevation=0.0)
+    thin = snow.update({}, _mild({_h(-2): 1.0}, -5.0), night, _log(), NOW, [(45.0, 5.0)])
+    deep = snow.update({}, _mild({_h(-3): 3.0, _h(-2): 3.0}, -5.0), night, _log(), NOW, [(45.0, 5.0)])
+    assert thin["depth_cm"] == 1.0 and deep["depth_cm"] == 6.0
+    assert _left(thin, "p10") == 0.0 and _left(deep, "p10") == 0.0
+    assert _left(thin, "p90") == 1.0 and _left(deep, "p90") == 1.0
+    assert _left(thin, "p50") == pytest.approx(np.exp(-1.0), abs=1e-3)  # about a third
+    assert _left(deep, "p50") == 0.0  # 6 cm: nothing to speak of
+    # More snow on a covered array thickens the layer, also below the covering rate.
+    more = snow.update({}, _mild({_h(-2): 1.0, _h(-1): 0.5}, -5.0), night, _log(), NOW, [(45.0, 5.0)])
+    assert more["depth_cm"] == 1.5
+
+
+def test_the_pessimistic_scenario_returns_when_the_snow_is_gone():
+    night = _audit({}, elevation=0.0)
+    state = snow.update({}, _mild({_h(-2): 2.0}), night, _log(), NOW, [(60.0, 5.0)])
+    assert _left(state, "p10", 0) == 0.0 and 0.0 < _left(state, "p50", 0) < 1.0
+    assert _left(state, "p10", 6) == 1.0 and _left(state, "p50", 6) == 1.0
+
+
+def test_proven_cover_closes_every_scenario():
+    dead = snow.update({}, _mild({_h(-20): 2.0}, 5.0), _audit({}), _log(), NOW, [(60.0, 5.0)])
+    assert dead["held"]
+    assert [_left(dead, q) for q in ("p10", "p50", "p90")] == [0.0, 0.0, 0.0]

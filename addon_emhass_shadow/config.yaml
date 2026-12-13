@@ -9,7 +9,7 @@ description: >-
   хуже, определяет ёмкость батареи и ориентацию панелей. По умолчанию
   только советует; с «Применять план к инвертору» пишет цели в инвертор.
 
-version: "0.37.0"
+version: "0.38.0"
 slug: emhass_shadow
 init: false
 arch:
@@ -83,12 +83,14 @@ schema:
       kwp: float(0.1,100)
       tilt_deg: float(0,90)
       azimuth_deg: float(0,360)
+      inverter: str?
   latitude: float(-90,90)?
   longitude: float(-180,180)?
   time_zone: str?
   capacity_kwh: float(1,200)?
   panel_tilt_deg: float(0,90)?
   panel_azimuth_deg: float(0,360)?
+  panel_inverter: str?
   max_soc_pct: float(50,100)?
   discharge_efficiency: float(0.5,1)?
   charge_efficiency: float(0.5,1)?
@@ -160,6 +162,9 @@ translations:
       panel_tilt_deg:
         name: Наклон панелей, градусы
         description: 0 = лежат горизонтально, 90 = вертикально. Например 26.
+      panel_inverter:
+        name: Инвертор основного поля панелей
+        description: "К какому инвертору подключено основное поле панелей (Поле 1): его название. Нужно только при нескольких инверторах; пусто = основной инвертор (Инвертор 1)."
       panel_azimuth_deg:
         name: Азимут панелей, градусы
         description: "Куда смотрят панели: 180 = строго на юг, 90 = восток, 270 = запад. 15° западнее юга = 195. Проверка по часу пика: при 180° пик в солнечный полдень, а он по местным часам часто не в 12:00; пик раньше полудня — панели восточнее юга. После изменения модель солнца переобучается на новой ориентации."
@@ -291,7 +296,7 @@ translations:
         description: "Инверторы помимо основного (Инвертор 1). Для каждого: name — название, entity_* — датчики мощности и счётчика этого инвертора, tou_*_entity_template — шаблоны зон TOU с {n} (нужны для схемы independent). Мощности суммируются; SOC, статус сети и температура берутся с основного."
       extra_pv_arrays:
         name: Дополнительные поля панелей
-        description: "Поля панелей помимо основного (Поле 1). Для каждого: name — название, kwp — мощность, tilt_deg — наклон, azimuth_deg — азимут (180 = юг, 90 = восток, 270 = запад)."
+        description: "Поля панелей помимо основного (Поле 1). Для каждого: name — название, kwp — мощность, tilt_deg — наклон, azimuth_deg — азимут (180 = юг, 90 = восток, 270 = запад), inverter — название инвертора, к которому поле подключено (при нескольких инверторах; пусто = основной)."
       tou_zones:
         name: Число зон TOU
         description: "Сколько программ (зон) времени использования у инвертора. У Deye — 6. Шаблоны сущностей ниже подставляют номер зоны вместо {n}. Поиск — только по кнопке «Автоматический поиск». Пустое поле не назначает сущность; none — отключить."
@@ -354,6 +359,9 @@ translations:
       panel_tilt_deg:
         name: Panel tilt, degrees
         description: 0 = flat, 90 = vertical. E.g. 26.
+      panel_inverter:
+        name: Inverter of the main PV array
+        description: "Which inverter the main PV array (Array 1) is wired to: its name. Needed only with several inverters; empty = the main inverter (Inverter 1)."
       panel_azimuth_deg:
         name: Panel azimuth, degrees
         description: "Facing direction: 180 = due south, 90 = east, 270 = west. 15 degrees west of south = 195. Check against the hour of peak output: at 180 it peaks at solar noon, which on local clocks is often not 12:00; a peak before solar noon means the panels face east of south. A change retrains the PV model on the new orientation."
@@ -485,7 +493,7 @@ translations:
         description: "Inverters besides the main one (Inverter 1). For each: name, entity_* sensors for this inverter's power and counter, tou_*_entity_template zone templates with {n} (required for independent). Powers are summed; SOC, grid status and temperature come from the main inverter."
       extra_pv_arrays:
         name: Extra PV arrays
-        description: "PV arrays besides the main one (Array 1). For each: name, kwp power, tilt_deg tilt, azimuth_deg azimuth (180 = south, 90 = east, 270 = west)."
+        description: "PV arrays besides the main one (Array 1). For each: name, kwp power, tilt_deg tilt, azimuth_deg azimuth (180 = south, 90 = east, 270 = west), inverter — the name of the inverter the array is wired to (with several inverters; empty = the main one)."
       tou_zones:
         name: TOU zones
         description: "How many time-of-use programs (zones) the inverter has. Deye has 6. The entity templates below substitute the zone number for {n}. Use Automatic search or configure manually. An empty field assigns no entity; none disables it."

@@ -3097,39 +3097,91 @@ def _check_changes(changes: dict, lang: str) -> tuple[dict, list[str], list[str]
     return filtered, cleared, rejected, errors
 
 
-_INVERTER_EDIT = re.compile(r"^extra_inverters\.(\d+)\.(\w+)$")
+_INVERTER_EDIT = re.compile(r"^extra_inverters\.(\d+)(?:\.(\w+))?$")
+_INVERTER_FIELDS = (
+    "name",
+    *settings_lists.INVERTER_ENTITY_KEYS,
+    *settings_lists.INVERTER_TEMPLATE_KEYS,
+)
 
 
 def _fold_inverter_edits(changes: dict) -> tuple[dict, list[str]]:
-    """Edits of one extra inverter's sensor (extra_inverters.<index>.<option>,
-    the entities card) folded into the whole extra_inverters list: the one in
-    this save when it is there, the stored one otherwise.
+    """Edits of the extra inverters made in the entities card, folded into the
+    whole extra_inverters list (the one in this save when it is there, the
+    stored one otherwise):
 
-    Returns the changes without those keys and the keys folded; one that names
-    no stored inverter or no sensor option comes back with a leading "!".
+    - ``extra_inverters.<index>.<field>``: one field of that inverter; the
+      index right after the last one adds an inverter;
+    - ``extra_inverters.<index>`` with no value: that inverter is removed.
+
+    The topology follows the list where it must (the first extra inverter
+    makes a single site parallel, the last one removed makes it single), and
+    arrays bound to a renamed or removed inverter follow it or fall back to
+    the master. Returns the changes without those keys and the keys folded;
+    one that names no inverter or no field comes back with a leading "!".
     """
     edits = {k: v for k, v in changes.items() if _INVERTER_EDIT.match(str(k))}
     if not edits:
         return changes, []
     rest = {k: v for k, v in changes.items() if k not in edits}
+    stored = options()
     base = rest.get("extra_inverters")
     if not isinstance(base, list):
-        base = options().get("extra_inverters") or []
+        base = stored.get("extra_inverters") or []
     rows = [dict(row) if isinstance(row, dict) else row for row in base]
-    folded = []
+    before = [str(r.get("name") or "") if isinstance(r, dict) else "" for r in rows]
+    folded, removed = [], []
     for key, value in edits.items():
-        index, option = _INVERTER_EDIT.match(key).groups()
-        if (
-            option not in settings_lists.INVERTER_ENTITY_KEYS
-            or int(index) >= len(rows)
-            or not isinstance(rows[int(index)], dict)
-        ):
+        index, field = _INVERTER_EDIT.match(key).groups()
+        index = int(index)
+        if field is None:
+            if value in (None, "") and index < len(rows):
+                removed.append(index)
+                folded.append(key)
+            else:
+                folded.append("!" + key)
+            continue
+        if index == len(rows):
+            taken = {str(stored.get("inverter_name", settings_lists.MASTER_INVERTER_NAME)), *before}
+            number = len(rows) + 2  # the master is inverter 1
+            while f"Инвертор {number}" in taken:
+                number += 1
+            rows.append({"name": f"Инвертор {number}", **dict.fromkeys(_INVERTER_FIELDS[1:], "")})
+            before.append("")
+        if field not in _INVERTER_FIELDS or index >= len(rows) or not isinstance(rows[index], dict):
             folded.append("!" + key)
             continue
-        rows[int(index)][option] = "" if value is None else value
+        rows[index][field] = "" if value is None else value
         folded.append(key)
-    if any(not k.startswith("!") for k in folded):
-        rest["extra_inverters"] = rows
+    if not any(not k.startswith("!") for k in folded):
+        return rest, folded
+    renamed = {
+        old: str(row.get("name") or "").strip()
+        for old, row in zip(before, rows, strict=True)
+        if old and isinstance(row, dict) and str(row.get("name") or "").strip() != old
+    }
+    gone = {before[i] for i in removed}
+    rows = [row for i, row in enumerate(rows) if i not in removed]
+    rest["extra_inverters"] = rows
+    topology = rest.get("inverter_topology", stored.get("inverter_topology", "single"))
+    if rows and topology == "single":
+        rest["inverter_topology"] = "parallel"  # the add-on writes to the master only
+    elif not rows and topology != "single":
+        rest["inverter_topology"] = "single"
+    arrays = rest.get("extra_pv_arrays")
+    if not isinstance(arrays, list):
+        arrays = stored.get("extra_pv_arrays") or []
+    moved = [
+        {**a, "inverter": "" if a.get("inverter") in gone else renamed.get(a.get("inverter"), a.get("inverter"))}
+        if isinstance(a, dict) and a.get("inverter")
+        else a
+        for a in arrays
+    ]
+    if moved != arrays:
+        rest["extra_pv_arrays"] = moved
+    main = str(rest.get("panel_inverter", stored.get("panel_inverter") or "") or "")
+    if main in gone or main in renamed:
+        rest["panel_inverter"] = "" if main in gone else renamed[main]
     return rest, folded
 
 
@@ -3307,23 +3359,53 @@ def validate_entities() -> list[dict]:
     # in place (key extra_inverters.<index>.<option>), empty ones included.
     multi = len(ent["inverters"]) > 1
     inverter_of: dict[int, int] = {}  # spec index -> inverter index
+    # Which arrays hang on which inverter: array 1 on the master, an extra
+    # array on the inverter it names (the master when it names none).
+    names = [i["name"] for i in ent["inverters"]]
+    arrays_of: dict[int, list[str]] = {}
+    for position, array in enumerate(pv_arrays_report(opts)):
+        owner = str(
+            (opts.get("extra_pv_arrays") or [{}])[position - 1].get("inverter")
+            if position
+            else opts.get("panel_inverter")
+        ) or ""
+        arrays_of.setdefault(names.index(owner) if owner in names else 0, []).append(
+            f"{array['name']}: {_ru(array['kwp'])} кВтп, {array['tilt_deg']:.0f}°/{array['azimuth_deg']:.0f}°"
+        )
+
+    def arrays_row(index: int, name: str) -> tuple:
+        return (f"{name}: Панели", f"{name}: Panels", "; ".join(arrays_of.get(index, [])), "info", None)
+
     if multi:
+        # The master's arrays right after its sensors, before its zones.
+        zones_at = next((at for at, spec in enumerate(specs) if zone_source.get(spec[0])), len(specs))
+        specs.insert(zones_at, arrays_row(0, names[0]))
         for at, spec in enumerate(specs):
-            if spec[4] in settings_lists.INVERTER_ENTITY_KEYS or zone_source.get(spec[0]):
+            if spec[4] in settings_lists.INVERTER_ENTITY_KEYS or zone_source.get(spec[0]) or spec[3] == "info":
                 inverter_of[at] = 0
     extra_labels = [
         *((ENTITY_CHECK_LABELS[f], ENTITY_CHECK_LABELS_EN[f], MEAN_SENSOR_FIELDS[f][0]) for f in SUMMED_FIELDS),
         ("SOC батареи", "Battery SOC", "entity_battery_soc"),
         ("Счётчик экспорта", "Export counter", "entity_export_counter"),
     ]
+    template_labels = [
+        ("Шаблон SOC зон", "Zone SOC template", "tou_soc_entity_template"),
+        ("Шаблон времени зон", "Zone time template", "tou_time_entity_template"),
+        ("Шаблон флага заряда из сети", "Grid-charge flag template", "tou_grid_charge_entity_template"),
+    ]
     for index, (inverter, extra) in enumerate(
         zip(ent["inverters"][1:], opts.get("extra_inverters") or []), start=1
     ):
         name = inverter["name"]
         first = len(specs)
+        specs.append((f"{name}: Название", f"{name}: Name", name, "text", f"extra_inverters.{index - 1}.name"))
         for label, label_en, option in extra_labels:
             entity = str(extra.get(option) or "")
             specs.append((f"{name}: {label}", f"{name}: {label_en}", entity, "number", f"extra_inverters.{index - 1}.{option}"))
+        specs.append(arrays_row(index, name))
+        for label, label_en, option in template_labels:
+            text = str(extra.get(option) or "")
+            specs.append((f"{name}: {label}", f"{name}: {label_en}", text, "text", f"extra_inverters.{index - 1}.{option}"))
         for n in range(len(inverter["tou_soc"])):
             specs.append((f"{name}: Зона {n + 1}: SOC", f"{name}: Zone {n + 1}: SOC", inverter["tou_soc"][n], "number", None))
             specs.append((f"{name}: Зона {n + 1}: время старта", f"{name}: Zone {n + 1}: start time", inverter["tou_time"][n], "time", None))
@@ -3349,6 +3431,7 @@ def validate_entities() -> list[dict]:
             "key": key,
             "hint": options_meta.entity_hint(option) if key else None,
             "hint_en": options_meta.entity_hint(option, "en") if key else None,
+            **({"plain": True} if kind in ("text", "info") else {}),
             "source": sources.get(key or zone_source.get(label, "")),
             **options_meta.entity_group(key or zone_source.get(label, "")),
         }
@@ -3362,7 +3445,17 @@ def validate_entities() -> list[dict]:
                 group_order=inverter_of[at] - len(ent["inverters"]),
                 short=label.removeprefix(prefix),
                 short_en=label_en.removeprefix(prefix),
+                inverter_index=inverter_of[at],
             )
+        if kind in ("text", "info"):
+            # A name, a template or a note: nothing to read from Home Assistant.
+            if kind == "text" and option in options_meta.OPTION_META:
+                meta = options_meta.OPTION_META[option]
+                row.update(hint=meta.get("hint"), hint_en=meta.get("hint_en") or meta.get("hint"))
+            row["status"] = "ok" if entity else "skipped"
+            row["state"] = "" if entity else None
+            results.append(row)
+            continue
         if not entity:
             row["status"] = "missing" if key in discovery.REQUIRED_KEYS else "skipped"
             results.append(row)
@@ -3772,12 +3865,17 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
     # Snow cuts the PV forecast (all quantiles) by the share of the array
     # it covers in each hour (snow.py).
     pv_p50_before_snow = list(pv_p50)
+    # The depth of the snow is unknown, so the band opens: nothing in the
+    # pessimistic scenario, no snow at all in the optimistic one.
     snow_left = snow.factor(snow_state, starts_plan)
     snow_applied = stage_on("snow")
     pv_stage(
         "snow",
         snow_applied,
-        tuple(np.asarray(v, dtype=float) * snow_left for v in (pv_p10, pv_p50, pv_p90)),
+        tuple(
+            np.asarray(v, dtype=float) * snow.factor(snow_state, starts_plan, q)
+            for q, v in (("p10", pv_p10), ("p50", pv_p50), ("p90", pv_p90))
+        ),
     )
     if not snow_applied:
         snow_left = np.ones(len(starts_plan))
@@ -4322,9 +4420,12 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             "пока она не покажет, что панели очистились"
         )
     elif snow_applied and snow_loss_pct > 0:
+        depth_cm = float((snow_state or {}).get("depth_cm") or 0.0)
+        layer = f" (слой ≈{_ru(depth_cm)} см)" if 0.0 < depth_cm < snow.OPAQUE_CM else ""
         snow_line = (
-            f"• Снег на панелях: прогноз солнца на 24 ч снижен на {snow_loss_pct}% "
-            "(по погоде и наклону панелей); вернётся раньше, если выработка покажет, что они чистые"
+            f"• Снег на панелях{layer}: ожидаемый прогноз солнца на 24 ч снижен на {snow_loss_pct}% "
+            "по погоде и наклону панелей. Пессимистичный сценарий — без солнца, пока снег не сойдёт, "
+            "оптимистичный — как без снега; выработка уточнит раньше"
         )
     elif (snow_state or {}).get("unmeasured"):
         snow_line = (

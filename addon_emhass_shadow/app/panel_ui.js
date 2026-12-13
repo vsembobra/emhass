@@ -35,7 +35,8 @@ const PANEL_I18N = {
     weather_archived:'Погода взята из архива; прогноз может быть менее актуальным.',
     weather_none:'Данных погоды нет (ни из интернета, ни из архива): солнце в плане принято нулевым.',
     snow_closed:'Прогноз солнца обнулён: панели почти ничего не дают, на них лежит снег. Вернётся сам, когда выработка покажет, что панели чистые.',
-    snow_reduced:'Прогноз солнца на 24 часа снижен на {p}%: на панелях может лежать снег. Сколько его осталось, считается по погоде и наклону панелей; прогноз вернётся раньше, если выработка покажет, что панели чистые.',
+    snow_reduced:'Ожидаемый прогноз солнца на 24 часа снижен на {p}%: на панелях может лежать снег{d}. Толщина слоя неизвестна, поэтому сценарии разведены: «пасмурно» — без солнца, пока снег не сойдёт, «ясно» — как без снега. Сход считается по погоде и наклону панелей; выработка уточнит раньше.',
+    snow_layer:' (слой ≈{v} см)',
     snow_since:' Снег шёл {t}; светлых часов с тех пор: {n}.', snow_best:' Лучший час дал {v} кВт — этого мало для подтверждения.',
     snow_unmeasured:'Шёл снег, но выработка панелей не измеряется — проверить, чисты ли они, нечем. Прогноз солнца оставлен как есть; проверьте датчики мощности солнца у каждого инвертора.',
     reason_series:'Резерв на серию недавних отключений', reason_baseline:'Постоянный запас автономии', reason_minimum:'Сохраняем минимальный SOC',
@@ -136,7 +137,8 @@ const PANEL_I18N = {
     weather_archived:'Weather comes from an archive; the forecast may be less current.',
     weather_none:'No weather data (neither online nor archived): the plan assumes no sun.',
     snow_closed:'The solar forecast is set to zero: the panels produce next to nothing, they are under snow. It returns by itself once production shows clear panels.',
-    snow_reduced:'The 24-hour solar forecast is cut by {p}%: the panels may be under snow. How much is left follows the weather and the panel tilt; the forecast returns sooner if production shows clear panels.',
+    snow_reduced:'The expected 24-hour solar forecast is cut by {p}%: the panels may be under snow{d}. Its depth is unknown, so the scenarios part ways: overcast has no sun until the snow is gone, clear has no snow at all. The shedding follows the weather and the panel tilt; production settles it sooner.',
+    snow_layer:' (a layer of ≈{v} cm)',
     snow_since:' Snow fell {t}; daylight hours since then: {n}.', snow_best:' The best hour gave {v} kW, too little to confirm.',
     snow_unmeasured:'Snow fell, but panel production is not measured, so clear panels cannot be confirmed. The solar forecast is left as it is; check the PV power sensor of every inverter.',
     reason_series:'Reserve for a recent series of outages', reason_baseline:'Standing autonomy reserve', reason_minimum:'Keeping minimum SOC',
@@ -213,10 +215,12 @@ function showPanelError() {
 }
 let chartDay = 0, chartDayRange = [0, 1];  // the day chart: 0 today, 1 tomorrow, <0 past
 let lastSetup = {checks: [], groups: []};
+// An inverter block being added in the entities card, not saved yet.
+let pendingInverter = false;
 let setupError = false;
 const basicSettings = new Set(['open_meteo_model','latitude','longitude','time_zone',
   'panel_kwp','panel_tilt_deg','panel_azimuth_deg',
-  'inverter_topology','extra_inverters','extra_pv_arrays','capacity_kwh','min_soc_pct','max_soc_pct',
+  'inverter_topology','panel_inverter','extra_pv_arrays','capacity_kwh','min_soc_pct','max_soc_pct',
   'max_charge_kw','max_discharge_kw','apply_mode','tariff_enabled','tariff_normal_price',
   'tariff_cheap_price','tariff_cheap_windows','priority_mode','reserve_cold_start_hours',
   'outage_memory_days','deferrable_loads','notifications']);
@@ -264,7 +268,8 @@ function renderOverview() {
   // Reports older than the coverage model carry no loss_pct: a cover was a full closure.
   const snowFull = snowState.held || (snowState.covered && snowState.loss_pct == null);
   if (snowState.applied !== false && (snowFull || snowState.loss_pct > 0)) alerts.push(
-    (snowFull ? t('snow_closed') : t('snow_reduced',{p:snowState.loss_pct}))
+    (snowFull ? t('snow_closed') : t('snow_reduced',{p:snowState.loss_pct,
+      d:snowState.depth_cm > 0 && snowState.depth_cm < 90 ? t('snow_layer',{v:displayNumber(snowState.depth_cm,1)}) : ''}))
     + (snowState.last_snowfall_utc && snowState.daylight_hours != null ? t('snow_since',{t:reportTime(snowState.last_snowfall_utc), n:snowState.daylight_hours}) : '')
     + (snowState.best_kw != null ? t('snow_best',{v:displayNumber(snowState.best_kw,2)}) : ''));
   else if (snowState.unmeasured) alerts.push(t('snow_unmeasured'));
@@ -552,6 +557,7 @@ function filterSettings() {
 }
 function cancelSettings() {
   document.querySelectorAll('.optinput.changed,.entinput.changed').forEach(el=>el.classList.remove('changed'));
+  pendingInverter = false;
   renderEntities(lastSetup.checks); renderOptions(lastSetup.groups); updateSavebar();
 }
 // Field checks run on the server (the same rules as the save) while typing:
@@ -618,6 +624,7 @@ async function saveSettings() {
         el.dataset.original = current; el.classList.remove('changed');
       }
     });
+    pendingInverter = false;
     await loadSetup(); await load();
   } catch (e) { alert(t('save_failed')+e.message); }
   finally { savingSettings = false; button.disabled = cancel.disabled = false; button.textContent=t('btn_save'); onEntityInput(); onOptionInput(); }

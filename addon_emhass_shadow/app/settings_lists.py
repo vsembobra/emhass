@@ -159,10 +159,14 @@ def extra_pv_arrays(value, lang: str = "ru") -> list[dict]:
         error = f"{label}, {index}: "
         if (
             not isinstance(row, dict)
-            or set(row) != {"name", "kwp", "tilt_deg", "azimuth_deg"}
+            or set(row) - {"inverter"} != {"name", "kwp", "tilt_deg", "azimuth_deg"}
+            or not isinstance(row.get("inverter", ""), str)
         ):
             raise ValueError(error + ("invalid fields" if lang == "en" else "некорректные поля"))
         item = {"name": _name(row, error, lang)}
+        # The inverter the array is wired to (its name); none: the main one.
+        if row.get("inverter", "").strip():
+            item["inverter"] = row["inverter"].strip()
         for key, low, high in (("kwp", 0.1, 100.0), ("tilt_deg", 0.0, 90.0), ("azimuth_deg", 0.0, 360.0)):
             try:
                 if isinstance(row[key], bool):
@@ -195,6 +199,15 @@ def check_topology(opts: dict, lang: str = "ru") -> None:
             if ru
             else "Parallel and independent topologies need at least one extra inverter"
         )
+    known = {str(opts.get("inverter_name", MASTER_INVERTER_NAME)), *(str(e.get("name") or "") for e in extras)}
+    main = {"name": MASTER_ARRAY_NAME, "inverter": str(opts.get("panel_inverter") or "").strip()}
+    for array in (main, *arrays):
+        if array.get("inverter") and array["inverter"] not in known:
+            raise ValueError(
+                f"Поле «{array.get('name')}»: инвертора «{array['inverter']}» нет"
+                if ru
+                else f"Array «{array.get('name')}»: there is no inverter «{array['inverter']}»"
+            )
     for extra in extras:
         # An inverter with no power sensor adds nothing to the sums but
         # changes the set, and a changed set rebuilds the history.

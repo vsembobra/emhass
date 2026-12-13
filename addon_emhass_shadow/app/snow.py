@@ -17,6 +17,14 @@ forecast of every hour is cut by that share, per array for a site with
 several tilts. Irradiance is the horizontal one, a little less than a tilted
 plane receives in winter: the snow leaves slightly later than in the model.
 
+How deep the snow is cannot be known, so the three scenarios part ways.
+The expected one (P50) lets light through the covered share by the depth of
+the layer, the snowfall summed since it covered the array: exp(-depth / 1 cm),
+an estimate of ours (about a third through 1 cm, 5 % through 3 cm, nothing to
+speak of from 5 cm on). The pessimistic one (P10) takes the covered array to
+give nothing for as long as any snow is left on it. The optimistic one (P90)
+is the forecast without snow: it never fell, or it was thin and went at once.
+
 Measured production overrules the model. A daylight hour after the snowfall
 that produces at least half of the snow-free forecast for it, and at least
 0.3 kW, proves the panels clear at once; an hour that should have given
@@ -41,6 +49,8 @@ SNOWFALL_MIN_CM = 1.0  # Open-Meteo snowfall, cm over the preceding hour: covers
 SNOW_DEPTH_MIN_M = 0.01  # Open-Meteo snow_depth, metres
 CONFIRM_SHARE = 0.5  # of the snow-free forecast for the hour
 CONFIRM_MIN_KW = 0.3
+LIGHT_DEPTH_CM = 1.0  # e-folding depth of the light getting through fresh snow
+OPAQUE_CM = 99.0  # a layer of unknown depth: nothing gets through
 HELD_MIN_KW = 0.6  # the snow-free forecast an hour needs to prove a cover
 HELD_SHARE = 0.1  # ... by producing less than this share of it
 DAYLIGHT_DEG = 10.0
@@ -122,12 +132,13 @@ def _held(audit, log, after, before) -> bool:
     return False
 
 
-def _coverage(weather, start, initial: float, arrays) -> pd.Series:
+def _coverage(weather, start, initial: float, arrays) -> tuple[pd.Series, pd.Series]:
     """Share of the array under snow per hour (indexed by the hour's start),
     from ``start`` to the end of the weather, kWp-weighted over ``arrays``
-    [(tilt_deg, kwp)]. Empty without snow data."""
+    [(tilt_deg, kwp)], and the snowfall of those hours (cm). Empty without
+    snow data."""
     if weather is None or "snowfall" not in weather or "snow_depth" not in weather:
-        return pd.Series(dtype=float)
+        return pd.Series(dtype=float), pd.Series(dtype=float)
     index = pd.DatetimeIndex(weather.index).tz_convert(UTC)
 
     def column(name):
@@ -139,7 +150,7 @@ def _coverage(weather, start, initial: float, arrays) -> pd.Series:
     starts = index[:-1][(index[1:] - index[:-1]) == HOUR]
     starts = starts[starts >= start]
     if not len(starts):
-        return pd.Series(dtype=float)
+        return pd.Series(dtype=float), pd.Series(dtype=float)
     ends = starts + HOUR
     fall = pd.Series(column("snowfall").reindex(ends).fillna(0.0).to_numpy(), index=starts)
     depth_cm = pd.Series(column("snow_depth").reindex(ends).to_numpy() * 100.0, index=starts)
@@ -162,7 +173,17 @@ def _coverage(weather, start, initial: float, arrays) -> pd.Series:
         * (kwp / total)
         for tilt, kwp in arrays
     )
-    return cover.clip(0.0, 1.0)
+    return cover.clip(0.0, 1.0), fall
+
+
+def _depth(cover: pd.Series, fall: pd.Series, initial: float) -> pd.Series:
+    """Depth of the layer on the covered share (cm): the snowfall summed while
+    any of it is left, nothing once the array is clear."""
+    depth, values = initial, []
+    for at in cover.index:
+        depth = 0.0 if cover[at] <= 0.0 else depth + float(fall.get(at, 0.0))
+        values.append(depth)
+    return pd.Series(values, index=cover.index)
 
 
 def _evidence(audit, after, before) -> dict:
@@ -192,7 +213,8 @@ def update(
     ``future_snowfall_utc``: the first snowfall hour from the current one on;
     ``unmeasured``: PV has not been measured since the snowfall, so the
     closure is not applied (see UNMEASURED_HOURS); ``held``: production
-    proves the panels still covered; ``cleared_utc``: the hour the model had
+    proves the panels still covered; ``depth_cm`` / ``plan_depth_cm``: the
+    depth of the layer on the covered share; ``cleared_utc``: the hour the model had
     the snow gone; ``plan_from_utc`` / ``plan_coverage``: the share of the
     array under snow per hour from the current one on (absent: none);
     ``coverage_utc`` / ``coverage``: that share at the current hour, where
@@ -216,24 +238,32 @@ def update(
     first = pd.DatetimeIndex(weather.index).tz_convert(UTC).min() if weather is not None and len(weather) else hour
     if anchor is not None and first <= anchor <= hour:
         begin, initial = anchor, float(state.get("coverage") or 0.0)
+        # A state saved before the depth was tracked: take the layer for opaque.
+        deep = float(state.get("depth_cm", OPAQUE_CM)) if initial > 0.0 else 0.0
     else:
         begin, initial = min(first, hour), 1.0 if open_event else 0.0
+        # Snow from before this weather begins: its depth is unknown.
+        deep = OPAQUE_CM if open_event and last < begin else 0.0
     if confirmed is not None and confirmed + HOUR > begin:
-        begin, initial = min(confirmed + HOUR, hour), 0.0  # proven clear
+        begin, initial, deep = min(confirmed + HOUR, hour), 0.0, 0.0  # proven clear
     if unmeasured:
-        begin, initial = hour, 0.0  # nothing to judge the past on
-    cover = _coverage(weather, begin, initial, arrays)
+        begin, initial, deep = hour, 0.0, 0.0  # nothing to judge the past on
+    cover, fall = _coverage(weather, begin, initial, arrays)
     if weather is None or "snowfall" not in weather or "snow_depth" not in weather:
         # No snow data in this weather: an open event stays closed until proven.
         cover = pd.Series(1.0 if open_event and not unmeasured else 0.0, index=[hour])
+        fall, deep = pd.Series(0.0, index=[hour]), OPAQUE_CM
+    depth = _depth(cover, fall, deep)
     if held:
         cover[cover.index >= hour] = 1.0
+        depth[depth.index >= hour] = OPAQUE_CM
     cleared = None
     if open_event and not held and not unmeasured:
         gone = cover[(cover.index > last) & (cover.index <= hour) & (cover <= 0.0)]
         cleared = gone.index.min() if len(gone) else None
     ahead = cover[cover.index >= hour]
     current = float(ahead.iloc[0]) if len(ahead) else 0.0
+    deep_ahead = depth[depth.index >= hour]
     result = {
         "last_snowfall_utc": last.isoformat() if last is not None else None,
         "confirmed_utc": confirmed.isoformat() if confirmed is not None else None,
@@ -243,11 +273,13 @@ def update(
         "cleared_utc": cleared.isoformat() if cleared is not None else None,
         "coverage_utc": hour.isoformat(),
         "coverage": round(current, 3),
+        "depth_cm": round(float(deep_ahead.iloc[0]), 2) if len(deep_ahead) else 0.0,
         **(_evidence(audit, last + HOUR, hour) if open_event else {}),
     }
     if (ahead > 0.0).any():
         result["plan_from_utc"] = hour.isoformat()
         result["plan_coverage"] = [round(float(v), 3) for v in ahead]
+        result["plan_depth_cm"] = [round(float(v), 2) for v in deep_ahead]
     return result
 
 
@@ -262,10 +294,13 @@ def covered(state: dict | None) -> bool:
     )
 
 
-def factor(state: dict | None, starts: pd.DatetimeIndex) -> np.ndarray:
-    """What is left of the PV forecast per plan hour: 1 - the share under snow.
+def factor(state: dict | None, starts: pd.DatetimeIndex, quantile: str = "p50") -> np.ndarray:
+    """What is left of the PV forecast per plan hour in one scenario.
 
-    Hours beyond the stored ones keep the last share.
+    "p50": the clear share plus the light through the layer on the covered
+    one; "p10": nothing while any snow is left on the array; "p90": no snow
+    at all, unless production proved the cover. Hours beyond the stored ones
+    keep the last value.
     """
     starts = pd.DatetimeIndex(starts).tz_convert(UTC)
     state = state or {}
@@ -274,12 +309,21 @@ def factor(state: dict | None, starts: pd.DatetimeIndex) -> np.ndarray:
     if not shares or begin is None:
         return np.ones(len(starts))
     at = np.clip(((starts - begin) / HOUR).astype(int), 0, len(shares) - 1)
-    left = 1.0 - np.asarray(shares, dtype=float)[at]
+    share = np.asarray(shares, dtype=float)[at]
+    depths = state.get("plan_depth_cm") or [OPAQUE_CM] * len(shares)  # a state without depths
+    through = np.exp(-np.asarray(depths, dtype=float)[np.clip(at, 0, len(depths) - 1)] / LIGHT_DEPTH_CM)
+    through = np.where(through < 0.01, 0.0, through)  # nothing to speak of
+    if quantile == "p10":
+        left = np.where(share > 0.0, 0.0, 1.0)
+    elif quantile == "p90":
+        left = np.zeros(len(starts)) if state.get("held") else np.ones(len(starts))
+    else:
+        left = 1.0 - share * (1.0 - through)
     return np.where(starts < begin, 1.0, np.clip(left, 0.0, 1.0))
 
 
 def closed_mask(state: dict | None, starts: pd.DatetimeIndex) -> np.ndarray:
-    """Plan hours whose PV forecast is closed to zero."""
+    """Plan hours whose expected (P50) PV forecast is closed to zero."""
     return factor(state, starts) <= 0.0
 
 

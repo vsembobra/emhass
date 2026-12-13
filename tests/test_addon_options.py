@@ -157,7 +157,10 @@ def test_options_view_covers_groups_and_values():
     groups = options_meta.options_view(opts)
     keys = [item["key"] for group in groups for item in group["items"]]
     # Every non-entity metadata key is offered to the panel exactly once.
-    expected = [k for k, m in options_meta.OPTION_META.items() if not m.get("entity")]
+    # (Extra inverters are managed in the entities card, each in its own block.)
+    expected = [
+        k for k, m in options_meta.OPTION_META.items() if not m.get("entity") and k != "extra_inverters"
+    ]
     assert sorted(keys) == sorted(expected)
     assert len(keys) == len(set(keys))
     item = next(i for g in groups for i in g["items"] if i["key"] == "capacity_kwh")

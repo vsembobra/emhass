@@ -77,6 +77,7 @@
     background: rgba(57,135,229,.14); background-clip: padding-box; box-shadow: inset 0 2px 0 var(--accent);
     border-top: 18px solid transparent; }
   .entitygroup.inverter:first-child th { border-top-width: 0; }
+  .inverter-remove { float: right; padding: 2px 10px; font-size: 12px; font-weight: 400; }
   .optinput[data-type="loads"] { max-width: none; background: transparent; border: 0; padding: 0; }
   .optinput[data-type="loads"].changed { outline: 1px solid var(--warn); outline-offset: 5px; }
   .optinput[data-type="inverters"], .optinput[data-type="arrays"] { max-width: none; background: transparent; border: 0; padding: 0; }
@@ -328,6 +329,7 @@
   </summary>
   <div style="margin:10px 0">
     <button id="discover" class="secondary" onclick="searchEntities()" data-i18n="btn_discover">Автоматический поиск</button>
+    <button id="inverter-add" class="secondary" onclick="addInverter()" data-i18n="inv_add">Добавить инвертор</button>
     <span class="muted" data-i18n="discovery_note">Поиск только по кнопке. Выберите один или несколько инверторов на одной батарее и проверьте значения перед сохранением.</span>
     <div id="discovery-status" class="sub" role="status"></div>
     <div id="discovery-preview" hidden>
@@ -397,6 +399,8 @@ const I18N = {
     load_window: "Допустимое время", load_add: "Добавить прибор", load_remove: "Удалить",
     inv_add: "Добавить инвертор", inv_remove: "Удалить инвертор", arr_add: "Добавить поле", arr_remove: "Удалить поле",
     inv_name: "Название", arr_name: "Название", arr_kwp: "Мощность, кВтп", arr_tilt: "Наклон, °", arr_azimuth: "Азимут, °",
+    arr_inverter: "Инвертор", inv_new: "Новый инвертор", inv_remove_confirm: "Удалить «{name}» из настроек? История измерений будет пересобрана под новый состав инверторов.",
+    inv_new_note: "Заполните хотя бы один датчик мощности и нажмите «Сохранить».", inv_unsaved: "Сначала сохраните или отмените несохранённые изменения.",
     inv_tou_soc: "Шаблон SOC зоны", inv_tou_time: "Шаблон времени зоны", inv_tou_grid: "Шаблон заряда из сети",
     fld_entity_load_power: "Нагрузка", fld_entity_critical_load_power: "Критичная нагрузка", fld_entity_pv_power: "PV",
     fld_entity_battery_power: "Батарея", fld_entity_grid_power: "Сеть", fld_entity_export_counter: "Счётчик экспорта",
@@ -607,6 +611,8 @@ const I18N = {
     load_window: "Allowed time", load_add: "Add appliance", load_remove: "Remove",
     inv_add: "Add inverter", inv_remove: "Remove inverter", arr_add: "Add array", arr_remove: "Remove array",
     inv_name: "Name", arr_name: "Name", arr_kwp: "Power, kWp", arr_tilt: "Tilt, °", arr_azimuth: "Azimuth, °",
+    arr_inverter: "Inverter", inv_new: "New inverter", inv_remove_confirm: "Remove «{name}» from the settings? The measurement history is rebuilt for the new inverter set.",
+    inv_new_note: "Fill in at least one power sensor and press Save.", inv_unsaved: "Save or cancel the unsaved changes first.",
     inv_tou_soc: "Zone SOC template", inv_tou_time: "Zone time template", inv_tou_grid: "Grid-charge template",
     fld_entity_load_power: "Load", fld_entity_critical_load_power: "Critical load", fld_entity_pv_power: "PV",
     fld_entity_battery_power: "Battery", fld_entity_grid_power: "Grid", fld_entity_export_counter: "Export counter",
@@ -1220,25 +1226,32 @@ function renderEntities(checks) {
   const rows = checks.slice().sort((a, b) => (a.group_order ?? 99) - (b.group_order ?? 99)
     || (a.short || b.short ? 0 : (order[a.status] ?? 3) - (order[b.status] ?? 3)));
   let previousGroup = null;
-  document.getElementById("ents").innerHTML = rows.map(c => {
+  const html = rows.map(c => {
     const group = pick(c, "group") || t("entities_other");
+    // An extra inverter is removed from its own heading.
+    const remove = c.inverter_index > 0 ? " <button type='button' class='secondary inverter-remove' onclick='removeInverter(" +
+      (c.inverter_index - 1) + ", this)' data-name='" + esc(group) + "'>" + esc(t("inv_remove")) + "</button>" : "";
     const heading = group === previousGroup ? "" :
-      "<tr class='entitygroup" + (c.short ? " inverter" : "") + "'><th colspan='4'>" + esc(group) + "</th></tr>";
+      "<tr class='entitygroup" + (c.short ? " inverter" : "") + "'><th colspan='4'>" + esc(group) + remove + "</th></tr>";
     previousGroup = group;
     const [text, color] = label[c.status] || [c.status, "var(--muted)"];
     const entityCell = c.key
-      ? "<input class='entinput' list='entity-ids' aria-label='" + esc(pick(c, "label")) + "' data-key='" + c.key + "' data-original='" +
+      ? "<input class='entinput'" + (c.plain ? "" : " list='entity-ids'") + " aria-label='" + esc(pick(c, "label")) + "' data-key='" + c.key + "' data-original='" +
         esc(c.entity || "") + "' value='" + esc(c.entity || "") + "' oninput='onEntityInput()' " +
-        "placeholder='" + esc(t("ent_placeholder")) + "'>"
-      : "<span class='muted'>" + (c.entity || "—") + "</span>";
+        "placeholder='" + esc(c.plain ? "" : t("ent_placeholder")) + "'>"
+      : "<span class='muted'>" + (esc(c.entity) || "—") + "</span>";
     const entityWithSource = entityCell + autoTag(c.source);
     const hint = pick(c, "hint");
     const labelCell = esc(pick(c, "short") || pick(c, "label")) +
       (hint ? "<details class='opthint ent setting-help'><summary>" + esc(t("setting_help")) + "</summary><div>" + esc(hint) + "</div></details>" : "");
     const search = [pick(c, "label"), c.key, c.entity, hint, group].join(" ").toLocaleLowerCase();
-    return heading + "<tr data-search='" + esc(search) + "'><td>" + labelCell + "</td><td>" + entityWithSource + "</td><td>" +
-      (c.state == null ? "—" : esc(c.state)) + "</td><td style='color:" + color + "'>" + text + "</td></tr>";
-  }).join("");
+    return [c.short ? 0 : 1, heading + "<tr data-search='" + esc(search) + "'><td>" + labelCell + "</td><td>" + entityWithSource + "</td><td>" +
+      (c.state == null || c.state === "" ? "—" : esc(c.state)) + "</td><td style='color:" + color + "'>" + (c.plain && c.status === "ok" ? "" : text) + "</td></tr>"];
+  });
+  // Inverter blocks first, then the block being added, then the site-wide groups.
+  document.getElementById("ents").innerHTML = html.filter(h => h[0] === 0).map(h => h[1]).join("") +
+    (pendingInverter ? newInverterBlock(inverterNames(checks).length) : "") +
+    html.filter(h => h[0] === 1).map(h => h[1]).join("");
   restoreEdits(pending, ".entinput");
   onEntityInput(); filterSettings();
 }
@@ -1294,9 +1307,56 @@ const INVERTER_FIELDS = [
 const ARRAY_FIELDS = [
   ["name", "arr_name", "text"], ["kwp", "arr_kwp", "number", "min='0.1' step='any'"],
   ["tilt_deg", "arr_tilt", "number", "min='0' max='90' step='any'"], ["azimuth_deg", "arr_azimuth", "number", "min='0' max='360' step='any'"],
+  ["inverter", "arr_inverter", "inverter"],
 ];
+
+// Inverter names in order (the main one first); one name: a single inverter.
+function inverterNames(checks = lastSetup.checks) {
+  const names = [];
+  for (const c of checks || []) if (c.inverter_index != null) names[c.inverter_index] = c.group;
+  return names.filter(Boolean).length ? names.filter(Boolean) : ["Инвертор 1"];
+}
+// With several inverters every array names its inverter: none stored means the main one.
+function arrayInverter(value) {
+  const names = inverterNames();
+  return names.length < 2 ? String(value ?? "").trim() : names.includes(value) ? value : names[0];
+}
+function inverterSelect(attrs, value) {
+  return "<select " + attrs + " onchange='onOptionInput()'>" + inverterNames().map(name =>
+    "<option value='" + esc(name) + "'" + (name === arrayInverter(value) ? " selected" : "") + ">" + esc(name) + "</option>").join("") + "</select>";
+}
+
+// The block of an inverter that is being added: saved with the other edits
+// (the server adds the inverter at the index right after the last one).
+function newInverterBlock(count) {
+  const index = Math.max(0, count - 1);
+  const name = (LANG === "en" ? "Inverter " : "Инвертор ") + (index + 2);
+  return "<tr class='entitygroup inverter'><th colspan='4'>" + esc(t("inv_new")) + " <span class='muted'>" + esc(t("inv_new_note")) + "</span></th></tr>" +
+    INVERTER_FIELDS.map(([key, labelKey]) => "<tr data-search='" + esc((t(labelKey) + " " + key).toLocaleLowerCase()) + "'><td>" + esc(t(labelKey)) +
+      "</td><td><input class='entinput'" + (key.startsWith("entity_") ? " list='entity-ids'" : "") + " aria-label='" + esc(t(labelKey)) +
+      "' data-key='extra_inverters." + index + "." + key + "' data-original='' value='" + (key === "name" ? esc(name) : "") +
+      "' oninput='onEntityInput()'></td><td>—</td><td></td></tr>").join("");
+}
+function addInverter() {
+  if (pendingInverter) return;
+  pendingInverter = true;
+  document.getElementById("entscard").open = true;
+  renderEntities(lastSetup.checks);
+  document.querySelector("#ents [data-key$='.entity_load_power'][data-original='']")?.scrollIntoView({block: "center"});
+}
+async function removeInverter(index, button) {
+  if (document.querySelector(".optinput.changed,.entinput.changed")) { alert(t("inv_unsaved")); return; }
+  if (!confirm(t("inv_remove_confirm", {name: button.dataset.name}))) return;
+  try {
+    const response = await fetch("api/config", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({options: {["extra_inverters." + index]: null}, lang: LANG})});
+    const result = await response.json();
+    if (!response.ok || result.error) throw new Error(result.error || response.status);
+    await loadSetup(); await load();
+  } catch (e) { alert(t("save_failed") + e.message); }
+}
+
 const LIST_KINDS = {
-  inverters: {fields: INVERTER_FIELDS, add: "inv_add", remove: "inv_remove", blank: {}},
   arrays: {fields: ARRAY_FIELDS, add: "arr_add", remove: "arr_remove", blank: {kwp: 1, tilt_deg: 30, azimuth_deg: 180}},
 };
 
@@ -1304,7 +1364,8 @@ function normalizedListItem(kind, item) {
   const result = {};
   for (const [key, , type] of LIST_KINDS[kind].fields) {
     const raw = item[key];
-    result[key] = type === "number" ? (raw === "" || raw == null ? "" : Number(raw)) : String(raw ?? "").trim();
+    result[key] = type === "number" ? (raw === "" || raw == null ? "" : Number(raw))
+      : type === "inverter" ? arrayInverter(raw) : String(raw ?? "").trim();
   }
   return result;
 }
@@ -1312,6 +1373,10 @@ function normalizedListItem(kind, item) {
 function listRow(kind, item) {
   const spec = LIST_KINDS[kind];
   return "<div class='listrow'>" + spec.fields.map(([key, label, type, extra]) =>
+    // The inverter of an array matters (and shows) only with several inverters.
+    type === "inverter" ? (inverterNames().length < 2
+      ? "<input type='hidden' class='loadinput' data-field='" + key + "' value='" + esc(item[key] ?? "") + "'>"
+      : "<label><span>" + esc(t(label)) + "</span>" + inverterSelect("class='loadinput' data-field='" + key + "'", item[key]) + "</label>") :
     "<label><span>" + esc(t(label)) + "</span><input class='loadinput' data-field='" + key + "' type='" + type + "' value='" +
     esc(item[key] ?? "") + "' " + (extra || "") + " oninput='onOptionInput()'></label>").join("") +
     "<button type='button' class='secondary' onclick='removeListRow(this)'>" + esc(t(spec.remove)) + "</button></div>";
@@ -1360,7 +1425,10 @@ function renderOptions(groups) {
     g.items.map(item => {
       let input;
       const attrs = "id='opt-" + item.key + "' class='optinput' data-key='" + item.key + "' data-type='" + item.type + "'";
-      if (item.type === "loads") {
+      if (item.key === "panel_inverter") {
+        if (inverterNames().length < 2) return "";  // one inverter: nothing to choose
+        input = inverterSelect(attrs + " data-original='" + esc(arrayInverter(item.value)) + "'", item.value);
+      } else if (item.type === "loads") {
         const loads = (item.value || []).map(normalizedLoad);
         input = "<div " + attrs + " role='group' aria-labelledby='label-opt-" + item.key + "' data-original='" + esc(JSON.stringify(loads)) + "'>" +
           "<div id='flexible-load-rows'>" + loads.map(flexibleLoadRow).join("") + "</div>" +

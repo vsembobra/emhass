@@ -23,7 +23,9 @@ def test_all_schema_settings_are_editable_on_an_unconfigured_panel(monkeypatch):
     groups = options_meta.options_view(options_meta.DEFAULTS)
     keys = [i["key"] for g in groups for i in g["items"]]
     keys += [c["key"] for c in pipeline.validate_entities() if c["key"]]
-    assert set(keys) == set(config["schema"])
+    # The extra inverters are added and edited in the entities card, block by
+    # block (keys extra_inverters.<index>.<field>), not as one settings item.
+    assert set(keys) | {"extra_inverters"} == set(config["schema"])
     assert all(count == 1 for count in Counter(keys).values())
 
 

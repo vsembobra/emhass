@@ -33,6 +33,7 @@ DEFAULTS = {
     "solcast_daily_calls": 4,
     "panel_tilt_deg": 26.0,
     "panel_azimuth_deg": 195.0,
+    "panel_inverter": "",
     "min_soc_pct": 10.0,
     "max_soc_pct": 100.0,
     "discharge_efficiency": 0.95,
@@ -276,6 +277,13 @@ OPTION_META = {
         "label_en": "Panel azimuth",
         "hint": "Куда смотрят панели: 180 = строго на юг, 90 = восток, 270 = запад. 15° западнее юга = 195. Проверка по часу пика: при 180° пик в солнечный полдень, а он по местным часам часто не в 12:00; пик раньше полудня — панели восточнее юга. После изменения модель солнца переобучается на новой ориентации.",
         "hint_en": "Facing direction: 180 = due south, 90 = east, 270 = west. 15 degrees west of south = 195. Check against the hour of peak output: at 180 it peaks at solar noon, which on local clocks is often not 12:00; a peak before solar noon means the panels face east of south. A change retrains the PV model on the new orientation.",
+    },
+    "panel_inverter": {
+        "type": "str",
+        "label": "Инвертор основного поля панелей",
+        "label_en": "Inverter of the main PV array",
+        "hint": "К какому инвертору подключено основное поле панелей (Поле 1). Показывается при двух и более инверторах; у дополнительных полей инвертор выбирается в их строке.",
+        "hint_en": "Which inverter the main PV array (Array 1) is wired to. Shown with two or more inverters; an extra array picks its inverter in its own row.",
     },
     # --- Plan ---------------------------------------------------------------
     "run_time": {
@@ -581,10 +589,12 @@ OPTION_GROUPS = [
         "latitude", "longitude", "time_zone",
     ]},
     {"title": "Солнечные панели", "title_en": "Solar panels", "keys": [
-        "panel_kwp", "panel_tilt_deg", "panel_azimuth_deg",
+        "panel_kwp", "panel_tilt_deg", "panel_azimuth_deg", "panel_inverter",
     ]},
+    # The extra inverters themselves are added, edited and removed in the
+    # entities card, each in its own block.
     {"title": "Инверторы и панели", "title_en": "Inverters and panels", "keys": [
-        "inverter_topology", "extra_inverters", "extra_pv_arrays",
+        "inverter_topology", "extra_pv_arrays",
     ]},
     {"title": "Батарея", "title_en": "Battery", "keys": [
         "capacity_kwh", "min_soc_pct", "max_soc_pct",
