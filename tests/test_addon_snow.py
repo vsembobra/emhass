@@ -219,3 +219,14 @@ def test_snow_without_any_pv_measurement_does_not_close_for_good():
     # Measured and producing nothing is real evidence of a covered array.
     state = snow.update({}, _weather({_h(-20): 1.0}), _audit({}), _log(), NOW)
     assert not state["unmeasured"] and snow.covered(state)
+
+
+def test_the_state_says_what_the_closure_was_judged_on():
+    """Snow in the evening: no daylight hour has passed yet, so nothing could
+    confirm; after a dull day the best measured hour is reported."""
+    night = snow.update({}, _weather({_h(-3): 1.0}), _audit({}, elevation=0.0), _log(), NOW)
+    assert snow.covered(night) and night["daylight_hours"] == 0 and night["best_kw"] is None
+    dull = snow.update({}, _weather({_h(-8): 1.0}), _audit({_h(-3): 0.2}), _log(), NOW)
+    assert snow.covered(dull) and dull["daylight_hours"] == 7 and dull["best_kw"] == 0.2
+    clear = snow.update({}, _weather({_h(-8): 1.0}), _audit({_h(-3): 1.5}), _log(), NOW)
+    assert not snow.covered(clear) and "best_kw" not in clear

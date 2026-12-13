@@ -35,6 +35,7 @@ const PANEL_I18N = {
     weather_archived:'Погода взята из архива; прогноз может быть менее актуальным.',
     weather_none:'Данных погоды нет (ни из интернета, ни из архива): солнце в плане принято нулевым.',
     snow_closed:'Прогноз солнца обнулён: на панелях может лежать снег. Вернётся сам, когда выработка покажет, что панели чистые.',
+    snow_since:' Снег шёл {t}; светлых часов с тех пор: {n}.', snow_best:' Лучший час дал {v} кВт — этого мало для подтверждения.',
     snow_unmeasured:'Шёл снег, но выработка панелей не измеряется — проверить, чисты ли они, нечем. Прогноз солнца оставлен как есть; проверьте датчики мощности солнца у каждого инвертора.',
     reason_series:'Резерв на серию недавних отключений', reason_baseline:'Постоянный запас автономии', reason_minimum:'Сохраняем минимальный SOC',
     decision_title:'Что запланировано', decision_floor:'Сохраняем нижнюю границу заряда {v}%.',
@@ -134,6 +135,7 @@ const PANEL_I18N = {
     weather_archived:'Weather comes from an archive; the forecast may be less current.',
     weather_none:'No weather data (neither online nor archived): the plan assumes no sun.',
     snow_closed:'The solar forecast is set to zero: the panels may be under snow. It returns by itself once production shows clear panels.',
+    snow_since:' Snow fell {t}; daylight hours since then: {n}.', snow_best:' The best hour gave {v} kW, too little to confirm.',
     snow_unmeasured:'Snow fell, but panel production is not measured, so clear panels cannot be confirmed. The solar forecast is left as it is; check the PV power sensor of every inverter.',
     reason_series:'Reserve for a recent series of outages', reason_baseline:'Standing autonomy reserve', reason_minimum:'Keeping minimum SOC',
     decision_title:'The plan', decision_floor:'Keep a lower charge boundary of {v}%.',
@@ -257,7 +259,9 @@ function renderOverview() {
   // weather_archive is the archived file used; none means there was no weather at all.
   if (lastReport?.data?.weather_stale) alerts.push(t(lastReport.data.weather_archive ? 'weather_archived' : 'weather_none'));
   const snowState = lastReport?.data?.snow || {};
-  if (snowState.covered && snowState.applied !== false) alerts.push(t('snow_closed'));
+  if (snowState.covered && snowState.applied !== false) alerts.push(t('snow_closed')
+    + (snowState.last_snowfall_utc && snowState.daylight_hours != null ? t('snow_since',{t:reportTime(snowState.last_snowfall_utc), n:snowState.daylight_hours}) : '')
+    + (snowState.best_kw != null ? t('snow_best',{v:displayNumber(snowState.best_kw,2)}) : ''));
   else if (snowState.unmeasured) alerts.push(t('snow_unmeasured'));
   document.getElementById('alerts').innerHTML = alerts.map(text=>`<div class='notice error'>${esc(text)}</div>`).join('');
   document.getElementById('empty-now').hidden = s.hasReport;

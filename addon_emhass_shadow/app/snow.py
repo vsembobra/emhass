@@ -90,6 +90,22 @@ def _unmeasured(audit, after, before) -> bool:
     return int(window.sum()) >= UNMEASURED_HOURS and not np.isfinite(pv[window]).any()
 
 
+def _evidence(audit, after, before) -> dict:
+    """What the closure was judged on: daylight hours in [after, before) and
+    the best measured PV among them (None: none measured). For the report."""
+    if audit is None or "pv_measured_kw" not in audit or "solar_elevation_deg" not in audit:
+        return {"daylight_hours": 0, "best_kw": None}
+    index = pd.DatetimeIndex(audit.index).tz_convert(UTC)
+    sun = pd.to_numeric(audit["solar_elevation_deg"], errors="coerce").to_numpy()
+    pv = pd.to_numeric(audit["pv_measured_kw"], errors="coerce").to_numpy()
+    window = np.asarray((index >= after) & (index < before)) & (sun > DAYLIGHT_DEG)
+    seen = pv[window][np.isfinite(pv[window])]
+    return {
+        "daylight_hours": int(window.sum()),
+        "best_kw": round(float(seen.max()), 3) if len(seen) else None,
+    }
+
+
 def update(state: dict, weather, audit, log: list[dict], now: datetime) -> dict:
     """The snow state after this run.
 
@@ -114,6 +130,7 @@ def update(state: dict, weather, audit, log: list[dict], now: datetime) -> dict:
         "confirmed_utc": confirmed.isoformat() if confirmed is not None else None,
         "future_snowfall_utc": future.min().isoformat() if len(future) else None,
         "unmeasured": last is not None and confirmed is None and _unmeasured(audit, last + HOUR, hour),
+        **(_evidence(audit, last + HOUR, hour) if last is not None and confirmed is None else {}),
     }
 
 
