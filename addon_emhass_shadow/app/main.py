@@ -1,6 +1,7 @@
 """Panel web server and daily scheduler for the Solar Reserve add-on."""
 
 import json
+import sys
 import threading
 import time
 import traceback
@@ -31,6 +32,12 @@ STATE = {"running": False, "last_error": None, "last_run": None, "next_run": Non
 LOCK = threading.Lock()
 SEARCH = DiscoverySearch(lambda: pipeline.search_entities())
 
+
+
+def _record_error() -> None:
+    """Keep the current exception for the panel and print it to the add-on log."""
+    STATE["last_error"] = traceback.format_exc(limit=5)
+    print(STATE["last_error"], file=sys.stderr, flush=True)
 
 def configuration_ready() -> bool:
     pipeline.refresh_ha_location()
@@ -113,7 +120,7 @@ def run_pipeline(retrain_first: bool = True, notify: str = "always") -> None:
                 STATE["last_backfill"] = pipeline.bootstrap(pipeline.options())
                 _report_retrain_problems(retrain.retrain_if_due(force=True))
             except Exception:
-                STATE["last_error"] = traceback.format_exc(limit=5)
+                _record_error()
         set_changed = False
         refresh_info = None
         if data_store.exists(DATA / "hourly_audit.jsonl"):
@@ -140,7 +147,7 @@ def run_pipeline(retrain_first: bool = True, notify: str = "always") -> None:
         STATE["sensors_hour"] = _hour_now()  # the run published this hour
         pipeline.notify_problem("run", "", None)
     except Exception:
-        STATE["last_error"] = traceback.format_exc(limit=5)
+        _record_error()
         pipeline.notify_problem(
             "run",
             "Solar Reserve: расчёт не удался",
@@ -164,7 +171,7 @@ def run_retrain() -> None:
             return
         _report_retrain_problems(retrain.retrain_if_due(force=True))
     except Exception:
-        STATE["last_error"] = traceback.format_exc(limit=5)
+        _record_error()
         pipeline.notify_problem(
             "retrain",
             "Solar Reserve: переобучение не удалось",
@@ -213,7 +220,7 @@ def run_backfill() -> None:
         if info["added_rows"]:
             retrain.retrain_if_due(force=True)
     except Exception:
-        STATE["last_error"] = traceback.format_exc(limit=5)
+        _record_error()
     finally:
         STATE["running"] = False
 
@@ -419,7 +426,7 @@ def scheduler() -> None:
             if not rescheduled:
                 threading.Thread(target=run_pipeline, daemon=True).start()
         except Exception:
-            STATE["last_error"] = traceback.format_exc(limit=5)
+            _record_error()
             time.sleep(300)
 
 

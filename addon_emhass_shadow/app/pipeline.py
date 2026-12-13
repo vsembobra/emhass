@@ -420,11 +420,19 @@ def _state_value(state: dict) -> str | None:
     return state.get("state") if "state" in state else state.get("s")
 
 
-def _state_at(state: dict) -> datetime:
-    for key in ("last_updated", "last_changed"):
-        if key in state:
-            return datetime.fromisoformat(state[key]).astimezone(UTC)
-    return datetime.fromtimestamp(state.get("lu", state["lc"]), UTC)
+def _state_at(state: dict) -> datetime | None:
+    """Time of a history row: ISO text, or epoch seconds (compressed format).
+
+    None when the row carries no usable time (a null seen on fresh installs):
+    callers skip such a row instead of failing the whole run.
+    """
+    for key in ("last_updated", "last_changed", "lu", "lc"):
+        value = state.get(key)
+        if isinstance(value, str):
+            return datetime.fromisoformat(value).astimezone(UTC)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return datetime.fromtimestamp(value, UTC)
+    return None
 
 
 def numeric_samples(states: list[dict], scale: float) -> list[tuple[datetime, float]]:
@@ -435,7 +443,9 @@ def numeric_samples(states: list[dict], scale: float) -> list[tuple[datetime, fl
             number = float(value)
         except (TypeError, ValueError):
             continue
-        samples.append((_state_at(state), number * scale))
+        at = _state_at(state)
+        if at is not None:
+            samples.append((at, number * scale))
     samples.sort()
     return samples
 
@@ -450,7 +460,9 @@ def gauge_samples(states: list[dict], scale: float) -> list[tuple[datetime, floa
             number = float(_state_value(state))
         except (TypeError, ValueError):
             number = math.nan
-        samples.append((_state_at(state), number * scale if math.isfinite(number) else None))
+        at = _state_at(state)
+        if at is not None:
+            samples.append((at, number * scale if math.isfinite(number) else None))
     samples.sort(key=lambda item: item[0])
     return samples
 
@@ -531,7 +543,9 @@ def grid_status_series(states):
     raw = []
     for state in states:
         status = {"on": "up", "off": "down"}.get(_state_value(state), "unknown")
-        raw.append((_state_at(state), status))
+        at = _state_at(state)
+        if at is not None:
+            raw.append((at, status))
     raw.sort()
     series = []
     for index, (at, status) in enumerate(raw):
@@ -1276,7 +1290,7 @@ def _heartbeat_samples(history, ent) -> list[datetime]:
     for candidate in candidates:
         states = history.get(candidate, [])
         if states:
-            return sorted(_state_at(state) for state in states)
+            return sorted(at for at in map(_state_at, states) if at is not None)
     return []
 
 

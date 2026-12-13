@@ -138,3 +138,16 @@ def test_unavailable_sensor_stops_the_carried_value():
     assert pipeline.hourly_mean(back, T0 + timedelta(hours=1)) is None
     assert pipeline.hourly_mean(back, T0 + timedelta(hours=2)) == 3.0  # 02:30–03:00
     assert pipeline.hourly_mean(back, T0 + timedelta(hours=3)) == 3.0  # recovered: carried again
+
+
+def test_states_without_string_timestamp_are_skipped_not_fatal():
+    """A history row whose time is null (seen on a fresh install) is skipped;
+    a numeric time is read as epoch seconds, like the compressed format."""
+    good = state(0, "on")
+    null_time = {"state": "off", "last_changed": None, "last_updated": None}
+    epoch = {"state": "off", "last_updated": (T0 + timedelta(minutes=60)).timestamp()}
+    series = pipeline.grid_status_series([good, null_time, epoch])
+    assert series == [(T0, "up"), (T0 + timedelta(minutes=60), "down")]
+    assert pipeline.numeric_samples([{"state": "5", "last_updated": None}], 1.0) == []
+    assert pipeline.gauge_samples([{"state": "5", "last_updated": None}], 1.0) == []
+    assert pipeline._heartbeat_samples({"sun.sun": [null_time, good]}, {}) == [T0]
