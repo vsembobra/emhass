@@ -126,6 +126,7 @@
   .meter { position: relative; height: 8px; border-radius: 4px; background: var(--border); margin: 8px 0 4px; }
   .meter i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--tint); }
   .meter b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--warn); }
+  .when { color: var(--muted); font-size: 12px; margin: -2px 0 4px; }
   .range { display: grid; grid-template-columns: repeat(3,1fr); gap: 6px; margin: 8px 0 4px; font-size: 12px; color: var(--muted); }
   .range b { display: block; font-size: 15px; font-variant-numeric: tabular-nums; }
   .range .low b { color: #90a4ae; } .range .mid b { color: var(--tint); } .range .high b { color: var(--good); }
@@ -193,10 +194,10 @@
   <div id="content" style="display:none">
   <div class="period" id="period"></div>
   <div class="grid overview">
-    <article class="card answer tint-solar" id="card-solar"><h3><span data-i18n="q_solar">Солнце на 24 часа</span> <span class="info" id="solar-info" hidden>ⓘ</span></h3><div class="big" id="solar-value">—</div><div class="range" id="solar-range" hidden></div><div class="sub verdict" id="solar-split"></div></article>
-    <article class="card answer tint-battery"><h3><span data-i18n="overview_battery">Батарея сейчас</span> <span class="info" id="battery-info" hidden>ⓘ</span></h3><div class="big" id="battery-value">—</div><div class="meter" id="battery-meter" hidden><i id="battery-fill"></i><b id="battery-floor"></b></div><div class="sub verdict" id="battery-energy"></div><div class="sub verdict" id="battery-autonomy"></div></article>
-    <article class="card answer tint-outage" id="card-outage"><h3><span data-i18n="q_outage">Если отключат свет</span> <span class="info" id="outage-info" hidden>ⓘ</span></h3><div class="big" id="outage-value">—</div><div class="sub verdict" id="outage-status"></div></article>
-    <article class="card answer tint-night" id="card-night"><h3><span data-i18n="q_night">Ночной заряд из сети</span> <span class="info" id="night-info" hidden>ⓘ</span></h3><div class="big" id="night-value">—</div><div class="sub verdict" id="night-why"></div></article>
+    <article class="card answer tint-solar" id="card-solar"><h3><span data-i18n="q_solar">Солнце на 24 часа</span> <span class="info" id="solar-info" hidden>ⓘ</span></h3><div class="when" id="solar-when"></div><div class="big" id="solar-value">—</div><div class="range" id="solar-range" hidden></div><div class="sub verdict" id="solar-split"></div></article>
+    <article class="card answer tint-battery"><h3><span data-i18n="overview_battery">Батарея сейчас</span> <span class="info" id="battery-info" hidden>ⓘ</span></h3><div class="when" id="battery-when"></div><div class="big" id="battery-value">—</div><div class="meter" id="battery-meter" hidden><i id="battery-fill"></i><b id="battery-floor"></b></div><div class="sub verdict" id="battery-energy"></div><div class="sub verdict" id="battery-autonomy"></div><div class="sub" id="battery-today"></div></article>
+    <article class="card answer tint-outage" id="card-outage"><h3><span data-i18n="q_outage">Если отключат свет</span> <span class="info" id="outage-info" hidden>ⓘ</span></h3><div class="when" id="outage-when"></div><div class="big" id="outage-value">—</div><div class="sub verdict" id="outage-status"></div><div class="sub" id="outage-today"></div></article>
+    <article class="card answer tint-night" id="card-night"><h3><span data-i18n="q_night">Ночной заряд из сети</span> <span class="info" id="night-info" hidden>ⓘ</span></h3><div class="when" id="night-when"></div><div class="big" id="night-value">—</div><div class="sub verdict" id="night-why"></div></article>
   </div>
   <div class="card full" id="daycard" style="display:none">
     <h3 data-i18n="day_title" data-hint="hint_day">Солнце и батарея по часам</h3>

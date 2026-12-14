@@ -306,6 +306,8 @@ def day_charts(
                 "grid_plan_kw": grid_plan.get(key),
                 "cheap": cheap,
                 "outage": bool(outage),
+                # The audit has this hour: "outage" False then means the grid was up.
+                "observed": row is not None,
                 "past": stamp < current,
                 "current": is_current,
             }

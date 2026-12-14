@@ -53,7 +53,10 @@ const PANEL_I18N = {
     battery_note:'«Без сети хватит» — если сеть пропадёт прямо сейчас: расчёт для важных приборов ({kw} кВт), без подзарядки от солнца.',
     battery_unknown:'Нет данных о заряде', solar_range_hint:'Пасмурно и ясно — границы прогноза: в 8 случаях из 10 выработка окажется между ними.', range_low:'пасмурно', range_mid:'ожидаем', range_high:'ясно',
     application_deferred:'Изменений ждут записи: {n}', application_deferred_at:'Изменений ждут записи: {n}, не раньше {v}',
-    q_outage:'Если отключат свет', q_solar:'Солнце на 24 часа', q_solar_today:'Солнце сегодня', q_night:'Ночной заряд из сети',
+    q_outage:'Если отключат свет', q_solar:'Солнце на 24 часа', q_solar_today:'Солнце сегодня',
+    when_today:'Сегодня, {d}', when_24h:'{a} → {b}', when_calc:'По расчёту {t}', when_night:'Ночь {a} → {b}',
+    battery_today:'Сегодня, {d}: заряд от {min}% до {max}% (факт и план)',
+    outage_today_none:'Сегодня, {d}: сеть не пропадала', outage_today_hours:'Сегодня, {d}: без сети ≈{h} ч', q_night:'Ночной заряд из сети',
     outage_reserve:'Резерв {v} кВт·ч', outage_none:'Резерв не держим',
     outage_covered:'В батарее он есть: доступно ≈{v} кВт·ч, хватит на ≈{h} ч',
     outage_short:'Сейчас в батарее меньше: доступно ≈{v} кВт·ч, хватит на ≈{h} ч',
@@ -160,7 +163,10 @@ const PANEL_I18N = {
     battery_note:'"Lasts without the grid": if the grid goes down right now, counted for the essential appliances ({kw} kW) without any solar top-up.',
     battery_unknown:'No charge data', solar_range_hint:'Overcast and clear are the bounds of the forecast: in 8 cases out of 10 the production falls between them.', range_low:'overcast', range_mid:'expected', range_high:'clear',
     application_deferred:'Changes waiting to be written: {n}', application_deferred_at:'Changes waiting to be written: {n}, not before {v}',
-    q_outage:'If the grid goes down', q_solar:'Solar, next 24 hours', q_solar_today:'Solar today', q_night:'Night charge from the grid',
+    q_outage:'If the grid goes down', q_solar:'Solar, next 24 hours', q_solar_today:'Solar today',
+    when_today:'Today, {d}', when_24h:'{a} → {b}', when_calc:'As of the calculation at {t}', when_night:'Night {a} → {b}',
+    battery_today:'Today, {d}: charge from {min}% to {max}% (measured and planned)',
+    outage_today_none:'Today, {d}: the grid stayed up', outage_today_hours:'Today, {d}: ≈{h} h without the grid', q_night:'Night charge from the grid',
     outage_reserve:'Reserve {v} kWh', outage_none:'No reserve held',
     outage_covered:'The battery has it: ≈{v} kWh available, enough for ≈{h} h',
     outage_short:'The battery holds less now: ≈{v} kWh available, enough for ≈{h} h',
@@ -241,6 +247,17 @@ function reportTime(value) {
     timeZone: lastReport?.site?.time_zone || undefined, day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'
   }) : '—';
 }
+// A date (dd.mm) in the site's time zone, `days` after the instant.
+function siteDate(ms, days = 0) {
+  return new Date(ms + days * 86400e3).toLocaleDateString(locale(), {
+    timeZone: lastReport?.site?.time_zone || undefined, day:'2-digit', month:'2-digit'});
+}
+// The site's local hour of an instant, 0-23.
+function siteHour(ms) {
+  return Number(new Date(ms).toLocaleString('en-GB', {
+    timeZone: lastReport?.site?.time_zone || undefined, hour:'2-digit', hourCycle:'h23'}));
+}
+const todayLabel = () => lastToday ? t('when_today',{d:lastToday.date}) : '';
 function renderOverview() {
   const s = PanelState.summary(lastReport, lastStatus);
   const badge = document.getElementById('modebadge');
@@ -300,6 +317,11 @@ function renderOverview() {
     s.hasReport ? t('snapshot_at',{v:reportTime(lastReport.issue_utc)}) : '']);
   document.getElementById('battery-autonomy').textContent = s.autonomyHours == null ? ''
     : t('battery_autonomy',{h:displayNumber(s.autonomyHours)});
+  // The figures above are the last calculation's; the day's range is fact and plan.
+  document.getElementById('battery-when').textContent = s.hasReport ? t('when_calc',{t:reportTime(lastReport.issue_utc)}) : '';
+  const range = PanelState.todayBattery(lastToday);
+  document.getElementById('battery-today').textContent = range && lastToday
+    ? t('battery_today',{d:lastToday.date, min:Math.round(range.minPct), max:Math.round(range.maxPct)}) : '';
   renderPlan(s);
 }
 const kwhText = v => displayNumber(v);
@@ -359,6 +381,10 @@ function renderPlan(s) {
   if (o.shortfallKwh > 0) { tone = 'bad'; why = t('outage_not_fit',{v:kwhText(o.shortfallKwh)}); }
   setAnswer('outage', tone, holds ? t('outage_reserve',{v:kwhText(o.reserveKwh)}) : t('outage_none'));
   document.getElementById('outage-status').textContent = status;
+  document.getElementById('outage-when').textContent = t('when_calc',{t:reportTime(r.issue_utc)});
+  const down = PanelState.todayGridDown(lastToday);
+  document.getElementById('outage-today').textContent = down == null || !lastToday ? ''
+    : down ? t('outage_today_hours',{d:lastToday.date, h:down}) : t('outage_today_none',{d:lastToday.date});
   setInfo('outage', [why]);
 
   // 2. The sun: today from midnight, or the next 24 hours while today is unknown.
@@ -367,6 +393,9 @@ function renderPlan(s) {
   const title = document.querySelector('#card-solar h3 [data-i18n]');
   title.dataset.i18n = today ? 'q_solar_today' : 'q_solar';
   title.textContent = t(title.dataset.i18n);
+  const issue = Date.parse(r.issue_utc);
+  document.getElementById('solar-when').textContent = today ? todayLabel()
+    : Number.isFinite(issue) ? t('when_24h',{a:reportTime(r.issue_utc), b:reportTime(new Date(issue + 864e5).toISOString())}) : '';
   setAnswer('solar', lost != null && lost >= 0.5 ? 'warn' : sun.pvKwh == null ? '' : 'good',
     sun.pvKwh == null ? t('solar_unknown') : t('solar_value',{v:kwhText(sun.pvKwh)}));
   const range = document.getElementById('solar-range');
@@ -408,6 +437,11 @@ function renderPlan(s) {
   }
   if (s.calibrationWindow) nightWhy += ' '+t('night_calibration',{v:s.calibrationWindow})+'.';
   setAnswer('night', nightTone, nightValue);
+  // The plan's night: tonight once past noon, the night just ending before it.
+  const planIssue = Date.parse(r.issue_utc);
+  const nightStart = Number.isFinite(planIssue) ? planIssue - (siteHour(planIssue) < 12 ? 864e5 : 0) : null;
+  document.getElementById('night-when').textContent = nightStart == null ? ''
+    : t('when_night',{a:siteDate(nightStart), b:siteDate(nightStart, 1)});
   document.getElementById('night-why').textContent = nightWhy;
   const base = night.costDay != null && night.savingsDay != null ? night.costDay + night.savingsDay : null;
   const scenario = night.scenario && night.state !== 'no_plan' && night.state !== 'no_tariff' ? t('night_scenario_'+night.scenario)+'. ' : '';

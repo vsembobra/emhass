@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {summary, plan, reportGroups, clampDay, diffPct, dayReply, daily} = require('../addon_emhass_shadow/app/panel_state.js');
+const {summary, plan, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily} = require('../addon_emhass_shadow/app/panel_state.js');
 const now = Date.parse('2026-11-25T12:00:00Z');
 const report = () => ({
   issue_utc: '2026-11-25T11:30:00Z', apply_mode: true, battery_now_pct: 60,
@@ -294,4 +294,22 @@ test('a day with an unknown hour falls back to the next 24 hours, never to zero'
   const ahead = todayDay(); ahead.hours[20].forecast = null;
   assert.equal(plan(planned(), ahead, halfPast).solar.window, '24h');
   assert.equal(plan(planned(), null, halfPast).solar.window, '24h');
+});
+test('today\'s battery range takes measurements for the hours gone and the plan for the rest', () => {
+  const day = todayDay();
+  day.hours.forEach((h, i) => { h.soc_pct = h.past || h.current ? 40 + i : null; h.soc_plan_pct = h.past ? null : 70; });
+  day.hours[20].soc_plan_pct = 95;
+  assert.deepEqual(todayBattery(day), {minPct: 40, maxPct: 95});
+  day.hours[3].soc_pct = null;  // neither measured nor planned
+  assert.equal(todayBattery(day), null);
+  assert.equal(todayBattery(null), null);
+});
+test('hours without the grid count only observed hours; an unrecorded one makes it unknown', () => {
+  const day = todayDay();
+  day.hours.forEach((h, i) => { h.observed = h.past; h.outage = i === 5 || i === 6; });
+  assert.equal(todayGridDown(day), 2);
+  day.hours.forEach(h => { h.outage = false; });
+  assert.equal(todayGridDown(day), 0);
+  day.hours[2].observed = false;
+  assert.equal(todayGridDown(day), null);
 });

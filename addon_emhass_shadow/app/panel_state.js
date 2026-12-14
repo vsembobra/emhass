@@ -92,6 +92,24 @@
       loadKwh: loadDone + loadAhead, loadDoneKwh: loadDone, loadAheadKwh: loadAhead, starts,
     };
   }
+  // Today's battery: the lowest and highest charge from midnight to midnight,
+  // measured for the hours gone (the plan where nothing was measured) and
+  // planned for the rest. Null when an hour has neither.
+  function todayBattery(day) {
+    const hours = day && Array.isArray(day.hours) ? day.hours : null;
+    if (!hours || !hours.length) return null;
+    const values = hours.map(h => h.past || h.current
+      ? number(h.soc_pct) ?? number(h.soc_plan_pct) : number(h.soc_plan_pct));
+    if (values.includes(null)) return null;
+    return {minPct: Math.min(...values), maxPct: Math.max(...values)};
+  }
+  // Hours without the grid today, among the hours gone. Null when one of them
+  // was not observed: an unrecorded hour is not an hour with the grid up.
+  function todayGridDown(day) {
+    const hours = day && Array.isArray(day.hours) ? day.hours.filter(h => h.past) : null;
+    if (!hours || hours.some(h => h.observed !== true)) return null;
+    return hours.filter(h => h.outage).length;
+  }
   // What the plan means for the owner's three questions (an outage, the sun,
   // the night charge) and what each TOU zone gets. Unknown stays null: a
   // missing figure is never shown as zero.
@@ -258,7 +276,7 @@
       },
     };
   }
-  const api = {summary, plan, todaySun, reportGroups, clampDay, diffPct, dayReply, daily};
+  const api = {summary, plan, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

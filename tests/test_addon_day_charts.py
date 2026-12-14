@@ -375,3 +375,8 @@ def test_produced_counts_the_current_hour_so_far(site, monkeypatch):
     today = charts.day_charts(site, now=NOW, live=True)["days"][0]
     assert today["hours"][12]["current"] and today["hours"][12]["actual_kw"] == 0.4
     assert today["actual_kwh"] == 13.4  # 13 kWh of past hours + 0.4 this hour
+
+
+def test_hours_say_whether_the_audit_observed_them(site):
+    hours = charts.day_charts(site, now=NOW, live=False)["days"][0]["hours"]
+    assert hours[10]["observed"] and not hours[13]["observed"]
