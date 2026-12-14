@@ -1715,7 +1715,7 @@ def _retrain_note() -> str | None:
     try:
         state = data_store.read_json(state_path)
         last = datetime.fromisoformat(state["last_retrain_utc"])
-    except (OSError, json.JSONDecodeError, KeyError, ValueError):
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
         return None
     if datetime.now(UTC) - last > timedelta(hours=6):
         return None

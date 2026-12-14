@@ -146,6 +146,16 @@ def test_retrain_note_reports_kept_and_promoted(monkeypatch, tmp_path):
     assert "обновлена (700 строк)" in note and "оставлена текущая" in note
 
 
+
+def test_retrain_note_without_any_retrain_yet(monkeypatch, tmp_path):
+    """Never retrained: the state holds a null time, and the run goes on."""
+    import pipeline
+
+    monkeypatch.setattr(pipeline, "DATA", tmp_path)
+    state = {"last_retrain_utc": None, "models": {}}
+    (tmp_path / "retrain_state.json").write_text(json.dumps(state), encoding="utf-8")
+    assert pipeline._retrain_note() is None
+
 def test_seasonality_follows_the_history_not_the_live_model(models):
     """A first model trained on under a year must not hand "no seasonality" down for good."""
     short = retrain._retrain_load(_audit(60))
