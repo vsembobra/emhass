@@ -53,7 +53,7 @@ const PANEL_I18N = {
     battery_note:'«Без сети хватит» — если сеть пропадёт прямо сейчас: расчёт для важных приборов ({kw} кВт), без подзарядки от солнца.',
     battery_unknown:'Нет данных о заряде', solar_range_hint:'Пасмурно и ясно — границы прогноза: в 8 случаях из 10 выработка окажется между ними.', range_low:'пасмурно', range_mid:'ожидаем', range_high:'ясно',
     application_deferred:'Изменений ждут записи: {n}', application_deferred_at:'Изменений ждут записи: {n}, не раньше {v}',
-    q_outage:'Если отключат свет', q_solar:'Солнце на 24 часа', q_night:'Ночной заряд из сети',
+    q_outage:'Если отключат свет', q_solar:'Солнце на 24 часа', q_solar_today:'Солнце сегодня', q_night:'Ночной заряд из сети',
     outage_reserve:'Резерв {v} кВт·ч', outage_none:'Резерв не держим',
     outage_covered:'В батарее он есть: доступно ≈{v} кВт·ч, хватит на ≈{h} ч',
     outage_short:'Сейчас в батарее меньше: доступно ≈{v} кВт·ч, хватит на ≈{h} ч',
@@ -67,7 +67,10 @@ const PANEL_I18N = {
     outage_not_fit:'Резерв не помещается в батарею: не хватает {v} кВт·ч',
     solar_value:'≈{v} кВт·ч', solar_unknown:'Прогноза нет',
     solar_split:'В дом ≈{home}, в батарею ≈{batt}, некуда деть ≈{lost} кВт·ч',
-    solar_vs_load:'Потребление за то же время ≈{v} кВт·ч', solar_low:'в пасмурный день ≈{v} кВт·ч',
+    solar_vs_load:'Потребление за то же время ≈{v} кВт·ч', solar_vs_load_today:'Потребление за сегодня ≈{v} кВт·ч',
+    solar_split_today:'До конца дня: в дом ≈{home}, в батарею ≈{batt}, некуда деть ≈{lost} кВт·ч',
+    solar_today_done:'С полуночи выработано ≈{done} кВт·ч, до конца дня ожидается ≈{ahead} кВт·ч',
+    solar_range_hint_today:'Пасмурно и ясно — уже выработанное плюс границы прогноза на остаток дня: в 8 случаях из 10 итог дня окажется между ними.', solar_low:'в пасмурный день ≈{v} кВт·ч',
     solar_room:'Батарея опустится до {v}% к {t} — это место под солнце',
     solar_tomorrow_short:'Завтра: солнце ≈{pv}, потребление ≈{load} кВт·ч — не хватит ≈{gap} кВт·ч',
     solar_tomorrow_ok:'Завтра: солнце ≈{pv}, потребление ≈{load} кВт·ч — солнца хватит',
@@ -86,6 +89,8 @@ const PANEL_I18N = {
     head_night_none:'Ночной заряд из сети не нужен.', head_no_tariff:'Батарея заряжается только от солнца.',
     head_no_plan:'Оптимизатор не рассчитал план — держим резервные пороги.',
     head_solar:'Солнце за 24 часа даст ≈{pv} кВт·ч при потреблении ≈{load} кВт·ч.',
+    head_solar_today:'Солнце сегодня даст ≈{pv} кВт·ч при потреблении ≈{load} кВт·ч.',
+    head_solar_today_lost:'Солнце сегодня даст ≈{pv} кВт·ч при потреблении ≈{load} кВт·ч; ≈{lost} кВт·ч некуда деть.',
     head_solar_lost:'Солнце за 24 часа даст ≈{pv} кВт·ч при потреблении ≈{load} кВт·ч; ≈{lost} кВт·ч некуда деть.',
     head_reserve_ok:'На случай отключения держим {v} кВт·ч (≈{h} ч) — в батарее они есть.',
     head_reserve_short:'На случай отключения нужно {v} кВт·ч (≈{h} ч) — сейчас в батарее меньше.',
@@ -155,7 +160,7 @@ const PANEL_I18N = {
     battery_note:'"Lasts without the grid": if the grid goes down right now, counted for the essential appliances ({kw} kW) without any solar top-up.',
     battery_unknown:'No charge data', solar_range_hint:'Overcast and clear are the bounds of the forecast: in 8 cases out of 10 the production falls between them.', range_low:'overcast', range_mid:'expected', range_high:'clear',
     application_deferred:'Changes waiting to be written: {n}', application_deferred_at:'Changes waiting to be written: {n}, not before {v}',
-    q_outage:'If the grid goes down', q_solar:'Solar, next 24 hours', q_night:'Night charge from the grid',
+    q_outage:'If the grid goes down', q_solar:'Solar, next 24 hours', q_solar_today:'Solar today', q_night:'Night charge from the grid',
     outage_reserve:'Reserve {v} kWh', outage_none:'No reserve held',
     outage_covered:'The battery has it: ≈{v} kWh available, enough for ≈{h} h',
     outage_short:'The battery holds less now: ≈{v} kWh available, enough for ≈{h} h',
@@ -169,7 +174,10 @@ const PANEL_I18N = {
     outage_not_fit:'The reserve does not fit in the battery: {v} kWh short',
     solar_value:'≈{v} kWh', solar_unknown:'No forecast',
     solar_split:'To the house ≈{home}, to the battery ≈{batt}, nowhere to go ≈{lost} kWh',
-    solar_vs_load:'Consumption over the same time ≈{v} kWh', solar_low:'on a dull day ≈{v} kWh',
+    solar_vs_load:'Consumption over the same time ≈{v} kWh', solar_vs_load_today:'Consumption today ≈{v} kWh',
+    solar_split_today:'Rest of the day: to the house ≈{home}, to the battery ≈{batt}, nowhere to go ≈{lost} kWh',
+    solar_today_done:'Produced since midnight ≈{done} kWh, ≈{ahead} kWh still expected today',
+    solar_range_hint_today:'Overcast and clear are what was produced plus the bounds of the forecast for the rest of the day: in 8 cases out of 10 the day ends between them.', solar_low:'on a dull day ≈{v} kWh',
     solar_room:'The battery goes down to {v}% by {t} — that is room for the sun',
     solar_tomorrow_short:'Tomorrow: solar ≈{pv}, consumption ≈{load} kWh — ≈{gap} kWh short',
     solar_tomorrow_ok:'Tomorrow: solar ≈{pv}, consumption ≈{load} kWh — the sun covers it',
@@ -188,6 +196,8 @@ const PANEL_I18N = {
     head_night_none:'No night charge from the grid is needed.', head_no_tariff:'The battery charges from the sun only.',
     head_no_plan:'The optimizer made no plan — the reserve floors are kept.',
     head_solar:'The sun gives ≈{pv} kWh over 24 hours against ≈{load} kWh of consumption.',
+    head_solar_today:'The sun gives ≈{pv} kWh today against ≈{load} kWh of consumption.',
+    head_solar_today_lost:'The sun gives ≈{pv} kWh today against ≈{load} kWh of consumption; ≈{lost} kWh have nowhere to go.',
     head_solar_lost:'The sun gives ≈{pv} kWh over 24 hours against ≈{load} kWh of consumption; ≈{lost} kWh have nowhere to go.',
     head_reserve_ok:'{v} kWh (≈{h} h) are kept for an outage — the battery has them.',
     head_reserve_short:'{v} kWh (≈{h} h) are needed for an outage — the battery holds less now.',
@@ -208,7 +218,7 @@ const PANEL_I18N = {
     group_plan:'Plan and inverter writes', group_learning:'Learning and accuracy', group_other:'Other',
   }
 };
-let lastReport = null, lastStatus = {}, panelOnline = true, panelError = '';
+let lastReport = null, lastStatus = {}, lastToday = null, panelOnline = true, panelError = '';
 // Last resort when even the overview cannot be drawn.
 function showPanelError() {
   document.getElementById('alerts').innerHTML = `<div class='notice error'>${esc(t('panel_error',{v:panelError}))}</div>`;
@@ -318,7 +328,7 @@ function setAnswer(id, tone, value, lines) {
 // whether the night buys from the grid, then one value per inverter zone.
 function renderPlan(s) {
   if (!s.hasReport) { document.getElementById('decision').innerHTML = ''; return; }
-  const r = lastReport, p = PanelState.plan(r), o = p.outage, sun = p.solar, night = p.night;
+  const r = lastReport, p = PanelState.plan(r, lastToday), o = p.outage, sun = p.solar, night = p.night;
   const head = [];
 
   // 1. An outage.
@@ -351,8 +361,12 @@ function renderPlan(s) {
   document.getElementById('outage-status').textContent = status;
   setInfo('outage', [why]);
 
-  // 2. The sun.
+  // 2. The sun: today from midnight, or the next 24 hours while today is unknown.
   const lost = sun.curtailedKwh;
+  const today = sun.window === 'today';
+  const title = document.querySelector('#card-solar h3 [data-i18n]');
+  title.dataset.i18n = today ? 'q_solar_today' : 'q_solar';
+  title.textContent = t(title.dataset.i18n);
   setAnswer('solar', lost != null && lost >= 0.5 ? 'warn' : sun.pvKwh == null ? '' : 'good',
     sun.pvKwh == null ? t('solar_unknown') : t('solar_value',{v:kwhText(sun.pvKwh)}));
   const range = document.getElementById('solar-range');
@@ -360,16 +374,17 @@ function renderPlan(s) {
   if (!range.hidden) range.innerHTML = [['low',sun.pvLowKwh],['mid',sun.pvKwh],['high',sun.pvHighKwh]]
     .map(([k,v])=>`<span class='${k}'>${esc(t('range_'+k))}<b>${esc(kwhText(v))} ${esc(t('unit_kwh'))}</b></span>`).join('');
   document.getElementById('solar-split').textContent = sun.toHomeKwh == null
-    ? (sun.loadKwh == null ? '' : t('solar_vs_load',{v:kwhText(sun.loadKwh)}))
-    : t('solar_split',{home:kwhText(sun.toHomeKwh), batt:kwhText(sun.toBatteryKwh), lost:kwhText(lost)});
+    ? (sun.loadKwh == null ? '' : t(today ? 'solar_vs_load_today' : 'solar_vs_load',{v:kwhText(sun.loadKwh)}))
+    : t(today ? 'solar_split_today' : 'solar_split',{home:kwhText(sun.toHomeKwh), batt:kwhText(sun.toBatteryKwh), lost:kwhText(lost)});
   const gap = night.tomorrowGapKwh;
   setInfo('solar', [
-    range.hidden ? '' : t('solar_range_hint'),
+    today ? t('solar_today_done',{done:kwhText(sun.producedKwh), ahead:kwhText(sun.aheadKwh)}) : '',
+    range.hidden ? '' : t(today ? 'solar_range_hint_today' : 'solar_range_hint'),
     sun.lowestSocPct == null ? '' : t('solar_room',{v:sun.lowestSocPct, t:localTime(sun.lowestSocUtc)}),
     gap == null ? '' : t(gap >= 0.5 ? 'solar_tomorrow_short' : 'solar_tomorrow_ok',
       {pv:kwhText(sun.tomorrowPvKwh), load:kwhText(sun.tomorrowLoadKwh), gap:kwhText(gap)})]);
   if (sun.pvKwh != null && sun.loadKwh != null) {
-    head.push(t(lost != null && lost >= 0.5 ? 'head_solar_lost' : 'head_solar',
+    head.push(t((today ? 'head_solar_today' : 'head_solar') + (lost != null && lost >= 0.5 ? '_lost' : ''),
       {pv:kwhText(sun.pvKwh), load:kwhText(sun.loadKwh), lost:kwhText(lost)}));
   }
 

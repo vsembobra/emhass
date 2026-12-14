@@ -311,7 +311,11 @@ def day_charts(
             }
         )
     p50 = [h["forecast"]["p50"] for h in hours if h["forecast"]]
-    done = [h["actual_kw"] for h in hours if h["past"] and h["actual_kw"] is not None]
+    # The current hour's production so far counts too: "ahead" holds only the
+    # rest of that hour, so leaving it out lost part of the hour from both.
+    done = [
+        h["actual_kw"] for h in hours if (h["past"] or h["current"]) and h["actual_kw"] is not None
+    ]
     ahead = sum(
         h["forecast"]["p50"] * (1 - now.minute / 60 if h["current"] else 1.0)
         for h in hours

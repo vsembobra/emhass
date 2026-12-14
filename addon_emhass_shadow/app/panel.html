@@ -409,7 +409,7 @@ const I18N = {
     inv_available: "доступен", inv_unavailable: "недоступен", inv_blocked: "запись заблокирована",
     entities_other: "Другие сущности",
     save_failed: "Не сохранилось: ", saved_rejected: "Сохранено, но эти ключи отклонены: ",
-    card_rec: "Рекомендуемый пол SOC", card_load: "Нагрузка, 24 ч",
+    card_rec: "Рекомендуемый пол SOC", card_load: "Нагрузка, 24 ч", card_load_today: "Нагрузка, сегодня",
     card_pv: "Солнце, 24 ч", card_res: "Резерв отключений",
     day_title: "Солнце и батарея по часам",
     day_hatch_legend: "штриховка — урезано: батарея была полной, панели могли больше",
@@ -469,12 +469,14 @@ const I18N = {
     autotag: "авто · {v}",
     curfloor: "сейчас {cur} · батарея {batt}%",
     loadband: "P10 {p10} … P90 {p90}",
+    loadband_today: "с полуночи ≈{done}, до конца дня ≈{ahead} кВт·ч",
     pv_p10: "пессимистично P10 {v} кВт·ч",
     pv_unavailable: "прогноз недоступен — считаем 0",
     res_line: "критическая {kw} кВт × {h} ч", res_raised: " · повышен до {v}",
     zone_n: "Зона {n}", no_change: "без изменений", no_change_val: "без изменений ({v}%)",
     pp: " п.п.",
     period_line: "План от <b>{start}</b> · пол и резерв — на <b>{h0}–{h1}</b> · нагрузка и солнце — за 24 ч: <b>{startD} → {endD}</b>",
+    period_line_today: "План от <b>{start}</b> · пол и резерв — на <b>{h0}–{h1}</b> · нагрузка и солнце — за сегодня, <b>{day}</b>",
     hh_forecast: "прогноз", hh_none: "нет", hh_actual: "факт", hh_so_far: "с начала часа {v} кВт·ч", hh_now: ", сейчас {v}",
     hh_throttled: " — урезано: батарея была полной, панели могли больше",
     hh_soc: "SOC", hh_soc_plan: "план SOC", hh_solcast: "Solcast",
@@ -621,7 +623,7 @@ const I18N = {
     inv_available: "available", inv_unavailable: "unavailable", inv_blocked: "writes blocked",
     entities_other: "Other entities",
     save_failed: "Save failed: ", saved_rejected: "Saved, but these keys were rejected: ",
-    card_rec: "Recommended SOC floor", card_load: "Load, 24 h",
+    card_rec: "Recommended SOC floor", card_load: "Load, 24 h", card_load_today: "Load, today",
     card_pv: "Solar, 24 h", card_res: "Outage reserve",
     day_title: "Solar and battery by hour",
     day_hatch_legend: "hatching — clipped: the battery was full, the panels could give more",
@@ -681,12 +683,14 @@ const I18N = {
     autotag: "auto · {v}",
     curfloor: "now {cur} · battery {batt}%",
     loadband: "P10 {p10} … P90 {p90}",
+    loadband_today: "since midnight ≈{done}, rest of the day ≈{ahead} kWh",
     pv_p10: "pessimistic P10 {v} kWh",
     pv_unavailable: "forecast unavailable — assuming 0",
     res_line: "critical {kw} kW × {h} h", res_raised: " · raised until {v}",
     zone_n: "Zone {n}", no_change: "no change", no_change_val: "no change ({v}%)",
     pp: " pp",
     period_line: "Plan from <b>{start}</b> · floor and reserve for <b>{h0}–{h1}</b> · load and solar over 24 h: <b>{startD} → {endD}</b>",
+    period_line_today: "Plan from <b>{start}</b> · floor and reserve for <b>{h0}–{h1}</b> · load and solar for today, <b>{day}</b>",
     hh_forecast: "forecast", hh_none: "none", hh_actual: "actual", hh_so_far: "{v} kWh so far this hour", hh_now: ", now {v}",
     hh_throttled: " — clipped: the battery was full, the panels could give more",
     hh_soc: "SOC", hh_soc_plan: "plan SOC", hh_solcast: "Solcast",
@@ -891,12 +895,15 @@ async function load() {
       fetch("api/status").then(r => r.json()),
       fetch("api/metrics").then(r => r.ok ? r.json() : {days: [], avg7: {}}),
       fetch("api/daily").then(r => r.ok ? r.json() : {days: []}),
+      // Today for the sun tile; a failure only takes the tile back to 24 hours.
+      fetch("api/day_charts?day=0").then(r => r.ok ? r.json() : null).catch(() => null),
     ]);
   } catch (e) { console.error(e); panelOnline = false; renderOverview(); return; }
   // The add-on answered. A failure below is the page's own (an old script in
   // the browser cache, data it did not expect): say that, not "no connection".
-  const [latest, history, status, metrics, dailyData] = data;
+  const [latest, history, status, metrics, dailyData, todayData] = data;
   lastReport = latest; lastStatus = status; panelOnline = true; panelError = "";
+  lastToday = todayData && todayData.day === 0 && Array.isArray(todayData.days) ? todayData.days[0] || null : null;
   try {
     renderOverview();
     loadDayChart();
@@ -1547,9 +1554,15 @@ function render(r) {
   d.className = "chip " + (a.delta_pp > 0 ? "up" : a.delta_pp < 0 ? "down" : "same");
   document.getElementById("curfloor").textContent =
     t("curfloor", {cur: pct(a.current_floor_soc), batt: r.battery_now_pct});
-  document.getElementById("load").textContent = r.load_forecast_kwh_24h.p50 + " " + t("unit_kwh");
-  document.getElementById("loadband").textContent =
-    t("loadband", {p10: r.load_forecast_kwh_24h.p10, p90: r.load_forecast_kwh_24h.p90});
+  const sun = PanelState.plan(r, lastToday).solar, today = sun.window === "today";
+  const loadTitle = document.querySelector('[data-i18n="card_load"], [data-i18n="card_load_today"]');
+  loadTitle.dataset.i18n = today ? "card_load_today" : "card_load";
+  loadTitle.textContent = t(loadTitle.dataset.i18n);
+  document.getElementById("load").textContent =
+    (today ? fx(sun.loadKwh, 1) : r.load_forecast_kwh_24h.p50) + " " + t("unit_kwh");
+  document.getElementById("loadband").textContent = today
+    ? t("loadband_today", {done: fx(sun.loadDoneKwh, 1), ahead: fx(sun.loadAheadKwh, 1)})
+    : t("loadband", {p10: r.load_forecast_kwh_24h.p10, p90: r.load_forecast_kwh_24h.p90});
   renderFloorProfile(a.floor_profile || [], r.outage_risk);
   renderOptimizer(a.optimizer, a.floor_profile || [], r);
   renderLearning(r);
@@ -1772,8 +1785,10 @@ function periodLine(r) {
     withDate ? {day: "2-digit", month: "2-digit"} : {}));
   const start = Date.parse(r.issue_utc);
   const hour = start + 3600e3, end = start + 24 * 3600e3;
-  return t("period_line", {start: fmt(start, true), h0: fmt(start), h1: fmt(hour),
-    startD: fmt(start, true), endD: fmt(end, true)});
+  // The sun and load tiles count today when its hours are known (PanelState.plan).
+  const today = PanelState.plan(r, lastToday).solar.window === "today";
+  return t(today ? "period_line_today" : "period_line", {start: fmt(start, true), h0: fmt(start), h1: fmt(hour),
+    startD: fmt(start, true), endD: fmt(end, true), day: lastToday ? lastToday.date : ""});
 }
 
 const kw = v => v == null ? "—" : fx(v, 2) + " " + t("unit_kw");

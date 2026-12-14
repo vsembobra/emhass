@@ -51,10 +51,51 @@
   const sum = values => values.reduce((total, v) => total + v, 0);
   const series = (values, n) => Array.isArray(values) && values.length >= n
     && values.slice(0, n).every(v => number(v) != null) ? values.slice(0, n) : null;
+  // Today's sun, local midnight to midnight, from the day chart's hours: what
+  // was produced in the past hours (the forecast where a measurement is
+  // missing), the current hour's production so far plus the forecast for the
+  // rest of it, and the forecast for the hours to come. Null when a figure is
+  // missing: an unknown hour never counts as zero.
+  function todaySun(day, now = Date.now()) {
+    const hours = day && Array.isArray(day.hours) ? day.hours : null;
+    if (!hours || !hours.length) return null;
+    let done = 0, loadDone = 0, loadAhead = 0;
+    const ahead = {p10: 0, p50: 0, p90: 0};
+    const starts = new Set();
+    for (const h of hours) {
+      const f = h.forecast || null;
+      const p50 = f ? number(f.p50) : null;
+      const loadForecast = number(h.load_forecast_kw);
+      if (h.past) {
+        const pv = number(h.actual_kw) ?? p50;
+        const load = number(h.load_actual_kw) ?? loadForecast;
+        if (pv == null || load == null) return null;
+        done += pv; loadDone += load;
+        continue;
+      }
+      const q = f ? ['p10', 'p50', 'p90'].map(k => number(f[k])) : [];
+      if (q.length !== 3 || q.includes(null) || loadForecast == null) return null;
+      let rest = 1;
+      if (h.current) {
+        const start = Date.parse(h.start_utc);
+        rest = Number.isFinite(start) ? Math.min(1, Math.max(0, 1 - (now - start) / 3600000)) : 1;
+        done += number(h.actual_kw) ?? p50 * (1 - rest);
+        loadDone += loadForecast * (1 - rest);
+      }
+      ahead.p10 += q[0] * rest; ahead.p50 += q[1] * rest; ahead.p90 += q[2] * rest;
+      loadAhead += loadForecast * rest;
+      starts.add(Date.parse(h.start_utc));
+    }
+    return {
+      producedKwh: done, aheadKwh: ahead.p50, pvKwh: done + ahead.p50,
+      pvLowKwh: done + ahead.p10, pvHighKwh: done + ahead.p90,
+      loadKwh: loadDone + loadAhead, loadDoneKwh: loadDone, loadAheadKwh: loadAhead, starts,
+    };
+  }
   // What the plan means for the owner's three questions (an outage, the sun,
   // the night charge) and what each TOU zone gets. Unknown stays null: a
   // missing figure is never shown as zero.
-  function plan(report) {
+  function plan(report, today = null, now = Date.now()) {
     const r = report || {}, a = r.advisory || {}, reserve = r.reserve || {}, hourly = r.hourly || {};
     const opt = a.optimizer || null;
     const hasPlan = !!opt && Array.isArray(opt.zone_targets);
@@ -104,19 +145,36 @@
       toHomeKwh: null, toBatteryKwh: null, curtailedKwh: curtail ? sum(curtail.map(v => Math.max(0, v))) : null,
       lowestSocPct: null, lowestSocUtc: null,
       tomorrowPvKwh: total('pv_forecast_kwh_day2'), tomorrowLoadKwh: total('load_forecast_kwh_day2'),
+      window: '24h', producedKwh: null, aheadKwh: null,
     };
-    if (pv && load && curtail) {
+    const starts = Array.isArray(hourly.starts_utc) ? hourly.starts_utc : [];
+    // The plan's hours the figures below add up: the next 24, or the rest of today.
+    let index = Array.from({length: 24}, (_, i) => i);
+    const sun = todaySun(today, now);
+    if (sun) {
+      Object.assign(solar, {
+        window: 'today', pvKwh: sun.pvKwh, pvLowKwh: sun.pvLowKwh, pvHighKwh: sun.pvHighKwh,
+        loadKwh: sun.loadKwh, producedKwh: sun.producedKwh, aheadKwh: sun.aheadKwh,
+        loadDoneKwh: sun.loadDoneKwh, loadAheadKwh: sun.loadAheadKwh,
+      });
+      index = starts.map((s, i) => sun.starts.has(Date.parse(s)) ? i : -1).filter(i => i >= 0);
+    }
+    const pick = values => Array.isArray(values) && index.length
+      && index.every(i => number(values[i]) != null) ? index.map(i => values[i]) : null;
+    const pvPlan = pick(hourly.pv_p50_kw), loadPlan = pick(hourly.load_p50_kw);
+    const curtailPlan = opt ? pick(opt.p_curtail_kw) : null;
+    solar.curtailedKwh = curtailPlan ? sum(curtailPlan.map(v => Math.max(0, v))) : null;
+    if (pvPlan && loadPlan && curtailPlan) {
       // The site does not export: sun that is neither used nor curtailed charges the battery.
-      const used = pv.map((v, i) => Math.max(0, v - Math.max(0, curtail[i])));
-      solar.toHomeKwh = sum(used.map((v, i) => Math.min(v, Math.max(0, load[i]))));
+      const used = pvPlan.map((v, i) => Math.max(0, v - Math.max(0, curtailPlan[i])));
+      solar.toHomeKwh = sum(used.map((v, i) => Math.min(v, Math.max(0, loadPlan[i]))));
       solar.toBatteryKwh = Math.max(0, sum(used) - solar.toHomeKwh);
     }
-    const soc = opt ? series(opt.soc_opt, 24) : null;
-    const starts = Array.isArray(hourly.starts_utc) ? hourly.starts_utc : [];
+    const soc = opt ? pick(opt.soc_opt) : null;
     if (soc) {
       const low = soc.indexOf(Math.min(...soc));
       solar.lowestSocPct = Math.round(soc[low] * 100);
-      const start = Date.parse(starts[low]);  // soc_opt is the SOC at the END of its hour
+      const start = Date.parse(starts[index[low]]);  // soc_opt is the SOC at the END of its hour
       solar.lowestSocUtc = Number.isFinite(start) ? new Date(start + 3600000).toISOString() : null;
     }
 
@@ -200,7 +258,7 @@
       },
     };
   }
-  const api = {summary, plan, reportGroups, clampDay, diffPct, dayReply, daily};
+  const api = {summary, plan, todaySun, reportGroups, clampDay, diffPct, dayReply, daily};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

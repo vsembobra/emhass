@@ -265,3 +265,33 @@ test('the plan carries the optimistic solar forecast next to the pessimistic one
   const sun = plan({pv_forecast_kwh_24h: {p10: 1, p50: 3, p90: 6}}).solar;
   assert.deepEqual([sun.pvLowKwh, sun.pvKwh, sun.pvHighKwh], [1, 3, 6]);
 });
+// Today from local midnight: 12 hours past, the current hour half gone, 11 to come.
+const todayDay = () => ({
+  hours: Array.from({length: 24}, (_, i) => ({
+    start_utc: new Date(Date.parse('2026-11-25T00:00:00Z') + i * 3600000).toISOString(),
+    past: i < 12, current: i === 12,
+    actual_kw: i < 12 ? (i >= 8 ? 1 : 0) : i === 12 ? 0.5 : null,
+    load_actual_kw: i < 12 ? 1 : null, load_forecast_kw: 1,
+    forecast: {p10: i >= 12 && i < 15 ? 1 : 0, p50: i >= 12 && i < 15 ? 2 : 0, p90: i >= 12 && i < 15 ? 4 : 0},
+  })),
+});
+const halfPast = Date.parse('2026-11-25T12:30:00Z');
+test('the sun tile counts today: produced so far plus the forecast to midnight', () => {
+  const sun = plan(planned(), todayDay(), halfPast).solar;
+  assert.equal(sun.window, 'today');
+  assert.equal(sun.producedKwh, 4.5);  // 4 past hours of 1 kWh + 0.5 so far this hour
+  assert.equal(sun.aheadKwh, 5);       // half of 2 kWh this hour + 2 hours of 2 kWh
+  assert.deepEqual([sun.pvLowKwh, sun.pvKwh, sun.pvHighKwh], [7, 9.5, 14.5]);
+  assert.equal(sun.loadKwh, 24);
+  // The split covers the plan's hours left today (12:00-23:00), not the next 24.
+  assert.equal(sun.curtailedKwh, 1); assert.equal(sun.toHomeKwh, 3); assert.equal(sun.toBatteryKwh, 8);
+  assert.equal(sun.lowestSocPct, 60);  // the 35 % low lies tomorrow morning
+});
+test('a day with an unknown hour falls back to the next 24 hours, never to zero', () => {
+  const day = todayDay(); day.hours[3].actual_kw = null; day.hours[3].forecast = null;
+  const sun = plan(planned(), day, halfPast).solar;
+  assert.equal(sun.window, '24h'); assert.equal(sun.pvKwh, 12); assert.equal(sun.producedKwh, null);
+  const ahead = todayDay(); ahead.hours[20].forecast = null;
+  assert.equal(plan(planned(), ahead, halfPast).solar.window, '24h');
+  assert.equal(plan(planned(), null, halfPast).solar.window, '24h');
+});

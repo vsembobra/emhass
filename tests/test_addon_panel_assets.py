@@ -56,7 +56,7 @@ def test_a_page_failure_is_not_reported_as_a_lost_connection():
     """Every exception while drawing used to land in the fetch's catch."""
     panel = (ADDON / "app" / "panel.html").read_text(encoding="utf-8")
     load = panel[panel.index("async function load()") : panel.index("function renderMetrics")]
-    fetching, drawing = load.split("const [latest, history, status, metrics, dailyData] = data;")
+    fetching, drawing = load.split("const [latest, history, status, metrics, dailyData, todayData] = data;")
     assert "panelOnline = false" in fetching and "panelOnline = false" not in drawing
     assert "panelError = String(" in drawing
     ui = (ADDON / "app" / "panel_ui.js").read_text(encoding="utf-8")

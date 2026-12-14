@@ -365,3 +365,13 @@ def test_an_unavailable_stretch_of_the_current_hour_produces_nothing(site, monke
     # 6 kW x 10 min = 1.0 kWh, plus the 2 kW given as a number for 30 min.
     assert hour["actual_kw"] == pytest.approx(2.0)
     assert asked == ["sensor.pv"]  # a number in the settings is not asked from HA
+
+
+def test_produced_counts_the_current_hour_so_far(site, monkeypatch):
+    """"Still expected" holds only the rest of the current hour, so what that
+    hour has produced so far belongs to "produced", not to neither."""
+    monkeypatch.setattr(charts, "_live", lambda opts: (2.0, 50.0))
+    monkeypatch.setattr(charts, "_produced_this_hour", lambda opts, now: 0.4)
+    today = charts.day_charts(site, now=NOW, live=True)["days"][0]
+    assert today["hours"][12]["current"] and today["hours"][12]["actual_kw"] == 0.4
+    assert today["actual_kwh"] == 13.4  # 13 kWh of past hours + 0.4 this hour
