@@ -443,9 +443,13 @@ def test_quiet_period_holds_no_outage_reserve(fake_site):
 
 
 def test_live_series_holds_a_reserve_with_margin(fake_site):
-    _write_outages(fake_site["data"], [9, 6, 3, 1], hours=4.0)
-    fake_site["setup"](priority_mode="resilience")
-    report = pipeline.run()
+    # recommended_floor_soc is the floor of the current hour, and on a sunny
+    # morning PV covers the critical load: the reserve then needs no battery
+    # and the floor drops to min SOC. Pin the clock off those hours.
+    with fixture_clock():
+        _write_outages(fake_site["data"], [9, 6, 3, 1], hours=4.0)
+        fake_site["setup"](priority_mode="resilience")
+        report = pipeline.run()
     regime = report["reserve"]["regime"]
     assert regime["active"] and regime["events_in_window"] == 4
     assert report["reserve"]["duration_hours"] == pytest.approx(4.0, abs=0.01)
