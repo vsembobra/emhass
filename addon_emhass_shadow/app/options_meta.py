@@ -296,8 +296,8 @@ OPTION_META = {
         "type": "int", "min": 15, "max": 600, "unit": "мин",
         "label": "Пересчёт плана",
         "label_en": "Replan interval",
-        "hint": "Как часто пересчитывать план между ежедневными расчётами (15–600, по умолчанию 120 — раз в два часа). Каждый пересчёт записывает в инвертор изменившиеся цели зон, так что интервал задаёт и то, как часто аддон пишет в инвертор. Частый пересчёт держит цели зон на реальном SOC и свежем прогнозе.",
-        "hint_en": "How often to replan between the daily runs (15–600, default 120 — every two hours). Every replan writes the changed zone targets to the inverter, so the interval also sets how often the add-on writes to it. Frequent replans keep the zone targets on the measured SOC and a fresh forecast.",
+        "hint": "Как часто пересчитывать план между ежедневными расчётами (15–600, по умолчанию 120 — раз в два часа). Каждый пересчёт пишет в инвертор только зоны, которые начнутся до следующего пересчёта, и только изменения от шага SOC (понижение — от двух шагов). Частый пересчёт держит цели зон на реальном SOC и свежем прогнозе.",
+        "hint_en": "How often to replan between the daily runs (15–600, default 120 — every two hours). Each replan writes only the zones that start before the next one, and only changes of one SOC step or more (two steps down). Frequent replans keep the zone targets on the measured SOC and a fresh forecast.",
     },
     "apply_mode": {
         "type": "bool",

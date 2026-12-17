@@ -96,9 +96,10 @@ def _refresh_inverter_set() -> bool:
     return result["changed"]
 
 
-def run_pipeline(retrain_first: bool = True, notify: str = "always") -> None:
+def run_pipeline(retrain_first: bool = True, notify: str = "always", scheduled: bool = True) -> None:
     """One planning run. notify: "always" (daily, manual, grid change) or
-    "changes" (routine replans: notify only when something was written)."""
+    "changes" (routine replans: notify only when something was written).
+    scheduled: False for a run an event started (it writes only the reserve)."""
     with LOCK:
         if STATE["running"]:
             return
@@ -142,7 +143,7 @@ def run_pipeline(retrain_first: bool = True, notify: str = "always") -> None:
             except Exception:
                 # Retraining must never block the daily plan.
                 pass
-        pipeline.run(notify=notify, inverter_set_refresh=refresh_info)
+        pipeline.run(notify=notify, inverter_set_refresh=refresh_info, scheduled=scheduled)
         STATE["last_run"] = datetime.now(UTC).isoformat()
         STATE["sensors_hour"] = _hour_now()  # the run published this hour
         pipeline.notify_problem("run", "", None)
@@ -320,6 +321,15 @@ def soc_deviation_reason(report: dict, actual_pct: float, now: datetime) -> str 
     return None
 
 
+SCHEDULED_REASONS = ("плановый пересчёт", "ещё ни одного успешного расчёта")
+
+
+def scheduled_reason(reason: str) -> bool:
+    """Whether a trigger is the replan schedule, not an event: an event run
+    writes only the outage reserve to the inverter."""
+    return reason in SCHEDULED_REASONS
+
+
 def _trigger_reason(opts) -> str | None:
     """Why an unscheduled recalculation is due; None when the plan stands.
 
@@ -421,7 +431,9 @@ def scheduler() -> None:
                         # when they wrote something or failed to.
                         notify = "always" if reason.startswith("сеть") else "changes"
                         threading.Thread(
-                            target=run_pipeline, kwargs={"notify": notify}, daemon=True
+                            target=run_pipeline,
+                            kwargs={"notify": notify, "scheduled": scheduled_reason(reason)},
+                            daemon=True,
                         ).start()
             if not rescheduled:
                 threading.Thread(target=run_pipeline, daemon=True).start()
@@ -794,7 +806,7 @@ def _run_for_grid_event() -> None:
     now = datetime.now(UTC).isoformat()
     STATE["last_grid_run"] = now
     STATE["last_trigger"] = {"reason": STATE.get("grid_event_reason") or "сеть", "at": now}
-    run_pipeline(notify="always")
+    run_pipeline(notify="always", scheduled=False)
 
 
 def grid_watcher() -> None:

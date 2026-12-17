@@ -11,6 +11,7 @@ Inverter writes remain gated by the configured apply_mode.
 
 import bisect
 import csv
+import dataclasses
 import hashlib
 import json
 import math
@@ -1818,6 +1819,40 @@ def _inverter_flag(flag: dict, entity: str, zone: dict | None, opts: dict) -> di
     return item
 
 
+# Inverter memory: what a run writes. Only the zones the plan reaches before
+# the next scheduled run, a change of at least one SOC step up or two down,
+# and once a zone was written for its period, two steps either way. Runs that
+# an event started (the grid, a SOC deviation, an outage in progress) write
+# only the outage reserve. The reserve, the BMS calibration and a lowering
+# under a grid-charge flag going on are always written.
+WRITE_MARGIN = timedelta(minutes=30)  # a scheduled run may start late
+LOWER_STEPS = 2
+RETRY_LIMIT = 2  # unconfirmed sends of one value a day, then wait for tomorrow
+INVERTER_WRITES = "inverter_writes.json"
+
+
+@dataclasses.dataclass(frozen=True)
+class WriteRules:
+    """Which zone changes one run writes (see the constants above).
+
+    due: zones in effect or starting before the next scheduled run.
+    period: zone -> its period now (the end of the hours its value governs).
+    written: zone -> (period, value) of its last confirmed write.
+    reserve: zone -> outage-reserve %, written at once when the zone is below.
+    urgent: zones the BMS calibration charges, written at once.
+    exhausted: (zone or "flag N", value) sent RETRY_LIMIT times today unconfirmed.
+    scheduled: False for a run an event started.
+    """
+
+    due: frozenset = frozenset()
+    period: dict = dataclasses.field(default_factory=dict)
+    written: dict = dataclasses.field(default_factory=dict)
+    reserve: dict = dataclasses.field(default_factory=dict)
+    urgent: frozenset = frozenset()
+    exhausted: frozenset = frozenset()
+    scheduled: bool = True
+
+
 def write_targets(
     ent: dict,
     programs_by_inverter: dict[int, list[dict]],
@@ -1826,6 +1861,7 @@ def write_targets(
     step_pct: int,
     opts: dict,
     raise_only: bool = False,
+    rules: WriteRules | None = None,
 ) -> tuple[list[dict], int]:
     """Writes that bring each listed inverter to the plan, and the count held back.
 
@@ -1834,7 +1870,10 @@ def write_targets(
     own current value. Each inverter sets its own grid-charge entity, with its
     own select options (a slave's flag state comes from its zone read).
     raise_only (a plan the optimizer could not make: stand-in targets) holds
-    every lowering back. A zone whose grid-charge flag is being
+    every lowering back. rules (None: every change goes out) hold back what
+    the inverter's memory can do without: see WriteRules; a change held for a
+    later run counts as deferred, a change too small or a zone not yet due
+    does not. A zone whose grid-charge flag is being
     switched on is always written to its plan target, lowering included: the
     flag makes the zone's Batt% a grid-charge target, so a stale higher value
     would be bought from the grid. A raise goes out however small; only a
@@ -1861,6 +1900,17 @@ def write_targets(
                 continue
             if item["current"] == wanted:
                 continue
+            if rules is not None and not (
+                (flag.get("for_reserve") and flag["desired"]) or flag["n"] in rules.urgent
+            ):
+                if not rules.scheduled:
+                    deferred += 1
+                    continue
+                if flag["n"] not in rules.due:
+                    continue
+                if (f"flag {flag['n']}", wanted) in rules.exhausted:
+                    items.append({"prefix": prefix, "n": flag["n"], "error": _gave_up(label, wanted)})
+                    continue
             if flag["desired"]:
                 charging_on.add(flag["n"])
             items.append({
@@ -1873,6 +1923,14 @@ def write_targets(
             target = zone_pct.get(p["n"])
             if target is None or not (target > p["soc_pct"] or p["soc_pct"] - target >= step_pct):
                 continue
+            if rules is not None and p["n"] not in charging_on:
+                held = _held_by_rules(rules, p, target, step_pct)
+                if held == "deferred":
+                    deferred += 1
+                if held == "gave up":
+                    items.append({"prefix": prefix, "n": p["n"], "error": _gave_up(f"зона {p['n']}", target)})
+                if held:
+                    continue
             # A stand-in plan lowers nothing.
             if p["n"] not in charging_on and raise_only and target <= p["soc_pct"]:
                 deferred += 1
@@ -1893,6 +1951,124 @@ def write_targets(
                 "ok": f"зона {p['n']} ({p['from'][:5]}) {p['soc_pct']:.0f}→{target}%",
             })
     return items, deferred
+
+
+def _held_by_rules(rules: WriteRules, zone: dict, target: float, step_pct: int) -> str | None:
+    """Why the rules hold this zone change back: "deferred" (a later run
+    writes it), "skip" (too small, or the zone is not due yet), "gave up"
+    (the device refused it today); None when it goes out now."""
+    n, current = zone["n"], zone["soc_pct"]
+    if n in rules.urgent or (target > current and current < rules.reserve.get(n, 0)):
+        return None
+    period, value = rules.written.get(n, (None, None))
+    # Already written for this period: only a large change follows, and a
+    # lagging inverter (another value than written) is aligned like any zone.
+    again = period is not None and period == rules.period.get(n) and abs(value - current) < 0.5
+    up, down = (LOWER_STEPS, LOWER_STEPS) if again else (1, LOWER_STEPS)
+    if not (target - current >= up * step_pct or current - target >= down * step_pct):
+        return "skip"
+    if not rules.scheduled:
+        return "deferred"
+    if n not in rules.due:
+        return "skip"
+    if (n, float(target)) in rules.exhausted:
+        return "gave up"
+    return None
+
+
+def _write_state() -> dict:
+    try:
+        state = data_store.read_json(DATA / INVERTER_WRITES)
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def _replan_minutes(opts: dict) -> int:
+    try:
+        return min(600, max(15, int(opts.get("replan_minutes", 120))))
+    except (TypeError, ValueError):
+        return 120
+
+
+def write_rules(
+    state: dict, programs: list[dict], starts, tz, opts: dict, now: datetime,
+    reserve: dict, urgent, scheduled: bool,
+) -> WriteRules:
+    """This run's WriteRules from the zone layout and what earlier runs wrote."""
+    until = now + timedelta(minutes=_replan_minutes(opts)) + WRITE_MARGIN
+    due, period = set(), {}
+    for n, zone in optimize.zone_windows(programs, starts, tz).items():
+        if zone is None:
+            continue
+        hours, in_effect = zone.now
+        period[n] = (starts[hours[-1]] + pd.Timedelta(hours=1)).isoformat()
+        if in_effect or starts[zone.match] < until:
+            due.add(n)
+    written = {}
+    for key, entry in (state.get("zones") or {}).items():
+        try:
+            written[int(key)] = (str(entry["period"]), float(entry["value"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+    today = now.astimezone(tz).date().isoformat()
+    retries = state.get("retries") or {}
+    exhausted = set()
+    if retries.get("day") == today:
+        for key, count in (retries.get("counts") or {}).items():
+            what, _, value = key.rpartition("|")
+            if count >= RETRY_LIMIT:
+                exhausted.add((what, value) if what.startswith("flag") else (int(what), float(value)))
+    return WriteRules(
+        frozenset(due), period, written, dict(reserve), frozenset(urgent), frozenset(exhausted), scheduled
+    )
+
+
+def _write_key(item: dict) -> str:
+    if item["label"].startswith("зона "):
+        return f"{item['n']}|{float(item['expected'])}"
+    return f"flag {item['n']}|{item['expected']}"
+
+
+def record_writes(
+    state: dict, items: list[dict], confirmed: list[dict], rules: WriteRules, now: datetime, tz
+) -> dict:
+    """The state after this run's writes: the zones written for their
+    period, today's unconfirmed sends, and the sends per local day (14 days)."""
+    today = now.astimezone(tz).date().isoformat()
+    zones = dict(state.get("zones") or {})
+    retries = state.get("retries") or {}
+    counts = dict(retries.get("counts") or {}) if retries.get("day") == today else {}
+    sent = [item for item in items if item.get("sent")]
+    for item in sent:
+        key = _write_key(item)
+        if item in confirmed:
+            counts.pop(key, None)
+            if item["label"].startswith("зона "):
+                zones[str(item["n"])] = {"period": rules.period.get(item["n"]), "value": float(item["expected"])}
+        else:
+            counts[key] = counts.get(key, 0) + 1
+    days = dict(state.get("days") or {})
+    if sent:
+        days[today] = int(days.get(today, 0)) + len(sent)
+    days = {day: days[day] for day in sorted(days)[-14:]}
+    return {"zones": zones, "retries": {"day": today, "counts": counts}, "days": days}
+
+
+def write_counts(state: dict, now: datetime, tz) -> dict:
+    """Writes sent to the inverter today and over the last seven days."""
+    days = state.get("days") or {}
+    today = now.astimezone(tz).date()
+    week = {(today - timedelta(days=k)).isoformat() for k in range(7)}
+    return {
+        "today": int(days.get(today.isoformat(), 0)),
+        "week": sum(int(v) for d, v in days.items() if d in week),
+    }
+
+
+def _gave_up(label: str, value) -> str:
+    value = f"{value:g}%" if isinstance(value, (int, float)) else str(value)
+    return f"{label}: инвертор дважды не принял {value} — повторю завтра"
 
 
 def execute_writes(
@@ -2101,8 +2277,14 @@ def forecast_lines(totals: dict) -> list[str]:
     ]
 
 
-def deferred_line(count: int) -> str:
-    """Lowerings held back by a plan the optimizer could not make."""
+def deferred_line(count: int, scheduled: bool = True) -> str:
+    """Changes held back: by a run an event started (only the outage reserve
+    is written then), or by a plan the optimizer could not make."""
+    if not scheduled:
+        return (
+            f"• Внеплановый расчёт: в инвертор пишу только резерв на отключение; "
+            f"изменений ждут планового пересчёта: {count}"
+        )
     return (
         f"• Изменений ждут записи: {count}; цели зон понижу, "
         "когда оптимизатор снова рассчитает план"
@@ -3525,10 +3707,14 @@ def _apply_mode_still_on() -> bool:
         return False  # cannot confirm the owner still wants writes
 
 
-def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dict:
+def run(
+    notify: str = "always", inverter_set_refresh: dict | None = None, scheduled: bool = True
+) -> dict:
     """One planning run; notify "changes" sends the notification only when
     the run wrote to the inverter or hit a write error. inverter_set_refresh
-    is this run's history rebuild (or its error), reported only when given."""
+    is this run's history rebuild (or its error), reported only when given.
+    scheduled is False for a run an event started: it writes only the outage
+    reserve (and a calibration charge), the rest waits for a scheduled run."""
     snapshot_states()
     configured = options()
     learned_hardware = hardware.load(DATA)
@@ -4213,6 +4399,22 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         # only (parallel slaves follow it); independent writes each inverter
         # that is off the plan, then retries an unconfirmed write once.
         independent = ent["topology"] == "independent"
+        windows = optimize.zone_windows(programs, starts, tz)
+        zone_reserve = {
+            n: min(
+                optimize.reserve_floor_pct(
+                    reserve_floors_plan[:HORIZON_HOURS], zone.window, caps.soc_step_pct
+                ),
+                max_pct,
+            )
+            for n, zone in windows.items()
+            if zone is not None
+        }
+        write_now = datetime.now(UTC)
+        state = _write_state()
+        rules = write_rules(
+            state, programs, starts, tz, opts, write_now, zone_reserve, calib_zones, scheduled
+        )
         items, deferred = write_targets(
             ent,
             programs_by_inverter if independent else {0: programs},
@@ -4221,11 +4423,18 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             caps.soc_step_pct,
             opts,
             raise_only=stand_in_plan,
+            rules=rules,
         )
         # floor_input_entity is read only (the inverter's current SOC floor,
         # shown next to the recommendation); the add-on never writes it.
         confirmed, errors = execute_writes(items, caps.soc_step_pct, retry=independent)
         apply_errors += errors
+        try:
+            data_store.write_json(
+                DATA / INVERTER_WRITES, record_writes(state, items, confirmed, rules, write_now, tz)
+            )
+        except OSError:
+            pass  # the limits fall back to "nothing written yet"; the plan stands
         for item in confirmed:
             applied.append(item["prefix"] + item["ok"])
             # The summary is for the whole set: one entry per zone.
@@ -4406,9 +4615,12 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         if applied:
             lines.append(f"• Записано в инвертор: {', '.join(applied)}")
         elif not deferred:
-            lines.append("• Инвертор: все целевые SOC совпадают с текущими — записей не было")
+            lines.append(
+                "• Инвертор: записей не было — значения зон в пределах шага SOC "
+                "или их зоны ещё не наступают до следующего пересчёта"
+            )
         if deferred:
-            lines.append(deferred_line(deferred))
+            lines.append(deferred_line(deferred, scheduled))
         if apply_errors:
             lines.append(f"• Ошибка записи: {', '.join(apply_errors)}")
     if models_learning:
@@ -4489,7 +4701,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         if written:
             summary.append(f"• Записал: {'; '.join(written)}")
         if deferred:
-            summary.append(deferred_line(deferred))
+            summary.append(deferred_line(deferred, scheduled))
         if apply_errors:
             summary.append(f"• ⚠️ Не удалось записать: {', '.join(apply_errors)}")
     else:
@@ -4576,7 +4788,8 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         "issue_utc": issue.isoformat(),
         "site": site,
         "apply_mode": apply_mode,
-        "apply_deferred": {"count": deferred},
+        "apply_deferred": {"count": deferred, "scheduled": scheduled},
+        "inverter_writes": write_counts(_write_state(), datetime.now(UTC), tz),
         "data": {
             **({"inverter_set_refresh": inverter_set_refresh} if inverter_set_refresh is not None else {}),
             "audit_rows_appended": appended,

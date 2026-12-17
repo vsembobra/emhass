@@ -52,6 +52,9 @@ def fake_site(monkeypatch, tmp_path):
     # An empty fake history never saw a full charge, so the BMS calibration
     # would fire on every run; its own tests switch it on explicitly.
     opts["calibration_charge_enabled"] = False
+    # Every zone counts as due before the next run, whatever the clock says:
+    # the write window has its own tests (test_addon_write_rules).
+    monkeypatch.setattr(pipeline, "WRITE_MARGIN", pipeline.timedelta(days=2))
     services = []
 
     def setup(**overrides):

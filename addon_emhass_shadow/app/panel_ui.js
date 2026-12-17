@@ -52,7 +52,7 @@ const PANEL_I18N = {
     battery_spend:'Можно потратить ≈{v} кВт·ч', battery_floor_hint:'Нижний предел {f}% (оранжевая метка): ниже него батарея не разряжается, «можно потратить» считается до него.',
     battery_note:'«Без сети хватит» — если сеть пропадёт прямо сейчас: расчёт для важных приборов ({kw} кВт), без подзарядки от солнца.',
     battery_unknown:'Нет данных о заряде', solar_range_hint:'Пасмурно и ясно — границы прогноза: в 8 случаях из 10 выработка окажется между ними.', range_low:'пасмурно', range_mid:'ожидаем', range_high:'ясно',
-    application_deferred:'Изменений ждут записи: {n}',
+    application_deferred:'Изменений ждут записи: {n}', writes_count:'Записей в инвертор: сегодня {d}, за 7 дней {w}',
     q_outage:'Если отключат свет', q_solar:'Солнце на 24 часа', q_solar_today:'Солнце сегодня',
     when_today:'Сегодня, {d}', when_24h:'{a} → {b}', when_calc:'По расчёту {t}', when_night:'Ночь {a} → {b}',
     battery_today:'Сегодня, {d}: заряд от {min}% до {max}% (факт и план)',
@@ -161,7 +161,7 @@ const PANEL_I18N = {
     battery_spend:'≈{v} kWh can be used', battery_floor_hint:'Lower limit {f}% (the orange mark): the battery is not discharged below it; the usable energy is counted down to it.',
     battery_note:'"Lasts without the grid": if the grid goes down right now, counted for the essential appliances ({kw} kW) without any solar top-up.',
     battery_unknown:'No charge data', solar_range_hint:'Overcast and clear are the bounds of the forecast: in 8 cases out of 10 the production falls between them.', range_low:'overcast', range_mid:'expected', range_high:'clear',
-    application_deferred:'Changes waiting to be written: {n}',
+    application_deferred:'Changes waiting to be written: {n}', writes_count:'Inverter writes: today {d}, last 7 days {w}',
     q_outage:'If the grid goes down', q_solar:'Solar, next 24 hours', q_solar_today:'Solar today',
     when_today:'Today, {d}', when_24h:'{a} → {b}', when_calc:'As of the calculation at {t}', when_night:'Night {a} → {b}',
     battery_today:'Today, {d}: charge from {min}% to {max}% (measured and planned)',
@@ -269,6 +269,8 @@ function renderOverview() {
       : t('application_'+s.application))}</span>`,
     `<span>${esc(s.hasReport ? t('report_time',{v:reportTime(lastReport.issue_utc)}) : t('report_missing'))}</span>`
   ];
+  if (s.writesToday != null && s.writesWeek != null)
+    items.push(`<span>${esc(t('writes_count',{d:s.writesToday, w:s.writesWeek}))}</span>`);
   if (lastStatus.running) items.push(`<span>${esc(t('st_running'))}</span>`);
   const inverters = lastReport?.data?.inverters || [];
   if (inverters.length > 1 || inverters.some(i=>!i.available)) {

@@ -16,6 +16,7 @@
     const mode = status.apply_mode === true ? 'apply' : status.apply_mode === false ? 'shadow' : 'unknown';
     const deferred = r.apply_deferred || {};
     const deferredCount = number(deferred.count) ?? 0;
+    const writes = r.inverter_writes || {};
     let application = mode === 'shadow' ? 'shadow' : 'unknown';
     if (mode === 'apply' && report) {
       if (r.apply_mode !== true) application = 'pending';
@@ -36,6 +37,9 @@
       hasReport: !!report, mode, application, grid, stale, ageMinutes,
       hasWriteErrors: Array.isArray(a.apply_errors) && a.apply_errors.length > 0,
       deferredCount,
+      // Sends to the inverter's memory, only once the add-on writes to it.
+      writesToday: mode === 'apply' ? number(writes.today) : null,
+      writesWeek: mode === 'apply' ? number(writes.week) : null,
       batteryPct: batteryPct != null && batteryPct >= 0 && batteryPct <= 100 ? batteryPct : null,
       criticalKw, autonomyHours,
       energyKwh: autonomyHours == null ? null : Math.round(autonomyHours * criticalKw * 100) / 100,

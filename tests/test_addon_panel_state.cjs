@@ -153,6 +153,14 @@ test('only the latest day request draws, and a failed one is an error, not an em
   assert.equal(dayReply({...day, day: -1}, 3, 3), 'show');  // the server clamped the offset
 });
 
+test('the write counter shows only once the add-on writes', () => {
+  const r = report(); r.inverter_writes = {today: 4, week: 19};
+  const s = summary(r, status(), now);
+  assert.deepEqual([s.writesToday, s.writesWeek], [4, 19]);
+  const shadow = summary(r, {...status(), apply_mode: false}, now);
+  assert.deepEqual([shadow.writesToday, shadow.writesWeek], [null, null]);
+});
+
 test('writes held back are not "no changes needed"', () => {
   const r = report(); r.advisory.applied = [];
   r.apply_deferred = {count: 3};
