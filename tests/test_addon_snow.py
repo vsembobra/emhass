@@ -65,13 +65,13 @@ def test_snow_that_melts_on_bare_ground_is_not_an_event():
 def test_a_weather_model_without_snow_data_never_closes():
     weather = _weather().drop(columns=["snowfall", "snow_depth"])
     state = snow.update({}, weather, _audit({}), _log(), NOW)
-    assert not snow.closed_mask(state, pd.date_range(HOUR, periods=4, freq="h")).any()
+    assert not (snow.factor(state, pd.date_range(HOUR, periods=4, freq="h")) <= 0.0).any()
 
 
 def test_past_snow_without_production_closes_every_plan_hour():
     state = snow.update({}, _weather({_h(-5): 1.0}), _audit({}), _log(), NOW)
     assert snow.covered(state)
-    assert snow.closed_mask(state, pd.date_range(HOUR, periods=48, freq="h")).all()
+    assert (snow.factor(state, pd.date_range(HOUR, periods=48, freq="h")) <= 0.0).all()
 
 
 def test_production_after_the_snow_reopens_the_forecast():
@@ -79,7 +79,7 @@ def test_production_after_the_snow_reopens_the_forecast():
     state = snow.update({}, _weather({_h(-5): 1.0}), _audit({_h(-3): 1.0}), _log(), NOW)
     assert not snow.covered(state)
     assert state["confirmed_utc"] == _h(-3).isoformat()
-    assert not snow.closed_mask(state, pd.date_range(HOUR, periods=48, freq="h")).any()
+    assert not (snow.factor(state, pd.date_range(HOUR, periods=48, freq="h")) <= 0.0).any()
 
 
 def test_weak_production_does_not_reopen():
@@ -116,13 +116,13 @@ def test_production_before_or_during_the_snowfall_does_not_count():
 def test_forecast_snowfall_closes_from_its_hour():
     state = snow.update({}, _weather({_h(10): 10.0}), _audit({}), _log(), NOW)
     assert not snow.covered(state)
-    mask = snow.closed_mask(state, pd.date_range(HOUR, periods=48, freq="h"))
+    mask = (snow.factor(state, pd.date_range(HOUR, periods=48, freq="h")) <= 0.0)
     assert not mask[:10].any() and mask[10:].all()
 
 
 def test_snow_falling_this_hour_closes_from_now():
     state = snow.update({}, _weather({_h(0): 10.0}), _audit({}), _log(), NOW)
-    assert snow.closed_mask(state, pd.date_range(HOUR, periods=3, freq="h")).all()
+    assert (snow.factor(state, pd.date_range(HOUR, periods=3, freq="h")) <= 0.0).all()
 
 
 def test_the_closure_outlives_the_weather_window():
@@ -215,7 +215,7 @@ def test_snow_without_any_pv_measurement_does_not_close_for_good():
     audit["pv_measured_kw"] = np.nan
     state = snow.update({}, _weather({_h(-20): 1.0}), audit, _log(), NOW)
     assert state["unmeasured"] and not snow.covered(state)
-    assert not snow.closed_mask(state, pd.date_range(HOUR, periods=48, freq="h")).any()
+    assert not (snow.factor(state, pd.date_range(HOUR, periods=48, freq="h")) <= 0.0).any()
     # Too few unmeasured hours yet: still closed, as before.
     state = snow.update({}, _weather({_h(-4): 1.0}), audit, _log(), NOW)
     assert not state["unmeasured"] and snow.covered(state)
@@ -253,7 +253,7 @@ def test_steep_panels_shed_the_snow_sooner_than_flat_ones():
     assert 0.0 < _share(steep, 0) < _share(flat, 0) < 1.0
     assert _share(steep, 6) == 0.0 and _share(flat, 6) > 0.5
     # The forecast is cut by the share, not closed.
-    assert not snow.closed_mask(steep, pd.date_range(HOUR, periods=4, freq="h")).any()
+    assert not (snow.factor(steep, pd.date_range(HOUR, periods=4, freq="h")) <= 0.0).any()
 
 
 def test_frost_under_a_dark_sky_keeps_the_snow_and_sun_releases_it():
@@ -287,7 +287,7 @@ def test_production_overrules_the_model_both_ways():
     # 2 kW gave nothing: still covered, closed until production returns.
     dead = snow.update({}, _mild({_h(-20): 2.0}, 5.0), _audit({}), _log(), NOW, [(60.0, 5.0)])
     assert dead["held"] and snow.covered(dead)
-    assert snow.closed_mask(dead, pd.date_range(HOUR, periods=48, freq="h")).all()
+    assert (snow.factor(dead, pd.date_range(HOUR, periods=48, freq="h")) <= 0.0).all()
 
 
 def test_the_model_clearing_ends_the_covered_hours():

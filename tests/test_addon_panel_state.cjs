@@ -161,6 +161,11 @@ test('the write counter shows only once the add-on writes', () => {
   assert.deepEqual([shadow.writesToday, shadow.writesWeek], [null, null]);
 });
 
+test('without the grid the panel says writes pause', () => {
+  const r = report(); r.advisory.applied = []; r.advisory.writes_paused = 'grid_down';
+  assert.equal(summary(r, status(), now).application, 'paused');
+});
+
 test('writes held back are not "no changes needed"', () => {
   const r = report(); r.advisory.applied = [];
   r.apply_deferred = {count: 3};

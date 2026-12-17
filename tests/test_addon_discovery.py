@@ -166,28 +166,6 @@ def test_without_discovery_the_defaults_apply():
     assert opts == {**options_meta.DEFAULTS, "min_soc_pct": 25.0}
 
 
-def test_compact_keeps_the_owners_choices_only():
-    found = discovery.discover(_registry(), STATES, CORE)
-    stored = {
-        **options_meta.DEFAULTS,  # an older version saved every option
-        "min_soc_pct": 25.0,
-        "max_soc_pct": 95.0,  # hidden but chosen: stays
-        "entity_pv_power": "sensor.deye_pv_power",  # same as found: automatic now
-        "latitude": 50.45,
-    }
-    kept, dropped = discovery.compact(stored, found)
-    assert kept == {
-        **{key: stored[key] for key in options_meta.VISIBLE},
-        "max_soc_pct": 95.0,
-        "tou_grid_charge_entity_template": "none",  # empty meant "leave the flags alone"
-    }
-    assert "entity_pv_power" in dropped and "latitude" in dropped and "run_time" in dropped
-    after = discovery.effective(kept, found)
-    # The old version read the empty template as "leave the flags alone": still so.
-    assert after["tou_grid_charge_entity_template"] == ""
-    assert after["max_soc_pct"] == 95.0 and after["min_soc_pct"] == 25.0
-
-
 def _supervisor(monkeypatch, tmp_path, stored):
     monkeypatch.setattr(pipeline, "DATA", tmp_path)
     monkeypatch.setenv("SUPERVISOR_TOKEN", "x")

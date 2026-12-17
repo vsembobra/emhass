@@ -122,6 +122,7 @@ schema:
   tou_soc_step_pct: int(1,10)?
   tou_grid_charge_entity_template: str?
   outage_memory_days: int(3,60)?
+  autonomy_after_hours: int(6,168)?
   history_statistics_days: int(0,730)?
   replan_minutes: int(15,600)?
   tou_grid_charge_on_option: str?
@@ -305,6 +306,9 @@ translations:
       outage_memory_days:
         name: Память серии отключений, дней
         description: "Отключения идут сериями. Пока последнее отключение было не больше этого числа дней назад, серия считается идущей: аддон держит резерв по реальной длительности её отключений и поднимает его в часы, когда отключали. Дольше тишины — серия закончилась, резерв не держится (3–60, по умолчанию 14)."
+      autonomy_after_hours:
+        name: Без сети дольше, часов — это автономная работа
+        description: "Если сети нет дольше этого числа часов, аддон считает это работой без сети по выбору (например, выключен рубильник весной и летом), а не аварией: такое отключение не попадает в статистику отключений и не раздувает резерв после возврата сети (6–168, по умолчанию 24). Поднимите, если настоящие отключения у вас бывают длиннее."
       history_statistics_days:
         name: Глубина долгосрочной статистики, дней
         description: "Сколько дней почасовой статистики Home Assistant подтянуть при первом запуске и по кнопке «Загрузить историю» — сверх подробной истории recorder (0–730, по умолчанию 365). HA хранит её месяцами для сенсоров с state_class; с ней модели сразу учатся на сезонах вашего дома. 0 = не использовать."
@@ -499,6 +503,9 @@ translations:
       outage_memory_days:
         name: Outage series memory, days
         description: "Outages come in series. While the last outage is at most this many days old the series is live: the add-on holds a reserve sized on its real outage durations and raises it in the hours it hit. Longer quiet means the series is over and no reserve is held (3-60, default 14)."
+      autonomy_after_hours:
+        name: Off the grid longer, hours — living off-grid
+        description: "Without the grid for longer than this many hours, the add-on treats it as living off-grid by choice (e.g. a breaker switched off in spring and summer), not as a grid fault: it stays out of the outage statistics and does not inflate the reserve once the grid is back (6-168, default 24). Raise it if your real outages last longer."
       history_statistics_days:
         name: Long-term statistics depth, days
         description: "How many days of Home Assistant hourly statistics to pull on first start and via 'Backfill history', beyond the detailed recorder history (0-730, default 365). HA keeps them for months for sensors with a state_class, so the models learn your home's seasons at once. 0 = off."

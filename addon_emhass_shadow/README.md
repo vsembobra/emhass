@@ -91,10 +91,10 @@ plan ──► TOU zone SOC targets, grid-charge flags, BMS calibration
 A full run takes place once a day at `run_time`, with **replanning every two
 hours** in between (`replan_minutes`, 120 minutes by default). The add-on learns
 immediately from Home Assistant when the grid goes down or returns (a WebSocket subscription to the
-grid-status entity) and replans after about 15 seconds, at most once every 2 minutes
+grid-status entity) and replans after about 15 seconds, at most once an hour
 if the grid is unstable. Polling every 10 minutes remains a fallback. It also replans
 when SOC deviates from the plan by more than 10 percentage points (at most once every 20 minutes) and
-every 30 minutes during an outage. During cheap-rate hours, only
+every hour during an outage. During cheap-rate hours, only
 falling behind the plan counts: Deye starts charging as soon as a zone's target exceeds SOC, while the plan schedules charging
 for the last cheap-rate hours, so the battery being “ahead of plan” at night is normal.
 
@@ -114,6 +114,14 @@ Always written at once: a zone below the outage reserve, the BMS calibration
 charge, and a zone lowered because its grid-charge flag goes on (a stale higher
 value would be bought from the grid). The status line shows how many writes
 the inverter got today and over the last seven days.
+
+While the grid is down nothing is written at all: without the grid the
+inverter discharges to its shutdown SOC whatever the zones say. A stretch
+without the grid longer than `autonomy_after_hours` (24 h by default, 6–168)
+counts as living off-grid by choice — a breaker switched off in spring and
+summer — not as an outage: it raises no outage alerts and stays out of the
+outage statistics, so the reserve is not held at a full battery for the whole
+series memory after the grid is back.
 
 ---
 

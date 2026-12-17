@@ -80,6 +80,7 @@ DEFAULTS = {
     "tou_soc_step_pct": 5,
     "tou_grid_charge_entity_template": "",
     "outage_memory_days": 14,
+    "autonomy_after_hours": 24,
     "history_statistics_days": 365,
     "replan_minutes": 120,
     "tou_grid_charge_on_option": "",
@@ -392,6 +393,13 @@ OPTION_META = {
         "hint": "Отключения идут сериями. Пока последнее отключение было не больше этого числа дней назад, серия считается идущей и резерв держится по её реальной длительности. Дольше тишины — серия закончилась (3–60, по умолчанию 14).",
         "hint_en": "Outages come in series. While the last outage is at most this many days old the series is live and the reserve follows its real durations. Longer quiet means the series is over (3–60, default 14).",
     },
+    "autonomy_after_hours": {
+        "type": "int", "min": 6, "max": 168, "unit": "ч",
+        "label": "Без сети дольше — это автономная работа",
+        "label_en": "Off the grid longer — living off-grid",
+        "hint": "Если сети нет дольше этого числа часов, аддон считает это работой без сети по выбору (например, выключен рубильник весной и летом), а не аварией: такое отключение не попадает в статистику отключений и не раздувает резерв после возврата сети (6–168, по умолчанию 24). Поднимите, если настоящие отключения у вас бывают длиннее.",
+        "hint_en": "Without the grid for longer than this many hours, the add-on treats it as living off-grid by choice (e.g. a breaker switched off in spring and summer), not as a grid fault: it stays out of the outage statistics and does not inflate the reserve once the grid is back (6–168, default 24). Raise it if your real outages last longer.",
+    },
     "autotune": {
         "type": "bool",
         "label": "Автонастройка по данным",
@@ -607,7 +615,7 @@ OPTION_GROUPS = [
     ]},
     {"title": "Резерв и приоритет", "title_en": "Reserve and priority", "keys": [
         "priority_mode",
-        "reserve_cold_start_hours", "reserve_pv_aware", "outage_memory_days",
+        "reserve_cold_start_hours", "reserve_pv_aware", "outage_memory_days", "autonomy_after_hours",
     ]},
     {"title": "Переносимые нагрузки", "title_en": "Flexible loads", "keys": [
         "deferrable_loads",

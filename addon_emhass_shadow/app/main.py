@@ -135,8 +135,8 @@ def run_pipeline(retrain_first: bool = True, notify: str = "always", scheduled: 
             # History now matches the new inverter set: retrain on it at once.
             try:
                 _report_retrain_problems(retrain.retrain_if_due(force=True))
-            except Exception:
-                pass
+            except Exception as error:
+                print(f"retrain after the inverter set changed failed: {error!r}", flush=True)
         elif retrain_first:
             try:
                 _report_retrain_problems(retrain.retrain_if_due())
@@ -241,8 +241,7 @@ def latest_report() -> dict | None:
 
 
 TRIGGER_MIN_INTERVAL = timedelta(minutes=20)  # rate limit for event-driven runs
-OUTAGE_REPLAN = timedelta(minutes=30)  # remaining time and autonomy during an outage
-DEFAULT_REPLAN_MINUTES = 120  # MPC cadence: replan when the last run is older
+OUTAGE_REPLAN = timedelta(hours=1)  # remaining time and autonomy during an outage
 
 
 def _hour_now() -> str:
@@ -265,11 +264,7 @@ def publish_current_hour() -> None:
 
 
 def replan_interval(opts) -> timedelta:
-    try:
-        minutes = int(opts.get("replan_minutes", DEFAULT_REPLAN_MINUTES))
-    except (TypeError, ValueError):
-        minutes = DEFAULT_REPLAN_MINUTES
-    return timedelta(minutes=min(600, max(15, minutes)))
+    return timedelta(minutes=pipeline.replan_minutes(opts))
 TRIGGER_SOC_DEVIATION_PP = 10.0  # replan when SOC leaves the plan by this much
 TICK_SECONDS = 600
 
@@ -321,7 +316,9 @@ def soc_deviation_reason(report: dict, actual_pct: float, now: datetime) -> str 
     return None
 
 
-SCHEDULED_REASONS = ("плановый пересчёт", "ещё ни одного успешного расчёта")
+REASON_FIRST = "ещё ни одного успешного расчёта"
+REASON_REPLAN = "плановый пересчёт"
+SCHEDULED_REASONS = (REASON_FIRST, REASON_REPLAN)
 
 
 def scheduled_reason(reason: str) -> bool:
@@ -333,12 +330,12 @@ def scheduled_reason(reason: str) -> bool:
 def _trigger_reason(opts) -> str | None:
     """Why an unscheduled recalculation is due; None when the plan stands.
 
-    Triggers: the grid binary changed state (outage or restore), the plan
-    is older than the replan interval (two hours by default — the solve takes
+    Triggers: the plan is older than the replan interval (two hours by default — the solve takes
     milliseconds, and a fresh plan keeps the zone values on the measured
     SOC), or the battery SOC deviates from the current hour's optimizer plan
     by more than 10 pp. Triggered runs are rate-limited to one per 20
-    minutes so a flapping sensor cannot spin the pipeline.
+    minutes so a flapping sensor cannot spin the pipeline. A grid change seen
+    here is queued like the watcher's (on_grid_change): at most one an hour.
     """
     last_trigger = STATE.get("last_trigger")
     if last_trigger is not None:
@@ -353,15 +350,16 @@ def _trigger_reason(opts) -> str | None:
             previous = STATE.get("grid_state")
             STATE["grid_state"] = state
             STATE["grid_observed_utc"] = datetime.now(UTC).isoformat()
-            if previous in ("on", "off") and state in ("on", "off") and state != previous:
-                return f"сеть {previous} -> {state}"
+            # A change the watcher missed joins the same queue and the same
+            # hourly limit as the watcher's own.
+            on_grid_change(previous, state)
     except Exception:
         pass
     last_run = STATE.get("last_run")
     if last_run is None:
-        return "ещё ни одного успешного расчёта"
+        return REASON_FIRST
     if datetime.now(UTC) - datetime.fromisoformat(last_run) >= replan_interval(opts):
-        return "плановый пересчёт"
+        return REASON_REPLAN
     report = latest_report()
     if ((report or {}).get("advisory") or {}).get("outage_now") and (
         datetime.now(UTC) - datetime.fromisoformat(last_run) >= OUTAGE_REPLAN
@@ -737,7 +735,7 @@ class Handler(BaseHTTPRequestHandler):
 # within seconds instead of at the next 10-minute poll (which stays as the
 # fallback while the WebSocket is down).
 GRID_EVENT_DELAY_S = 15.0  # let the recorder commit the transition first
-GRID_EVENT_MIN_GAP = timedelta(minutes=2)  # a flapping grid cannot spin runs
+GRID_EVENT_MIN_GAP = timedelta(hours=1)  # a flapping grid: one replan (and notification) an hour
 WATCH_RECONNECT_S = 3600.0  # resubscribe hourly: picks up option edits
 
 
@@ -796,10 +794,12 @@ _GRID_EVENT_LOCK = threading.Lock()
 
 def _run_for_grid_event() -> None:
     last = STATE.get("last_grid_run")
-    if STATE["running"] or (
-        last is not None and datetime.now(UTC) - datetime.fromisoformat(last) < GRID_EVENT_MIN_GAP
-    ):
-        threading.Timer(30.0, _run_for_grid_event).start()  # coalesce, try again
+    wait = 0.0
+    if last is not None:
+        wait = (GRID_EVENT_MIN_GAP - (datetime.now(UTC) - datetime.fromisoformat(last))).total_seconds()
+    if STATE["running"] or wait > 0:
+        # Coalesce: try again once the gap is over (or the running run is done).
+        threading.Timer(max(30.0, wait), _run_for_grid_event).start()
         return
     with _GRID_EVENT_LOCK:
         STATE["grid_event_pending"] = False  # a change from now on queues the next run
@@ -836,6 +836,8 @@ def main() -> None:
             if any(migrated.values()):
                 print(f"storage migration: {migrated}", flush=True)
         data_store.compact_data(DATA)
+        for retired in ("apply_state.json", "alignment_failures.json"):  # write interval, gone in 0.41.0
+            data_store.remove(DATA / retired)
     except (OSError, EOFError, zlib.error) as error:
         # Atomic migration leaves legacy data readable; a full disk must not
         # prevent the panel from opening or the last good model from running.

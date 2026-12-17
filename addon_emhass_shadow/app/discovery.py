@@ -523,27 +523,3 @@ def load_options(data_dir: Path) -> dict:
 def missing_required(opts: dict) -> list[str]:
     keys = (*REQUIRED_KEYS, *LOCATION_KEYS)
     return [key for key in keys if not str(opts.get(key) or "").strip()]
-
-
-def compact(stored: dict, discovered: dict) -> tuple[dict, list[str]]:
-    """Stored options without values that only repeat what would apply anyway.
-
-    Settings saved by an older version hold every option, so none of them
-    could be found automatically. A hidden option equal to its default or to
-    what was found is dropped (same behaviour, now automatic); a value the
-    owner chose stays. An empty grid-charge template meant "leave the flags
-    alone" and becomes "none", so a found template never starts steering
-    the inverter on its own.
-    """
-    found = discovered.get("found") or {}
-    kept, dropped = {}, []
-    for key, value in stored.items():
-        if key in options_meta.VISIBLE or key not in options_meta.DEFAULTS:
-            kept[key] = value
-        elif key == "tou_grid_charge_entity_template" and _unset(value) and found.get(key):
-            kept[key] = NONE
-        elif value == options_meta.DEFAULTS[key] or (key in found and value == found[key]):
-            dropped.append(key)
-        else:
-            kept[key] = value
-    return kept, dropped

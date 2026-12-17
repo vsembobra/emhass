@@ -21,6 +21,7 @@
     if (mode === 'apply' && report) {
       if (r.apply_mode !== true) application = 'pending';
       else if (a.apply_errors && a.apply_errors.length) application = 'error';
+      else if (a.writes_paused === 'grid_down') application = 'paused';
       else if (Array.isArray(a.applied)) {
         // Held back (a stand-in plan lowers nothing) is not "nothing to change".
         application = a.applied.length ? 'verified' : deferredCount > 0 ? 'deferred' : 'unchanged';

@@ -1826,7 +1826,8 @@ def _inverter_flag(flag: dict, entity: str, zone: dict | None, opts: dict) -> di
 # only the outage reserve. The reserve, the BMS calibration and a lowering
 # under a grid-charge flag going on are always written.
 WRITE_MARGIN = timedelta(minutes=30)  # a scheduled run may start late
-LOWER_STEPS = 2
+LOWER_STEPS = 2  # a lowering is a saving, not a safety: it waits for two steps
+AGAIN_STEPS = 2  # a zone already written for its period moves only this far
 RETRY_LIMIT = 2  # unconfirmed sends of one value a day, then wait for tomorrow
 INVERTER_WRITES = "inverter_writes.json"
 
@@ -1900,6 +1901,9 @@ def write_targets(
                 continue
             if item["current"] == wanted:
                 continue
+            if rules is not None and (f"flag {flag['n']}", wanted) in rules.exhausted:
+                items.append({"prefix": prefix, "n": flag["n"], "error": _gave_up(label, wanted)})
+                continue
             if rules is not None and not (
                 (flag.get("for_reserve") and flag["desired"]) or flag["n"] in rules.urgent
             ):
@@ -1907,9 +1911,6 @@ def write_targets(
                     deferred += 1
                     continue
                 if flag["n"] not in rules.due:
-                    continue
-                if (f"flag {flag['n']}", wanted) in rules.exhausted:
-                    items.append({"prefix": prefix, "n": flag["n"], "error": _gave_up(label, wanted)})
                     continue
             if flag["desired"]:
                 charging_on.add(flag["n"])
@@ -1958,21 +1959,21 @@ def _held_by_rules(rules: WriteRules, zone: dict, target: float, step_pct: int) 
     writes it), "skip" (too small, or the zone is not due yet), "gave up"
     (the device refused it today); None when it goes out now."""
     n, current = zone["n"], zone["soc_pct"]
+    if (n, float(target)) in rules.exhausted:
+        return "gave up"  # resending what the device refused only wears its memory
     if n in rules.urgent or (target > current and current < rules.reserve.get(n, 0)):
         return None
     period, value = rules.written.get(n, (None, None))
     # Already written for this period: only a large change follows, and a
     # lagging inverter (another value than written) is aligned like any zone.
     again = period is not None and period == rules.period.get(n) and abs(value - current) < 0.5
-    up, down = (LOWER_STEPS, LOWER_STEPS) if again else (1, LOWER_STEPS)
+    up, down = (AGAIN_STEPS, max(AGAIN_STEPS, LOWER_STEPS)) if again else (1, LOWER_STEPS)
     if not (target - current >= up * step_pct or current - target >= down * step_pct):
         return "skip"
     if not rules.scheduled:
         return "deferred"
     if n not in rules.due:
         return "skip"
-    if (n, float(target)) in rules.exhausted:
-        return "gave up"
     return None
 
 
@@ -1984,7 +1985,8 @@ def _write_state() -> dict:
     return state if isinstance(state, dict) else {}
 
 
-def _replan_minutes(opts: dict) -> int:
+def replan_minutes(opts: dict) -> int:
+    """The replan interval in minutes (replan_minutes, 15–600, default 120)."""
     try:
         return min(600, max(15, int(opts.get("replan_minutes", 120))))
     except (TypeError, ValueError):
@@ -1992,13 +1994,14 @@ def _replan_minutes(opts: dict) -> int:
 
 
 def write_rules(
-    state: dict, programs: list[dict], starts, tz, opts: dict, now: datetime,
+    state: dict, windows: dict, starts, tz, opts: dict, now: datetime,
     reserve: dict, urgent, scheduled: bool,
 ) -> WriteRules:
-    """This run's WriteRules from the zone layout and what earlier runs wrote."""
-    until = now + timedelta(minutes=_replan_minutes(opts)) + WRITE_MARGIN
+    """This run's WriteRules from the zone windows (optimize.zone_windows)
+    and what earlier runs wrote."""
+    until = now + timedelta(minutes=replan_minutes(opts)) + WRITE_MARGIN
     due, period = set(), {}
-    for n, zone in optimize.zone_windows(programs, starts, tz).items():
+    for n, zone in windows.items():
         if zone is None:
             continue
         hours, in_effect = zone.now
@@ -2141,6 +2144,22 @@ def autonomy(
     if critical_kw <= 0.05 or capacity_kwh <= 0:
         return None
     return max(0.0, soc - min_soc) * capacity_kwh * discharge_efficiency / critical_kw
+
+
+GRID_DOWN_LINE = (
+    "• Сети нет: в инвертор не пишу — без сети он не смотрит на зоны; "
+    "запишу, когда сеть вернётся"
+)
+
+
+def off_grid_line(event, now: datetime) -> str:
+    """A stretch without the grid long enough to be the owner's choice."""
+    hours = (now - pd.Timestamp(event.start).to_pydatetime()).total_seconds() / 3600
+    return (
+        f"• Без сети уже {hours:.0f} ч — считаю это работой без сети по выбору "
+        "(например, выключен рубильник), а не аварией: в статистику отключений "
+        "и в резерв это не попадает"
+    )
 
 
 def outage_now_line(info: dict) -> str:
@@ -3038,13 +3057,6 @@ def _fallback_pv_forecast(
     # economy priority size the night charge for less sun than balanced.
     p90 = np.maximum(clearsky * 0.85, p50)
     return list(p10), list(p50), list(p90)
-
-
-def _soc_bounds(opts: dict) -> tuple[float, float]:
-    """Percent keys (min_soc_pct) win; pre-0.7 fraction keys still work."""
-    if "min_soc_pct" in opts:
-        return float(opts["min_soc_pct"]) / 100.0, float(opts["max_soc_pct"]) / 100.0
-    return float(opts["min_soc"]), float(opts["max_soc"])
 
 
 def _clamp_soh(value: float) -> float:
@@ -4024,8 +4036,8 @@ def run(
     settings = ReserveSettings(
         nominal_capacity_kwh=opts["capacity_kwh"],
         soh=soh,
-        floor_soc=_soc_bounds(opts)[0],
-        max_soc=_soc_bounds(opts)[1],
+        floor_soc=optimize.soc_bounds(opts)[0],
+        max_soc=optimize.soc_bounds(opts)[1],
         discharge_efficiency=opts["discharge_efficiency"],
         cold_start_kw=cold_start_kw(audit),
         # Minimum autonomy: a reserve kept even with no outage series (0 = none).
@@ -4037,7 +4049,11 @@ def run(
         profile_mode="all_hours",
         site_timezone=site["time_zone"],
     )
-    events = load_outage_events()
+    all_events = load_outage_events()
+    # The grid is down right now (an open measured stretch, outage or not).
+    grid_down = any(e.source == "measured" and e.end is None for e in all_events)
+    events, autonomous = policy.split_autonomous(all_events, issue, policy.autonomy_hours(opts))
+    off_grid = next((e for e in autonomous if e.end is None), None)
     observations = outage_load_observations(audit)
     plan = calculate_reserve(issue, events, observations, settings)
     # Outage series or quiet: only a live series earns an outage reserve.
@@ -4049,8 +4065,8 @@ def run(
                 audit, learning.read_forecast_log(DATA / "forecast_log.jsonl"), opts, tz, issue, soh
             )
             tuner.save(DATA, tuning)
-        except Exception:
-            pass  # tuning is advisory; the plan runs on the default mode
+        except Exception as error:  # tuning is advisory; the plan runs on the default mode
+            print(f"autotune skipped: {error!r}", flush=True)
     # Extra margin on top of the series reserve, in hours of critical load:
     # the smallest the priority allows, or the tuner's pick under autotune.
     margin_hours = tuner.tuned_margin(opts, tuning) if regime["active"] else 0.0
@@ -4186,7 +4202,7 @@ def run(
 
     floor_entity = ent["floor_input"]
     floor_warning: str | None = None
-    current_floor = _soc_bounds(opts)[0]
+    current_floor = optimize.soc_bounds(opts)[0]
     if floor_entity:
         try:
             current_floor = float(ha_get(f"/api/states/{floor_entity}")["state"]) / 100.0
@@ -4232,7 +4248,7 @@ def run(
     calib_zones = (
         calibration.zones_in_window(programs, starts, tz, calib_window) if calib_window else set()
     )
-    full_soc = _soc_bounds(opts)[1]
+    full_soc = optimize.soc_bounds(opts)[1]
     if calib_window and not calib_zones:
         # No zone lies wholly inside the window (yet): nothing would carry the
         # charge, so the plan is not asked for it and the report does not
@@ -4301,7 +4317,7 @@ def run(
     )
     autonomy_hours = autonomy(
         float(battery_now) / 100.0,
-        _soc_bounds(opts)[0],
+        optimize.soc_bounds(opts)[0],
         float(opts["capacity_kwh"]) * soh,
         settings.discharge_efficiency,
         plan.critical_load_kw,
@@ -4312,7 +4328,7 @@ def run(
         memory,
         policy.priority(opts)["reserve_quantile"],
         soc=float(battery_now) / 100.0,
-        min_soc=_soc_bounds(opts)[0],
+        min_soc=optimize.soc_bounds(opts)[0],
         capacity_kwh=float(opts["capacity_kwh"]) * soh,
         discharge_efficiency=settings.discharge_efficiency,
         critical_kw=plan.critical_load_kw,
@@ -4379,6 +4395,11 @@ def run(
     if opts.get("apply_mode", False) and inverter_notes:
         # Never write zones planned on a stand-in SOC or zone layout.
         apply_errors.append("запись пропущена: " + "; ".join(inverter_notes))
+    elif opts.get("apply_mode", False) and grid_down:
+        # Without the grid the inverter discharges to its shutdown SOC
+        # whatever the zones say: a write now only wears its memory. The run
+        # that the grid's return starts writes what is needed then.
+        pass
     elif opts.get("apply_mode", False):
         zone_pct = {}
         if optimizer_plan is not None and not optimizer_plan.get("floor_relaxed"):
@@ -4392,8 +4413,8 @@ def run(
         # Bounds on the inverter's own step: a value between two steps reads
         # back rounded and would be sent again on every run.
         step = max(1, int(caps.soc_step_pct))
-        min_pct = math.ceil(int(round(_soc_bounds(opts)[0] * 100)) / step) * step
-        max_pct = max(min_pct, math.floor(int(round(_soc_bounds(opts)[1] * 100)) / step) * step)
+        min_pct = math.ceil(int(round(optimize.soc_bounds(opts)[0] * 100)) / step) * step
+        max_pct = max(min_pct, math.floor(int(round(optimize.soc_bounds(opts)[1] * 100)) / step) * step)
         zone_pct = {n: min(max(int(round(v)), min_pct), max_pct) for n, v in zone_pct.items()}
         # One plan for every inverter. Single and parallel write the master
         # only (parallel slaves follow it); independent writes each inverter
@@ -4413,7 +4434,7 @@ def run(
         write_now = datetime.now(UTC)
         state = _write_state()
         rules = write_rules(
-            state, programs, starts, tz, opts, write_now, zone_reserve, calib_zones, scheduled
+            state, windows, starts, tz, opts, write_now, zone_reserve, calib_zones, scheduled
         )
         items, deferred = write_targets(
             ent,
@@ -4495,6 +4516,7 @@ def run(
         head = f"План батареи на {issue.astimezone(tz):%d.%m}"
         head += (
             " — применён частично (есть ошибки записи):" if apply_errors
+            else " — сети нет, в инвертор не пишу:" if grid_down
             else " — изменения ждут следующей записи:" if deferred and not applied
             else " — применён в инвертор:"
         )
@@ -4503,6 +4525,7 @@ def run(
     lines = [
         head,
         *([outage_now_line(outage_now)] if outage_now else []),
+        *([off_grid_line(off_grid, issue)] if off_grid else []),
         f"• Нагрузка 24 ч, кВт·ч: P50 {load_day['p50']} (P10 {load_day['p10']} … P90 {load_day['p90']})",
         pv_line,
         *([snow_line] if snow_line else []),
@@ -4611,7 +4634,9 @@ def run(
             "• Внимание: резерв на отключение не помещается в батарею, нехватка "
             f"{reserve_shortfall_kwh:.1f} кВт·ч"
         )
-    if apply_mode:
+    if apply_mode and grid_down:
+        lines.append(GRID_DOWN_LINE)
+    elif apply_mode:
         if applied:
             lines.append(f"• Записано в инвертор: {', '.join(applied)}")
         elif not deferred:
@@ -4675,12 +4700,18 @@ def run(
     if apply_mode:
         title = f"План батареи на {issue.astimezone(tz):%d.%m}" + (
             " — записан частично, есть ошибки" if apply_errors
+            else " — сети нет, в инвертор не пишу" if grid_down
             else " — изменения ждут следующей записи" if deferred and not applied
             else " — записан в инвертор"
         )
     else:
         title = f"Теневой план на {issue.astimezone(tz):%d.%m} — в инвертор ничего не записано"
-    summary = [title, *([outage_now_line(outage_now)] if outage_now else [])]
+    summary = [
+        title,
+        *([outage_now_line(outage_now)] if outage_now else []),
+        *([off_grid_line(off_grid, issue)] if off_grid else []),
+        *([GRID_DOWN_LINE] if apply_mode and grid_down else []),
+    ]
     battery_line = f"• Батарея сейчас {battery_now}%"
     if autonomy_hours is not None:
         battery_line += f", при отключении сети хватит ≈{autonomy_hours:.0f} ч"
@@ -4788,7 +4819,7 @@ def run(
         "issue_utc": issue.isoformat(),
         "site": site,
         "apply_mode": apply_mode,
-        "apply_deferred": {"count": deferred, "scheduled": scheduled},
+        "apply_deferred": {"count": deferred},
         "inverter_writes": write_counts(_write_state(), datetime.now(UTC), tz),
         "data": {
             **({"inverter_set_refresh": inverter_set_refresh} if inverter_set_refresh is not None else {}),
@@ -4906,6 +4937,8 @@ def run(
             "grid_charge": grid_charge,
             "autonomy_hours": None if autonomy_hours is None else round(autonomy_hours, 2),
             "outage_now": outage_now,
+            "off_grid_since_utc": off_grid.start.isoformat() if off_grid else None,
+            "writes_paused": "grid_down" if apply_mode and grid_down else None,
             "optimizer": optimizer_plan,
             "applied": applied,
             "apply_errors": apply_errors,

@@ -42,12 +42,8 @@ MIN_WINDOWS = 3
 UNSERVED_TOLERANCE_KWH = 0.05
 
 
-def _soc_bounds(opts: dict) -> tuple[float, float]:
-    return optimize.soc_bounds(opts)
-
-
 def battery_from_options(opts: dict, soh: float = 1.0) -> Battery:
-    min_soc, max_soc = _soc_bounds(opts)
+    min_soc, max_soc = optimize.soc_bounds(opts)
     return Battery(
         capacity_kwh=float(opts["capacity_kwh"]) * soh,
         min_soc=min_soc,
@@ -61,7 +57,7 @@ def battery_from_options(opts: dict, soh: float = 1.0) -> Battery:
 
 
 def settings_from_options(opts: dict, soh: float = 1.0) -> ReserveSettings:
-    min_soc, max_soc = _soc_bounds(opts)
+    min_soc, max_soc = optimize.soc_bounds(opts)
     return ReserveSettings(
         nominal_capacity_kwh=float(opts["capacity_kwh"]),
         soh=soh,

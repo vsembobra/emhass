@@ -91,6 +91,33 @@ def outage_regime(events, now: datetime, memory: float) -> dict:
     }
 
 
+DEFAULT_AUTONOMY_HOURS = 24.0
+
+
+def autonomy_hours(opts: dict) -> float:
+    """Hours without the grid after which it is the owner's own choice."""
+    try:
+        return min(168.0, max(6.0, float(opts.get("autonomy_after_hours", DEFAULT_AUTONOMY_HOURS))))
+    except (TypeError, ValueError):
+        return DEFAULT_AUTONOMY_HOURS
+
+
+def split_autonomous(events, now: datetime, hours: float) -> tuple[list, list]:
+    """(outages, off-grid stretches): a measured stretch without the grid
+    longer than ``hours``, finished or still open, is the owner living off the
+    battery and the sun (a breaker switched off in spring), not a grid fault.
+    It stays out of the outage statistics: a three-day stretch would make the
+    reserve hold a full battery for the whole series memory after it."""
+    outages, autonomous = [], []
+    for event in events:
+        long = (event.end or now) - event.start > timedelta(hours=hours)
+        if getattr(event, "source", None) == "measured" and long:
+            autonomous.append(event)
+        else:
+            outages.append(event)
+    return outages, autonomous
+
+
 def recent_events(events, now: datetime, memory: float) -> list:
     """Events of the live series (measured, ended or open within memory)."""
     cutoff = now - timedelta(days=memory)

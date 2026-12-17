@@ -66,6 +66,9 @@ def test_an_event_run_writes_only_the_reserve_and_the_calibration(fake_site):  #
 def test_a_value_refused_twice_today_waits_for_tomorrow(fake_site):  # noqa: F811
     written, _ = _write(fake_site, 40.0, 60, _rules(exhausted=frozenset({(1, 60.0)})))
     assert len(written) == 1 and "дважды не принял 60%" in written[0]
+    # The reserve and the calibration too: resending a refused value only wears the memory.
+    written, _ = _write(fake_site, 20.0, 60, _rules(exhausted=frozenset({(1, 60.0)}), urgent=frozenset({1})))
+    assert len(written) == 1 and "дважды не принял" in written[0]
 
 
 def test_the_flag_that_lowers_a_zone_still_takes_it_down(fake_site):  # noqa: F811
@@ -83,10 +86,11 @@ def test_rules_due_zones_and_periods():
         {"n": 3, "from": "13:00", "soc_pct": 40.0},  # after it
         {"n": 4, "from": "22:00", "soc_pct": 40.0},
     ]
-    rules = pipeline.write_rules({}, programs, starts, tz, {"replan_minutes": 120}, now, {}, set(), True)
+    windows = pipeline.optimize.zone_windows(programs, starts, tz)
+    rules = pipeline.write_rules({}, windows, starts, tz, {"replan_minutes": 120}, now, {}, set(), True)
     assert rules.due == {1, 2}
     assert rules.period[1] == "2026-12-18T12:00:00+00:00"
-    long = pipeline.write_rules({}, programs, starts, tz, {"replan_minutes": 600}, now, {}, set(), True)
+    long = pipeline.write_rules({}, windows, starts, tz, {"replan_minutes": 600}, now, {}, set(), True)
     assert long.due == {1, 2, 3}  # the next run at 20:30 (+30 min) comes before 22:00
 
 
@@ -100,11 +104,11 @@ def test_record_writes_keeps_periods_retries_and_counts():
     assert state["zones"] == {"1": {"period": PERIOD, "value": 45.0}}
     assert state["retries"]["counts"] == {"flag 2|on": 1}
     state = pipeline.record_writes(state, [flag], [], rules, now, tz)
-    exhausted = pipeline.write_rules(state, [], [], tz, {}, now, {}, set(), True).exhausted
+    exhausted = pipeline.write_rules(state, {}, [], tz, {}, now, {}, set(), True).exhausted
     assert ("flag 2", "on") in exhausted
     assert pipeline.write_counts(state, now, tz) == {"today": 3, "week": 3}
     tomorrow = now + timedelta(days=1)
-    assert pipeline.write_rules(state, [], [], tz, {}, tomorrow, {}, set(), True).exhausted == frozenset()
+    assert pipeline.write_rules(state, {}, [], tz, {}, tomorrow, {}, set(), True).exhausted == frozenset()
     assert pipeline.write_counts(state, tomorrow, tz) == {"today": 0, "week": 3}
 
 

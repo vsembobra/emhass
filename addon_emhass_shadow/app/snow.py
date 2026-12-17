@@ -322,11 +322,6 @@ def factor(state: dict | None, starts: pd.DatetimeIndex, quantile: str = "p50") 
     return np.where(starts < begin, 1.0, np.clip(left, 0.0, 1.0))
 
 
-def closed_mask(state: dict | None, starts: pd.DatetimeIndex) -> np.ndarray:
-    """Plan hours whose expected (P50) PV forecast is closed to zero."""
-    return factor(state, starts) <= 0.0
-
-
 def covered_hours(state: dict | None, index: pd.DatetimeIndex, now: datetime) -> np.ndarray:
     """Past hours the panels were (possibly) covered: the latest snowfall up to
     the confirming hour, or up to now while unconfirmed."""

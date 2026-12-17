@@ -730,8 +730,8 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
         try:
             opts = discovery.load_options(DATA)
             hardware.save(DATA, hardware.identify(_audit_frame(), opts))
-        except Exception:
-            pass  # advisory; the next run tries again
+        except Exception as error:  # advisory; the next run tries again
+            print(f"hardware identification skipped: {error!r}", flush=True)
     if site is None:
         opts, _, _ = hardware.effective_options(
             discovery.load_options(DATA), hardware.load(DATA)
@@ -838,8 +838,8 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
         if force or hardware.due(DATA):
             opts = discovery.load_options(DATA)
             hardware.save(DATA, hardware.identify(audit, opts))
-    except Exception:
-        pass  # hardware learning is advisory; never fail the retrain on it
+    except Exception as error:  # hardware learning is advisory; never fail the retrain on it
+        print(f"hardware identification skipped: {error!r}", flush=True)
     # Stamp only once a model is live: until then every run retries, so a
     # site whose history is still too short trains the day it is not.
     if any((models_dir / name / "bundle.json").exists() for name in ("load_quantiles_v1", pipeline.PV_MODEL)):
