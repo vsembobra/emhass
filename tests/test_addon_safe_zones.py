@@ -145,6 +145,8 @@ def test_flag_state_and_service_by_domain():
 def test_replan_interval_and_trigger(monkeypatch):
     assert main.replan_interval({}) == timedelta(minutes=120)
     assert main.replan_interval({"replan_minutes": 5}) == timedelta(minutes=15)
+    assert main.replan_interval({"replan_minutes": 600}) == timedelta(minutes=600)
+    assert main.replan_interval({"replan_minutes": 900}) == timedelta(minutes=600)
     monkeypatch.setattr(pipeline, "resolve_entities", lambda opts: {"grid_binary": ""})
     monkeypatch.setattr(main, "latest_report", lambda: None)
     main.STATE.update(

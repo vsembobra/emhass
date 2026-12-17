@@ -21,7 +21,7 @@
       if (r.apply_mode !== true) application = 'pending';
       else if (a.apply_errors && a.apply_errors.length) application = 'error';
       else if (Array.isArray(a.applied)) {
-        // Held back by the write interval is not "nothing to change".
+        // Held back (a stand-in plan lowers nothing) is not "nothing to change".
         application = a.applied.length ? 'verified' : deferredCount > 0 ? 'deferred' : 'unchanged';
       }
     }
@@ -35,7 +35,7 @@
     return {
       hasReport: !!report, mode, application, grid, stale, ageMinutes,
       hasWriteErrors: Array.isArray(a.apply_errors) && a.apply_errors.length > 0,
-      deferredCount, deferredNextUtc: typeof deferred.next_utc === 'string' ? deferred.next_utc : null,
+      deferredCount,
       batteryPct: batteryPct != null && batteryPct >= 0 && batteryPct <= 100 ? batteryPct : null,
       criticalKw, autonomyHours,
       energyKwh: autonomyHours == null ? null : Math.round(autonomyHours * criticalKw * 100) / 100,

@@ -688,35 +688,21 @@ def _reset_zones(fake_site, value):
     fake_site["services"].clear()
 
 
-def test_inverter_is_written_at_most_once_per_interval(fake_site):
+def test_every_run_writes_the_zones_that_changed(fake_site):
+    """No write interval: a zone moved off the plan is written by the next run."""
     fake_site["setup"](apply_mode=True)
     pipeline.run()
     assert _zone_writes(fake_site)
-    first = pipeline._last_apply_utc()
-    assert first is not None
     _reset_zones(fake_site, "30")  # the plan wants the same changes again
-    report = pipeline.run()
-    assert not _zone_writes(fake_site)
-    assert report["apply_deferred"]["count"] > 0
-    assert report["apply_deferred"]["interval_hours"] == 12
-    assert report["summary"].splitlines()[0].endswith("изменения ждут следующей записи")
-    assert "следующая запись не раньше" in report["summary"]
-    assert pipeline._last_apply_utc() == first
-
-
-def test_zero_interval_writes_every_run(fake_site):
-    fake_site["setup"](apply_mode=True, apply_min_interval_hours=0)
-    pipeline.run()
-    _reset_zones(fake_site, "30")
     report = pipeline.run()
     assert _zone_writes(fake_site)
     assert report["apply_deferred"]["count"] == 0
+    assert report["summary"].splitlines()[0].endswith("записан в инвертор")
 
 
-def test_outage_reserve_is_lifted_between_writes(fake_site):
+def test_outage_reserve_is_lifted_by_the_next_run(fake_site):
     fake_site["setup"](apply_mode=True)
-    pipeline.run()  # quiet period: the full write, no reserve
-    first = pipeline._last_apply_utc()
+    pipeline.run()  # quiet period: no reserve
     _write_outages(fake_site["data"], [9, 6, 3, 1], hours=4.0)
     fake_site["setup"](apply_mode=True, priority_mode="resilience")
     _reset_zones(fake_site, "10")  # every zone at min SOC, below the new reserve
@@ -724,8 +710,6 @@ def test_outage_reserve_is_lifted_between_writes(fake_site):
     writes = _zone_writes(fake_site)
     assert writes, report["notification"]
     assert all(float(s[2]["value"]) > 10 for s in writes)
-    # Only the reserve went in early: the next full write keeps its time.
-    assert pipeline._last_apply_utc() == first
 
 
 def test_unavailable_zones_plan_from_last_report_and_write_nothing(fake_site):
@@ -784,20 +768,18 @@ def test_master_zone_template_without_a_zone_number_writes_nothing(fake_site):
     assert pipeline.resolve_entities(pipeline.options())["tou_soc"] == []
 
 
-def test_unconfirmed_full_write_does_not_start_the_write_interval(fake_site, monkeypatch):
+def test_an_unconfirmed_write_is_sent_again(fake_site, monkeypatch):
     fake_site["setup"](apply_mode=True)
     working = pipeline.ha_service
     monkeypatch.setattr(pipeline, "ha_service", lambda *a: None)  # accepted, not applied
     report = pipeline.run()
     assert report["advisory"]["apply_errors"] and report["advisory"]["applied"] == []
-    assert pipeline._last_apply_utc() is None
     monkeypatch.setattr(pipeline, "ha_service", working)
-    report = pipeline.run()  # the next run is a full write again, not a throttled one
+    report = pipeline.run()
     assert _zone_writes(fake_site) and report["apply_deferred"]["count"] == 0
-    assert pipeline._last_apply_utc() is not None
 
 
-def test_failed_optimizer_never_lowers_zones_or_starts_the_interval(fake_site, monkeypatch):
+def test_failed_optimizer_never_lowers_zones(fake_site, monkeypatch):
     fake_site["setup"](apply_mode=True)
     _reset_zones(fake_site, "80")  # e.g. the night charge target of the last good plan
     fake_site["states"]["number.inverter_program_3_soc"] = "5"  # below min SOC: a raise
@@ -812,12 +794,10 @@ def test_failed_optimizer_never_lowers_zones_or_starts_the_interval(fake_site, m
     assert list(writes) == ["number.inverter_program_3_soc"] and writes["number.inverter_program_3_soc"] > 5
     assert report["apply_deferred"]["count"] == 5
     assert "когда оптимизатор снова рассчитает план" in report["summary"]
-    assert pipeline._last_apply_utc() is None
     monkeypatch.setattr(pipeline.optimize, "run_plan", run_plan)
     fake_site["services"].clear()
-    pipeline.run()  # the good plan is a full write: it may lower
+    pipeline.run()  # the good plan may lower
     assert any(float(s[2]["value"]) < 80 for s in _zone_writes(fake_site))
-    assert pipeline._last_apply_utc() is not None
 
 
 def test_unreadable_grid_charge_flag_blocks_every_write(fake_site):
@@ -831,7 +811,6 @@ def test_unreadable_grid_charge_flag_blocks_every_write(fake_site):
     assert not [s for s in fake_site["services"] if s[1] in ("set_value", "turn_on", "turn_off")]
     errors = report["advisory"]["apply_errors"]
     assert any("запись пропущена" in e and "зона 3" in e for e in errors)
-    assert pipeline._last_apply_utc() is None
 
 
 def _one_zone(fake_site, soc_pct):
@@ -864,13 +843,12 @@ def test_a_raise_of_under_one_step_is_written_and_a_lowering_is_not(fake_site):
     ent, _ = _one_zone(fake_site, 0)
     opts = pipeline.options()
 
-    def write(soc_pct, target, zone_reserve=None):
+    def write(soc_pct, target):
         programs = {0: [{"n": 1, "from": "00:00", "soc_pct": soc_pct}]}
-        items, _ = pipeline.write_targets(ent, programs, {1: target}, [], 5, opts, zone_reserve)
+        items, _ = pipeline.write_targets(ent, programs, {1: target}, [], 5, opts)
         return [(i["expected"], i["step"]) for i in items]
 
     assert write(37.0, 40) == [(40.0, 3.0)]  # set by hand, below the reserve
-    assert write(37.0, 90, {1: 40}) == [(40.0, 3.0)]  # throttled: up to the reserve
     assert write(43.0, 40) == []  # rounding noise downwards: no churn
     assert write(40.0, 40) == []
     # An ignored raise of 2 pp is not within the read-back tolerance.
@@ -890,8 +868,8 @@ def test_apply_mode_switched_off_in_the_supervisor_tab_is_seen(fake_site, monkey
     assert not pipeline._apply_mode_still_on()
 
 
-def test_a_partly_confirmed_write_does_not_start_the_interval(fake_site, monkeypatch):
-    """One zone the device ignored used to wait out the whole write interval."""
+def test_a_zone_the_device_ignored_is_sent_again(fake_site, monkeypatch):
+    """The next run sends only the zone the device ignored."""
     fake_site["setup"](apply_mode=True)
     _reset_zones(fake_site, "80")
     working, dropped = pipeline.ha_service, []
@@ -905,12 +883,10 @@ def test_a_partly_confirmed_write_does_not_start_the_interval(fake_site, monkeyp
     monkeypatch.setattr(pipeline, "ha_service", service)
     report = pipeline.run()
     assert any("запись не подтверждена" in e for e in report["advisory"]["apply_errors"])
-    assert pipeline._last_apply_utc() is None
     monkeypatch.setattr(pipeline, "ha_service", working)
     fake_site["services"].clear()
     pipeline.run()
     assert [s[2]["entity_id"] for s in _zone_writes(fake_site)] == dropped
-    assert pipeline._last_apply_utc() is not None
 
 
 def test_the_charge_flag_waits_for_its_zone_to_be_lowered(fake_site):
@@ -943,18 +919,18 @@ def test_the_charge_flag_waits_for_its_zone_to_be_lowered(fake_site):
     assert all("needs" not in item for item in raised)
 
 
-def test_a_stand_in_plan_does_not_lower_a_misaligned_zone(fake_site):
-    """Inverters that disagree are aligned at once, but upwards only while the
-    optimizer has no plan: the higher value may be the last good night target."""
+def test_a_stand_in_plan_does_not_lower_a_zone(fake_site):
+    """Upwards only while the optimizer has no plan: the higher value may be
+    the last good night target."""
     ent, programs = _one_zone(fake_site, 80.0)
     opts = pipeline.options()
 
     def write(target, **kwargs):
-        return pipeline.write_targets(ent, programs, {1: target}, [], 5, opts, None, {1}, **kwargs)
+        return pipeline.write_targets(ent, programs, {1: target}, [], 5, opts, **kwargs)
 
     assert write(20, raise_only=True) == ([], 1)
     assert [i["expected"] for i in write(90, raise_only=True)[0]] == [90.0]
-    assert [i["expected"] for i in write(20)[0]] == [20.0]  # a real plan aligns downwards
+    assert [i["expected"] for i in write(20)[0]] == [20.0]  # a real plan lowers
 
 
 def test_calibration_waits_when_no_zone_lies_inside_the_night_window(fake_site):
@@ -1004,11 +980,10 @@ def test_a_day_without_an_optimizer_plan_ends_the_raise_only_rule(fake_site, mon
 
     monkeypatch.setattr(pipeline.optimize, "run_plan", boom)
     pipeline.run()
-    assert _zone_writes(fake_site) == [] and pipeline._last_apply_utc() is None
+    assert _zone_writes(fake_site) == []
     since = datetime.now(UTC) - timedelta(hours=pipeline.STAND_IN_MAX_HOURS + 1)
     pipeline.data_store.write_json(
         fake_site["data"] / pipeline.STAND_IN_STATE, {"since_utc": since.isoformat()}
     )
     pipeline.run()  # still no plan: the stand-in targets are written like one
     assert any(float(s[2]["value"]) < 80 for s in _zone_writes(fake_site))
-    assert pipeline._last_apply_utc() is not None

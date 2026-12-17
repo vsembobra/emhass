@@ -1818,46 +1818,6 @@ def _inverter_flag(flag: dict, entity: str, zone: dict | None, opts: dict) -> di
     return item
 
 
-def misaligned_zones(
-    ent: dict,
-    programs_by_inverter: dict[int, list[dict]],
-    flags: list[dict],
-    step_pct: int,
-    opts: dict,
-) -> dict[int, str]:
-    """Zones whose inverters disagree (independent topology), with the values.
-
-    A zone SOC at least one step apart between two inverters, or a
-    grid-charge flag on the plan on one inverter and off it on another (the
-    states themselves may be spelled differently: a switch and a select).
-    """
-    if ent["topology"] != "independent" or len(programs_by_inverter) < 2:
-        return {}
-    names = {i: ent["inverters"][i]["name"] for i in programs_by_inverter}
-    zones = {i: {p["n"]: p for p in programs} for i, programs in programs_by_inverter.items()}
-    result: dict[int, str] = {}
-    for n in sorted({n for by_n in zones.values() for n in by_n}):
-        socs = {
-            i: by_n[n]["soc_pct"]
-            for i, by_n in zones.items()
-            if n in by_n and by_n[n]["soc_pct"] is not None
-        }
-        if len(socs) > 1 and max(socs.values()) - min(socs.values()) >= step_pct:
-            result[n] = ", ".join(f"{names[i]}: {v:g}%" for i, v in socs.items())
-    for flag in flags:
-        if flag["n"] in result:
-            continue
-        items = {
-            i: _inverter_flag(
-                flag, ent["inverters"][i]["tou_grid_charge"][flag["n"] - 1], zones[i].get(flag["n"]), opts
-            )
-            for i in programs_by_inverter
-        }
-        if len({item["current"] == item["target_state"] for item in items.values()}) > 1:
-            result[flag["n"]] = ", ".join(f"{names[i]}: {item['current']}" for i, item in items.items())
-    return result
-
-
 def write_targets(
     ent: dict,
     programs_by_inverter: dict[int, list[dict]],
@@ -1865,8 +1825,6 @@ def write_targets(
     flags: list[dict],
     step_pct: int,
     opts: dict,
-    zone_reserve: dict[int, int] | None = None,
-    aligned: set[int] | frozenset[int] = frozenset(),
     raise_only: bool = False,
 ) -> tuple[list[dict], int]:
     """Writes that bring each listed inverter to the plan, and the count held back.
@@ -1875,11 +1833,8 @@ def write_targets(
     same for every inverter; whether to write is decided from that inverter's
     own current value. Each inverter sets its own grid-charge entity, with its
     own select options (a slave's flag state comes from its zone read).
-    zone_reserve is given when the write interval holds:
-    then only lifts to it and the flags that restore it go out, except in
-    the `aligned` zones (inverters that disagree), written as unthrottled.
     raise_only (a plan the optimizer could not make: stand-in targets) holds
-    every lowering back, in the `aligned` zones too. A zone whose grid-charge flag is being
+    every lowering back. A zone whose grid-charge flag is being
     switched on is always written to its plan target, lowering included: the
     flag makes the zone's Batt% a grid-charge target, so a stale higher value
     would be bought from the grid. A raise goes out however small; only a
@@ -1906,13 +1861,6 @@ def write_targets(
                 continue
             if item["current"] == wanted:
                 continue
-            if (
-                zone_reserve is not None
-                and flag["n"] not in aligned
-                and not (flag.get("for_reserve") and flag["desired"])
-            ):
-                deferred += 1
-                continue
             if flag["desired"]:
                 charging_on.add(flag["n"])
             items.append({
@@ -1925,15 +1873,10 @@ def write_targets(
             target = zone_pct.get(p["n"])
             if target is None or not (target > p["soc_pct"] or p["soc_pct"] - target >= step_pct):
                 continue
-            if p["n"] not in charging_on:
-                held = zone_reserve is not None and p["n"] not in aligned
-                if held:
-                    # Only the outage reserve is written early, and only up to it.
-                    target = zone_reserve.get(p["n"], 0)
-                # A stand-in plan lowers nothing, the misaligned zones included.
-                if (held or raise_only) and target <= p["soc_pct"]:
-                    deferred += 1
-                    continue
+            # A stand-in plan lowers nothing.
+            if p["n"] not in charging_on and raise_only and target <= p["soc_pct"]:
+                deferred += 1
+                continue
             entity = inverter["tou_soc"][p["n"] - 1]
             if p["n"] in charging_on and target < p["soc_pct"]:
                 # The flag makes the zone's Batt% a grid-charge target: it goes
@@ -1950,14 +1893,6 @@ def write_targets(
                 "ok": f"зона {p['n']} ({p['from'][:5]}) {p['soc_pct']:.0f}→{target}%",
             })
     return items, deferred
-
-
-def _misaligned_lines(misaligned: dict[int, str]) -> list[str]:
-    """Informative lines: the zones aligned early (they never block a write)."""
-    return [
-        f"• зона {n}: у инверторов разные значения ({values}) — выравниваю"
-        for n, values in sorted(misaligned.items())
-    ]
 
 
 def execute_writes(
@@ -2166,20 +2101,11 @@ def forecast_lines(totals: dict) -> list[str]:
     ]
 
 
-def deferred_line(
-    count: int, next_utc: datetime | None, tz, interval_h: int, stand_in: bool = False
-) -> str:
-    """Changes held back by the write interval (inverter memory), or, with
-    stand_in, by a plan the optimizer could not make."""
-    if stand_in and next_utc is None:
-        return (
-            f"• Изменений ждут записи: {count}; цели зон понижу, "
-            "когда оптимизатор снова рассчитает план"
-        )
-    when = f" не раньше {next_utc.astimezone(tz):%H:%M}" if next_utc is not None else ""
+def deferred_line(count: int) -> str:
+    """Lowerings held back by a plan the optimizer could not make."""
     return (
-        f"• Изменений ждут записи: {count}; следующая запись{when} "
-        f"(в инвертор пишу не чаще раза в {interval_h} ч)"
+        f"• Изменений ждут записи: {count}; цели зон понижу, "
+        "когда оптимизатор снова рассчитает план"
     )
 
 
@@ -3560,23 +3486,6 @@ def autotune_overrides() -> dict:
     }
 
 
-APPLY_STATE = "apply_state.json"
-
-
-def _last_apply_utc() -> datetime | None:
-    try:
-        stored = json.loads((DATA / APPLY_STATE).read_text(encoding="utf-8"))
-        return datetime.fromisoformat(stored["last_apply_utc"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
-def _save_last_apply(at: datetime) -> None:
-    tmp = DATA / (APPLY_STATE + ".tmp")
-    tmp.write_text(json.dumps({"last_apply_utc": at.isoformat()}), encoding="utf-8")
-    tmp.replace(DATA / APPLY_STATE)
-
-
 STAND_IN_STATE = "stand_in_since.json"
 STAND_IN_MAX_HOURS = 24
 
@@ -3597,27 +3506,6 @@ def _stand_in_holds(stand_in: bool, now: datetime) -> bool:
         except OSError:
             pass
     return now - since < timedelta(hours=STAND_IN_MAX_HOURS)
-
-
-ALIGNMENT_FAILURES = "alignment_failures.json"
-
-
-def _alignment_failures(last_apply: datetime) -> dict:
-    """Zones whose aligned write failed since the last full write (zone -> plan target)."""
-    try:
-        stored = data_store.read_json(DATA / ALIGNMENT_FAILURES)
-        if stored["last_full_write_utc"] != last_apply.isoformat():
-            return {}  # left from before the last full write
-        return {int(n): target for n, target in stored["zones"].items()}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {}
-
-
-def _save_alignment_failures(last_apply: datetime, zones: dict) -> None:
-    data_store.write_json(
-        DATA / ALIGNMENT_FAILURES,
-        {"last_full_write_utc": last_apply.isoformat(), "zones": {str(n): t for n, t in zones.items()}},
-    )
 
 
 def _apply_mode_still_on() -> bool:
@@ -4291,22 +4179,10 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         # Switched off while this run was computing: the off switch acts now,
         # and the report says "shadow" like any run with apply mode off.
         opts = {**opts, "apply_mode": False}
-    # Inverter memory: a full write at most once per apply_min_interval_hours.
-    # In between only a lift to the outage reserve (and the grid-charge flag
-    # that restores it) is written; every other change waits.
-    write_now = datetime.now(UTC)
-    interval_h = max(0, int(opts.get("apply_min_interval_hours", 12) or 0))
-    last_apply = _last_apply_utc()
-    throttled = bool(
-        opts.get("apply_mode", False) and interval_h and last_apply is not None
-        and write_now - last_apply < timedelta(hours=interval_h)
-    )
-    next_apply_utc = last_apply + timedelta(hours=interval_h) if throttled else None
     deferred = 0
     # The optimizer is on but gave no usable plan (an error, an infeasible or
-    # a relaxed solve): the stand-in targets may raise a zone, never lower it,
-    # and do not count as the full write. One failed solve must not wipe the
-    # night charge target and then hold the good plans back for the interval.
+    # a relaxed solve): the stand-in targets may raise a zone, never lower it:
+    # one failed solve must not wipe the night charge target.
     stand_in_plan = bool(opts.get("optimizer_enabled", True)) and (
         optimizer_plan is None or bool(optimizer_plan.get("floor_relaxed"))
     )
@@ -4314,7 +4190,6 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
     # value seen (100 % after a calibration). After a day without a plan of
     # the optimizer the stand-in targets are written like a plan.
     stand_in_plan = _stand_in_holds(stand_in_plan, issue)
-    misaligned: dict[int, str] = {}  # zone -> values of inverters that disagree
     if opts.get("apply_mode", False) and inverter_notes:
         # Never write zones planned on a stand-in SOC or zone layout.
         apply_errors.append("запись пропущена: " + "; ".join(inverter_notes))
@@ -4334,37 +4209,10 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         min_pct = math.ceil(int(round(_soc_bounds(opts)[0] * 100)) / step) * step
         max_pct = max(min_pct, math.floor(int(round(_soc_bounds(opts)[1] * 100)) / step) * step)
         zone_pct = {n: min(max(int(round(v)), min_pct), max_pct) for n, v in zone_pct.items()}
-        zone_reserve = None
-        if throttled:
-            zone_reserve = {}
-            windows = optimize.zone_windows(programs, starts, tz)
-            for p in programs:
-                if windows.get(p["n"]) is not None:
-                    zone_reserve[p["n"]] = min(
-                        optimize.reserve_floor_pct(
-                            reserve_floors_plan[:HORIZON_HOURS], windows[p["n"]].window,
-                            caps.soc_step_pct,
-                        ),
-                        max_pct,
-                    )
         # One plan for every inverter. Single and parallel write the master
         # only (parallel slaves follow it); independent writes each inverter
         # that is off the plan, then retries an unconfirmed write once.
         independent = ent["topology"] == "independent"
-        failed_alignment: dict = {}
-        if throttled and independent:
-            # Inverters on one battery that disagree on a zone (a write left
-            # unconfirmed, a zone changed by hand) are aligned now, not after
-            # the write interval. A zone whose aligned write the inverter
-            # rejected waits for the next full write, not every run.
-            failed_alignment = _alignment_failures(last_apply)
-            misaligned = {
-                n: values
-                for n, values in misaligned_zones(
-                    ent, programs_by_inverter, grid_charge, caps.soc_step_pct, opts
-                ).items()
-                if n not in failed_alignment
-            }
         items, deferred = write_targets(
             ent,
             programs_by_inverter if independent else {0: programs},
@@ -4372,33 +4220,12 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
             grid_charge,
             caps.soc_step_pct,
             opts,
-            zone_reserve,
-            set(misaligned),
             raise_only=stand_in_plan,
         )
         # floor_input_entity is read only (the inverter's current SOC floor,
         # shown next to the recommendation); the add-on never writes it.
-        # The line says "aligning" only for zones that had something to write.
-        misaligned = {n: v for n, v in misaligned.items() if any(item.get("n") == n for item in items)}
         confirmed, errors = execute_writes(items, caps.soc_step_pct, retry=independent)
         apply_errors += errors
-        full_write = not throttled and not stand_in_plan
-        writable = [item for item in items if "error" not in item]
-        if full_write and confirmed and len(confirmed) == len(writable):
-            # Reserve lifts do not move the next full write, and neither does
-            # a write the inverter did not confirm in full: the next run sends
-            # what is still off, instead of leaving it for the whole interval.
-            _save_last_apply(write_now)
-        if full_write:
-            data_store.remove(DATA / ALIGNMENT_FAILURES)  # a full write tries every zone again
-        elif throttled:
-            failed = {
-                item["n"]: item["expected"]
-                for item in items
-                if item.get("n") in misaligned and "error" not in item and item not in confirmed
-            }
-            if failed:
-                _save_alignment_failures(last_apply, {**failed_alignment, **failed})
         for item in confirmed:
             applied.append(item["prefix"] + item["ok"])
             # The summary is for the whole set: one entry per zone.
@@ -4581,8 +4408,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         elif not deferred:
             lines.append("• Инвертор: все целевые SOC совпадают с текущими — записей не было")
         if deferred:
-            lines.append(deferred_line(deferred, next_apply_utc, tz, interval_h, stand_in_plan))
-        lines += _misaligned_lines(misaligned)
+            lines.append(deferred_line(deferred))
         if apply_errors:
             lines.append(f"• Ошибка записи: {', '.join(apply_errors)}")
     if models_learning:
@@ -4663,8 +4489,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         if written:
             summary.append(f"• Записал: {'; '.join(written)}")
         if deferred:
-            summary.append(deferred_line(deferred, next_apply_utc, tz, interval_h, stand_in_plan))
-        summary += _misaligned_lines(misaligned)
+            summary.append(deferred_line(deferred))
         if apply_errors:
             summary.append(f"• ⚠️ Не удалось записать: {', '.join(apply_errors)}")
     else:
@@ -4751,11 +4576,7 @@ def run(notify: str = "always", inverter_set_refresh: dict | None = None) -> dic
         "issue_utc": issue.isoformat(),
         "site": site,
         "apply_mode": apply_mode,
-        "apply_deferred": {
-            "count": deferred,
-            "next_utc": next_apply_utc.isoformat() if next_apply_utc else None,
-            "interval_hours": interval_h,
-        },
+        "apply_deferred": {"count": deferred},
         "data": {
             **({"inverter_set_refresh": inverter_set_refresh} if inverter_set_refresh is not None else {}),
             "audit_rows_appended": appended,

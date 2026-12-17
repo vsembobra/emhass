@@ -52,7 +52,7 @@ const PANEL_I18N = {
     battery_spend:'Можно потратить ≈{v} кВт·ч', battery_floor_hint:'Нижний предел {f}% (оранжевая метка): ниже него батарея не разряжается, «можно потратить» считается до него.',
     battery_note:'«Без сети хватит» — если сеть пропадёт прямо сейчас: расчёт для важных приборов ({kw} кВт), без подзарядки от солнца.',
     battery_unknown:'Нет данных о заряде', solar_range_hint:'Пасмурно и ясно — границы прогноза: в 8 случаях из 10 выработка окажется между ними.', range_low:'пасмурно', range_mid:'ожидаем', range_high:'ясно',
-    application_deferred:'Изменений ждут записи: {n}', application_deferred_at:'Изменений ждут записи: {n}, не раньше {v}',
+    application_deferred:'Изменений ждут записи: {n}',
     q_outage:'Если отключат свет', q_solar:'Солнце на 24 часа', q_solar_today:'Солнце сегодня',
     when_today:'Сегодня, {d}', when_24h:'{a} → {b}', when_calc:'По расчёту {t}', when_night:'Ночь {a} → {b}',
     battery_today:'Сегодня, {d}: заряд от {min}% до {max}% (факт и план)',
@@ -100,7 +100,6 @@ const PANEL_I18N = {
     head_reserve:'На случай отключения держим {v} кВт·ч (≈{h} ч).',
     head_quiet:'Отключений давно не было — резерв не держим.',
     head_written:'Записано в инвертор: {v}', head_shadow:'В инвертор ничего не пишется: это совет. Включить запись — в настройках.',
-    head_deferred:'Изменений ждут следующей записи: {n} (не раньше {v}) — инвертор пишем не чаще раза в {h} ч.',
     head_deferred_plain:'Изменений ждут следующей записи: {n}.',
     head_errors:'Не записано: {v}', head_unchanged:'В инверторе уже стоят значения плана.',
     zones_title:'Зоны инвертора по времени', th_cur_soc:'Сейчас в инверторе', th_zone_plan:'По плану', th_zone_charge:'Заряд из сети',
@@ -162,7 +161,7 @@ const PANEL_I18N = {
     battery_spend:'≈{v} kWh can be used', battery_floor_hint:'Lower limit {f}% (the orange mark): the battery is not discharged below it; the usable energy is counted down to it.',
     battery_note:'"Lasts without the grid": if the grid goes down right now, counted for the essential appliances ({kw} kW) without any solar top-up.',
     battery_unknown:'No charge data', solar_range_hint:'Overcast and clear are the bounds of the forecast: in 8 cases out of 10 the production falls between them.', range_low:'overcast', range_mid:'expected', range_high:'clear',
-    application_deferred:'Changes waiting to be written: {n}', application_deferred_at:'Changes waiting to be written: {n}, not before {v}',
+    application_deferred:'Changes waiting to be written: {n}',
     q_outage:'If the grid goes down', q_solar:'Solar, next 24 hours', q_solar_today:'Solar today',
     when_today:'Today, {d}', when_24h:'{a} → {b}', when_calc:'As of the calculation at {t}', when_night:'Night {a} → {b}',
     battery_today:'Today, {d}: charge from {min}% to {max}% (measured and planned)',
@@ -210,7 +209,6 @@ const PANEL_I18N = {
     head_reserve:'{v} kWh (≈{h} h) are kept for an outage.',
     head_quiet:'No outages for a while — no reserve is held.',
     head_written:'Written to the inverter: {v}', head_shadow:'Nothing is written to the inverter: this is advice. Turn writing on in Settings.',
-    head_deferred:'Changes waiting for the next write: {n} (not before {v}) — the inverter is written at most once every {h} h.',
     head_deferred_plain:'Changes waiting for the next write: {n}.',
     head_errors:'Not written: {v}', head_unchanged:'The inverter already holds the plan’s values.',
     zones_title:'Inverter time-of-use zones', th_cur_soc:'In the inverter now', th_zone_plan:'Plan', th_zone_charge:'Grid charge',
@@ -267,7 +265,7 @@ function renderOverview() {
   const items = [
     `<strong class='${grid === 'on' ? 'ok' : grid === 'off' ? 'warning' : ''}'>${esc(t('grid_'+grid))}</strong>`,
     `<span>${esc(s.application === 'deferred'
-      ? (s.deferredNextUtc ? t('application_deferred_at',{n:s.deferredCount, v:reportTime(s.deferredNextUtc)}) : t('application_deferred',{n:s.deferredCount}))
+      ? t('application_deferred',{n:s.deferredCount})
       : t('application_'+s.application))}</span>`,
     `<span>${esc(s.hasReport ? t('report_time',{v:reportTime(lastReport.issue_utc)}) : t('report_missing'))}</span>`
   ];
@@ -456,10 +454,7 @@ function renderPlan(s) {
   else if (Array.isArray(a.applied) && a.applied.length) applied = t('head_written',{v:a.applied.join(', ')});
   else applied = s.deferredCount > 0 ? '' : t('head_unchanged');
   if (s.deferredCount > 0 && r.apply_mode === true) {
-    const next = s.deferredNextUtc;
-    applied += (applied ? ' ' : '') + (next
-      ? t('head_deferred',{n:s.deferredCount, v:reportTime(next), h:(r.apply_deferred || {}).interval_hours})
-      : t('head_deferred_plain',{n:s.deferredCount}));
+    applied += (applied ? ' ' : '') + t('head_deferred_plain',{n:s.deferredCount});
   }
   document.getElementById('decision').innerHTML = `<h2>${esc(t('decision_title'))}</h2><ul>`
     + head.map(line=>`<li>${esc(line)}</li>`).join('') + `</ul><div class='applied'>${esc(applied)}</div>`;

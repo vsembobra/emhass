@@ -153,12 +153,11 @@ test('only the latest day request draws, and a failed one is an error, not an em
   assert.equal(dayReply({...day, day: -1}, 3, 3), 'show');  // the server clamped the offset
 });
 
-test('writes held back by the write interval are not "no changes needed"', () => {
+test('writes held back are not "no changes needed"', () => {
   const r = report(); r.advisory.applied = [];
-  r.apply_deferred = {count: 3, next_utc: '2026-11-25T20:00:00+00:00', interval_hours: 12};
+  r.apply_deferred = {count: 3};
   const s = summary(r, status(), now);
   assert.equal(s.application, 'deferred'); assert.equal(s.deferredCount, 3);
-  assert.equal(s.deferredNextUtc, '2026-11-25T20:00:00+00:00');
   r.advisory.applied = ['zone 1'];
   assert.equal(summary(r, status(), now).application, 'verified');
   assert.equal(summary(r, status(), now).deferredCount, 3);

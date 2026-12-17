@@ -45,6 +45,7 @@ def test_single_report_matches_baseline(fake_site):  # noqa: F811
     got = _normalised(json.loads(json.dumps(report, default=str)), str(fake_site["data"]))
     baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
     baseline["data"]["self_learning"].pop("pv")  # PV daily correction removed in 0.28.0
+    baseline["apply_deferred"] = {"count": baseline["apply_deferred"]["count"]}  # write interval removed in 0.41.0
     assert got == baseline
 
 

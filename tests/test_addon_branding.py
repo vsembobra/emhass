@@ -18,7 +18,7 @@ def test_solar_reserve_keeps_the_installation_identity():
     assert config["panel_title"] == "Solar Reserve"
     assert config["slug"] == "emhass_shadow"
     assert config["ingress_port"] == 8099
-    assert len(config["schema"]) == 65  # 0.38.0: + the inverter of the main PV array
+    assert len(config["schema"]) == 64  # 0.41.0: - the inverter write interval
     assert repository["url"] == "https://github.com/vsembobra/emhass"
 
 

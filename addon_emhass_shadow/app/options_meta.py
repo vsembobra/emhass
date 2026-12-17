@@ -56,7 +56,6 @@ DEFAULTS = {
     "run_time": "06:47",
     "notifications": True,
     "apply_mode": False,
-    "apply_min_interval_hours": 12,
     "retrain_enabled": True,
     "retrain_interval_days": 7,
     "optimizer_enabled": True,
@@ -294,11 +293,11 @@ OPTION_META = {
         "hint_en": "HH:MM local. The full plan and notification are produced once a day at this time.",
     },
     "replan_minutes": {
-        "type": "int", "min": 15, "max": 240, "unit": "мин",
+        "type": "int", "min": 15, "max": 600, "unit": "мин",
         "label": "Пересчёт плана",
         "label_en": "Replan interval",
-        "hint": "Как часто пересчитывать план между ежедневными расчётами (15–240, по умолчанию 120 — раз в два часа). Частый пересчёт держит цели зон на реальном SOC и свежем прогнозе.",
-        "hint_en": "How often to replan between the daily runs (15–240, default 120 — every two hours). Frequent replans keep the zone targets on the measured SOC and a fresh forecast.",
+        "hint": "Как часто пересчитывать план между ежедневными расчётами (15–600, по умолчанию 120 — раз в два часа). Каждый пересчёт записывает в инвертор изменившиеся цели зон, так что интервал задаёт и то, как часто аддон пишет в инвертор. Частый пересчёт держит цели зон на реальном SOC и свежем прогнозе.",
+        "hint_en": "How often to replan between the daily runs (15–600, default 120 — every two hours). Every replan writes the changed zone targets to the inverter, so the interval also sets how often the add-on writes to it. Frequent replans keep the zone targets on the measured SOC and a fresh forecast.",
     },
     "apply_mode": {
         "type": "bool",
@@ -306,13 +305,6 @@ OPTION_META = {
         "label_en": "Apply plan to inverter",
         "hint": "ВЫКЛ (рекомендуется на первые 1–2 недели): только советы, в инвертор ничего не пишется. ВКЛ: после расчёта аддон записывает целевые SOC в зоны TOU инвертора (и флаги заряда из сети, если задан их шаблон). Сущность текущего порога SOC только читается. Записываются только изменения от 5 п.п.",
         "hint_en": "OFF (recommended for the first 1–2 weeks): advisory only, nothing is written. ON: after each run the add-on writes target SOCs to the inverter's TOU zones (and the grid-charge flags when their template is set). The current SOC floor entity is only read. Only changes of 5 pp or more are written.",
-    },
-    "apply_min_interval_hours": {
-        "type": "int", "min": 0, "max": 24, "unit": "ч",
-        "label": "Запись в инвертор не чаще, чем раз в",
-        "label_en": "Write to the inverter at most once per",
-        "hint": "Бережёт память инвертора: между записями проходит не меньше этого числа часов (0–24, по умолчанию 12 — не больше двух раз в сутки). Расчёты между записями только показывают план. Исключение — подъём зоны до резерва на отключение: он записывается сразу. 0 = без ограничения.",
-        "hint_en": "Spares the inverter's memory: at least this many hours pass between writes (0–24, default 12 — at most twice a day). Runs in between only show the plan. Exception: lifting a zone to the outage reserve is written at once. 0 = no limit.",
     },
     "notifications": {
         "type": "bool",
@@ -603,7 +595,7 @@ OPTION_GROUPS = [
         "calibration_charge_enabled", "calibration_interval_days",
     ]},
     {"title": "Управление инвертором", "title_en": "Inverter control", "keys": [
-        "apply_mode", "apply_min_interval_hours",
+        "apply_mode",
         "tou_zones", "tou_soc_step_pct",
         "tou_soc_entity_template", "tou_time_entity_template",
         "tou_grid_charge_entity_template",

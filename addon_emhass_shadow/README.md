@@ -98,12 +98,11 @@ every 30 minutes during an outage. During cheap-rate hours, only
 falling behind the plan counts: Deye starts charging as soon as a zone's target exceeds SOC, while the plan schedules charging
 for the last cheap-rate hours, so the battery being “ahead of plan” at night is normal.
 
-A replan is not a write: in apply mode the add-on writes to the inverter
-**at most once every 12 hours** (`apply_min_interval_hours`, 0–24, 0 = no
-limit) to spare its memory. Runs between writes only show the plan, and the
-notification says when the next write is due. The exception is raising a
-zone to the outage reserve (and the grid-charge flag that restores it): it
-is written at once and does not move the next full write.
+In apply mode every run writes the zone targets that changed by at least one
+SOC step, so `replan_minutes` (15–600) also sets how often the add-on writes to
+the inverter. A longer interval means fewer writes and spares the inverter's
+memory; a grid change, a SOC deviation and a manual replan still start a run,
+and with it a write, at once.
 
 ---
 
@@ -661,7 +660,7 @@ Groups:
   outage series (covering 80 / 90 / 95% of outage durations).
 - **Outages and reliability:** `outage_memory_days`,
   `reserve_cold_start_hours`, `reserve_pv_aware`.
-- **Control:** `apply_mode`, `apply_min_interval_hours`, `optimizer_enabled`, `day_zone_strategy`,
+- **Control:** `apply_mode`, `optimizer_enabled`, `day_zone_strategy`,
   `replan_minutes`, `run_time`, TOU entity and charge-flag templates.
 - **BMS calibration:** `calibration_charge_enabled`,
   `calibration_interval_days`.

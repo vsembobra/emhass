@@ -268,7 +268,7 @@ def replan_interval(opts) -> timedelta:
         minutes = int(opts.get("replan_minutes", DEFAULT_REPLAN_MINUTES))
     except (TypeError, ValueError):
         minutes = DEFAULT_REPLAN_MINUTES
-    return timedelta(minutes=min(240, max(15, minutes)))
+    return timedelta(minutes=min(600, max(15, minutes)))
 TRIGGER_SOC_DEVIATION_PP = 10.0  # replan when SOC leaves the plan by this much
 TICK_SECONDS = 600
 
