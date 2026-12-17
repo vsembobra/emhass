@@ -115,6 +115,7 @@ def daily_stats(days: int = 14, now: pd.Timestamp | None = None) -> list[dict]:
         rows.append(
             {
                 "date": day.date().isoformat(),
+                "today": bool(day == today),  # still running: its sums are partial
                 "load_kwh": round(float(load.sum(min_count=1)), 2)
                 if load.notna().any()
                 else None,

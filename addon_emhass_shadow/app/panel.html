@@ -434,7 +434,7 @@ const I18N = {
     th_day: "День", th_own: "Своя энергия", th_delta: "Изменение",
     grp_home: "Дом", grp_sun: "Солнце", grp_battery: "Батарея", grp_grid: "Сеть",
     hint_own: "Какую часть потребления дом покрыл сам — солнцем и батареей, без покупки из сети.",
-    hint_pv_fact: "Сколько панели выработали на самом деле; в скобках — отличие от прогноза. Полоска — выработка относительно лучшего дня периода.",
+    hint_pv_fact: "Сколько панели выработали на самом деле; рядом — отличие от прогноза, для сегодняшнего дня — когда он закончится. Полоска — выработка относительно лучшего дня периода.",
     hint_err: "На сколько кВт·ч за день ожидаемый прогноз разошёлся с фактом. Меньше — лучше.",
     hint_band: "Доля часов, когда факт оказался между пессимистичным и оптимистичным прогнозом. Хорошо — около 80 %.",
     hint_reserve_kwh: "Сколько энергии аддон держал в батарее на случай отключения сети.",
@@ -584,7 +584,8 @@ const I18N = {
     hint_from_curt: "Сколько нагрузка взяла бы из солнца, которое иначе срезалось бы при полной батарее.",
     hint_gc: "Включать ли в зоне заряд батареи из сети: в дешёвые часы — да, в дорогие — только если батарея ниже резерва.",
     hint_daily: "Что было на самом деле по дням, из истории Home Assistant.",
-    hint_pv_plan: "Прогноз выработки на этот день, выпущенный накануне вечером (P50) — тот же, что на графике прошедшего дня.",
+    hint_pv_plan: "Прогноз выработки на этот день, выпущенный накануне вечером (P50) — тот же, что на графике прошедшего дня. Для сегодняшнего дня — как на плитке «Солнце сегодня»: уже выработанное плюс свежий прогноз до полуночи; под ним прогноз, выпущенный накануне.",
+    daily_evening: "накануне {v}",
     hint_pv_solcast: "Прогноз Solcast на этот день, полученный накануне вечером (P50) — для сравнения с нашим.",
     secret_set: "ключ сохранён — введите новый, чтобы заменить",
     hint_curt_loss: "Солнце, которое панели могли дать, но инвертор срезал: батарея была полной, а экспорта в сеть нет.",
@@ -648,7 +649,7 @@ const I18N = {
     th_day: "Day", th_own: "Own energy", th_delta: "Change",
     grp_home: "House", grp_sun: "Solar", grp_battery: "Battery", grp_grid: "Grid",
     hint_own: "The share of consumption the house covered itself — from the sun and the battery, without buying from the grid.",
-    hint_pv_fact: "What the panels really produced; in brackets, the difference from the forecast. The bar is the production relative to the best day of the period.",
+    hint_pv_fact: "What the panels really produced; beside it, the difference from the forecast, for today once the day is over. The bar is the production relative to the best day of the period.",
     hint_err: "How many kWh over the day the expected forecast was off. Lower is better.",
     hint_band: "The share of hours when the actual value fell between the pessimistic and the optimistic forecast. About 80 % is good.",
     hint_reserve_kwh: "How much energy the add-on kept in the battery for a grid outage.",
@@ -798,7 +799,8 @@ const I18N = {
     hint_from_curt: "How much the load would take from solar that would otherwise be clipped at a full battery.",
     hint_gc: "Whether to enable battery grid charging in a zone: in cheap hours — yes, in expensive ones — only if the battery is below the reserve.",
     hint_daily: "What actually happened by day, from the Home Assistant history.",
-    hint_pv_plan: "The day's solar forecast issued the evening before (P50) — the same one the past-day chart shows.",
+    hint_pv_plan: "The day's solar forecast issued the evening before (P50) — the same one the past-day chart shows. For today, as on the “Solar today” tile: produced so far plus the latest forecast to midnight; below it, the forecast issued the evening before.",
+    daily_evening: "evening before {v}",
     hint_pv_solcast: "Solcast's forecast for the day as received the evening before (P50) — for comparison with ours.",
     secret_set: "key saved — type a new one to replace it",
     hint_curt_loss: "Solar the panels could have produced but the inverter clipped: the battery was full and there is no grid export.",
@@ -988,7 +990,7 @@ function renderMetrics(m) {
 
 function renderDaily(days) {
   const v = x => x == null ? "—" : x;
-  const data = PanelState.daily(days), sum = data.totals;
+  const data = PanelState.daily(days, lastToday), sum = data.totals;
   const solcast = days.some(d => d.pv_solcast_kwh != null);
   document.getElementById("th-pv-solcast").style.display = solcast ? "" : "none";
   document.getElementById("th-sun-group").colSpan = solcast ? 4 : 3;
@@ -1009,9 +1011,12 @@ function renderDaily(days) {
     const diff = d.pvDiffPct == null ? "" : "<span class='diff " + (d.pvDiffPct >= 0 ? "up" : "down") + "'>" + (d.pvDiffPct > 0 ? "+" : "") + d.pvDiffPct + "%</span>";
     const bar = d.pv_measured_kwh != null && data.pvMaxKwh > 0
       ? "<i class='bar' style='width:" + Math.round(d.pv_measured_kwh / data.pvMaxKwh * 100) + "%'></i>" : "";
+    const evening = d.pvEveningKwh == null ? "" : "<div class='muted' style='white-space:nowrap'>" + t("daily_evening", {v: d.pvEveningKwh}) + "</div>";
+    const forecast = d.pvForecastKwh == null ? evening || "—"
+      : (d.today ? Math.round(d.pvForecastKwh * 10) / 10 : d.pvForecastKwh) + evening;
     return "<tr><td>" + dayCell(d.date) + "</td><td>" + v(d.load_kwh) + "</td><td>" + v(d.grid_import_kwh) +
       "</td><td>" + (d.ownPct == null ? "—" : d.ownPct + "%") +
-      "</td><td>" + v(d.pv_plan_kwh) + "</td><td>" + (solcast ? v(d.pv_solcast_kwh) + "</td><td>" : "") + v(d.pv_measured_kwh) + diff + bar +
+      "</td><td>" + forecast + "</td><td>" + (solcast ? v(d.pv_solcast_kwh) + "</td><td>" : "") + v(d.pv_measured_kwh) + diff + bar +
       "</td><td>" + loss + "</td><td>" + v(d.battery_charge_kwh) + "</td><td>" + v(d.battery_discharge_kwh) +
       "</td><td>" + (d.min_soc_pct == null ? "—" : d.min_soc_pct + "%") +
       "</td><td>" + (d.grid_down_hours ? "<span style='color:var(--warn)'>" + d.grid_down_hours + " " + t("hours_short") + "</span>" : "—") + "</td></tr>";

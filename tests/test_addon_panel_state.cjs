@@ -261,6 +261,20 @@ test('daily rows carry the own-energy share and the solar miss; totals skip gaps
   assert.deepEqual(daily(null).totals.ownPct, null);
 });
 
+test('today in the daily table shows the sun tile\'s figure and no percentage yet', () => {
+  const days = [
+    {date: '2026-11-24', pv_plan_kwh: 10, pv_measured_kwh: 12, today: false},
+    {date: '2026-11-25', pv_plan_kwh: 22.14, pv_measured_kwh: 1.94, today: true},
+  ];
+  const [past, today] = daily(days, todayDay(), halfPast).rows;
+  assert.deepEqual([past.pvForecastKwh, past.pvEveningKwh, past.pvDiffPct], [10, null, 20]);
+  assert.equal(today.pvForecastKwh, plan(planned(), todayDay(), halfPast).solar.pvKwh);
+  assert.deepEqual([today.pvEveningKwh, today.pvDiffPct], [22.14, null]);
+  // The day's hours unknown: only the evening's forecast, still named as such.
+  const unknown = daily(days, null).rows[1];
+  assert.deepEqual([unknown.pvForecastKwh, unknown.pvEveningKwh, unknown.pvDiffPct], [null, 22.14, null]);
+});
+
 test('the plan carries the optimistic solar forecast next to the pessimistic one', () => {
   const sun = plan({pv_forecast_kwh_24h: {p10: 1, p50: 3, p90: 6}}).solar;
   assert.deepEqual([sun.pvLowKwh, sun.pvKwh, sun.pvHighKwh], [1, 3, 6]);

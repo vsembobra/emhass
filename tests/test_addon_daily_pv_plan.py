@@ -64,6 +64,15 @@ def test_each_day_shows_the_solar_forecast_from_the_evening_before(site):
     assert rows[first]["pv_plan_kwh"] is None  # nothing was issued before it
 
 
+def test_only_the_running_day_is_marked_today(site):
+    # ``site`` is today's local midnight; a minute before it the day is over.
+    day = (site - pd.Timedelta(days=1)).date().isoformat()
+    rows = daily.daily_stats(14, now=site - pd.Timedelta(minutes=1))
+    assert [r["date"] for r in rows if r["today"]] == [day]
+    rows = daily.daily_stats(14, now=site + pd.Timedelta(minutes=1))
+    assert not next(r for r in rows if r["date"] == day)["today"]
+
+
 def test_no_forecast_log_leaves_the_plan_empty(site, tmp_path):
     (tmp_path / "forecast_log.jsonl").unlink()
     assert all(r["pv_plan_kwh"] is None for r in daily.daily_stats(14))

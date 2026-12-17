@@ -252,7 +252,10 @@
   // The History tab's daily table: per day, how much of the consumption the
   // site covered itself and how far the sun was from its forecast; plus the
   // totals of the period. A total skips the days that lack the value.
-  function daily(days) {
+  // Today is still running: its forecast is the sun tile's figure, with the
+  // evening's one beside it, and it has no miss to show until it is over.
+  function daily(days, today = null, now = Date.now()) {
+    const sun = todaySun(today, now);
     const list = Array.isArray(days) ? days : [];
     const own = (load, grid) => load > 0 && grid != null
       ? Math.round(Math.min(1, Math.max(0, 1 - grid / load)) * 100) : null;
@@ -265,7 +268,9 @@
     return {
       rows: list.map(d => Object.assign({}, d, {
         ownPct: own(number(d.load_kwh), number(d.grid_import_kwh)),
-        pvDiffPct: diffPct(d.pv_plan_kwh, d.pv_measured_kwh),
+        pvForecastKwh: d.today ? (sun ? sun.pvKwh : null) : number(d.pv_plan_kwh),
+        pvEveningKwh: d.today ? number(d.pv_plan_kwh) : null,
+        pvDiffPct: d.today ? null : diffPct(d.pv_plan_kwh, d.pv_measured_kwh),
       })),
       pvMaxKwh: Math.max(0, ...list.map(d => number(d.pv_measured_kwh) || 0)),
       totals: {
