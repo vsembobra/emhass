@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 ADDON = Path(__file__).resolve().parent.parent / "addon_emhass_shadow"
 sys.path.insert(0, str(ADDON / "src"))
@@ -145,3 +146,45 @@ def test_a_champion_of_the_current_method_is_kept_without_fresh_data(monkeypatch
     audit, weather = _site_history()
     result = retrain._retrain_pv(audit, {**SITE, "panel_azimuth_deg": 210.0}, weather)
     assert result["status"] == "kept" and "target_method_changed" not in result
+
+
+def _saved_model(monkeypatch, tmp_path, target_method):
+    """A live PV model fitted by ``target_method``, the retrain schedule off."""
+    monkeypatch.setattr(retrain, "MODELS", tmp_path)
+    monkeypatch.setattr(retrain, "DATA", tmp_path)
+    monkeypatch.setattr(retrain, "STATE", tmp_path / "retrain_state.json")
+    monkeypatch.setattr(retrain, "_enabled", lambda: False)
+    monkeypatch.setattr(retrain.hardware, "outdated", lambda data: False)
+    bundle = tmp_path / retrain.pipeline.PV_MODEL / "bundle.json"
+    bundle.parent.mkdir()
+    bundle.write_text(json.dumps({"target_method": target_method}))
+
+
+def test_a_model_of_an_older_fitting_method_is_retrained_at_once_and_only_once(monkeypatch, tmp_path):
+    """Even with the schedule off: it learned hours with a full battery as "at
+    least this much" where the panels gave all they could."""
+    _saved_model(monkeypatch, tmp_path, "lower-bound-p10-p50-v1")
+    audit, weather = _site_history()
+    fits = []
+    monkeypatch.setattr(retrain, "_audit_frame", lambda: audit)
+    monkeypatch.setattr(retrain, "_ensure_weather_history", lambda site, first: weather)
+    monkeypatch.setattr(retrain, "_retrain_load", lambda *a: {"status": "kept"})
+    monkeypatch.setattr(retrain, "_retrain_pv", lambda *a: fits.append(1) or {"status": "kept"})
+    for _ in range(2):
+        retrain.retrain_if_due(site=SITE)
+    assert fits == [1]
+
+
+def test_a_model_of_the_current_method_waits_for_the_schedule(monkeypatch, tmp_path):
+    _saved_model(monkeypatch, tmp_path, TARGET_METHOD)
+    monkeypatch.setattr(retrain, "_audit_frame", lambda: pytest.fail("retrained off schedule"))
+    retrain.retrain_if_due(site=SITE)
+
+
+def test_a_model_of_the_previous_method_still_anchors_its_band_to_p50():
+    """Until it is rebuilt, v1 must not fall back to the plain sort."""
+    frame, bound = _frame()[:2]
+    bundle = PvQuantileBundle.fit(frame, GEOMETRY, params=FAST, lower_bound=bound)
+    current = bundle.predict(frame)
+    bundle.target_method = "lower-bound-p10-p50-v1"
+    pd.testing.assert_frame_equal(bundle.predict(frame), current)

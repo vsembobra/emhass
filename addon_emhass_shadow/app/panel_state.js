@@ -61,9 +61,12 @@
   // missing), the current hour's production so far plus the forecast for the
   // rest of it, and the forecast for the hours to come. Null when a figure is
   // missing: an unknown hour never counts as zero.
-  function todaySun(day, now = Date.now()) {
+  function todaySun(day, now) {
     const hours = day && Array.isArray(day.hours) ? day.hours : null;
     if (!hours || !hours.length) return null;
+    // The moment the figures were read, so the tile and the chart drawn from
+    // the same answer agree however long the page stays open.
+    now = now ?? (Number.isFinite(Date.parse(day.now_utc)) ? Date.parse(day.now_utc) : Date.now());
     let done = 0, loadDone = 0, loadAhead = 0;
     const ahead = {p10: 0, p50: 0, p90: 0};
     const starts = new Set();
@@ -118,7 +121,7 @@
   // What the plan means for the owner's three questions (an outage, the sun,
   // the night charge) and what each TOU zone gets. Unknown stays null: a
   // missing figure is never shown as zero.
-  function plan(report, today = null, now = Date.now()) {
+  function plan(report, today = null, now = undefined) {
     const r = report || {}, a = r.advisory || {}, reserve = r.reserve || {}, hourly = r.hourly || {};
     const opt = a.optimizer || null;
     const hasPlan = !!opt && Array.isArray(opt.zone_targets);
@@ -169,6 +172,9 @@
       lowestSocPct: null, lowestSocUtc: null,
       tomorrowPvKwh: total('pv_forecast_kwh_day2'), tomorrowLoadKwh: total('load_forecast_kwh_day2'),
       window: '24h', producedKwh: null, aheadKwh: null,
+      // What the app forecast for today, fixed at midnight: the chart and the
+      // history table show the same figure (charts.day_forecast).
+      forecastKwh: null, forecastFrom: null,
     };
     const starts = Array.isArray(hourly.starts_utc) ? hourly.starts_utc : [];
     // The plan's hours the figures below add up: the next 24, or the rest of today.
@@ -179,6 +185,7 @@
         window: 'today', pvKwh: sun.pvKwh, pvLowKwh: sun.pvLowKwh, pvHighKwh: sun.pvHighKwh,
         loadKwh: sun.loadKwh, producedKwh: sun.producedKwh, aheadKwh: sun.aheadKwh,
         loadDoneKwh: sun.loadDoneKwh, loadAheadKwh: sun.loadAheadKwh,
+        forecastKwh: number(today.forecast_kwh), forecastFrom: today.forecast_from || null,
       });
       index = starts.map((s, i) => sun.starts.has(Date.parse(s)) ? i : -1).filter(i => i >= 0);
     }
@@ -259,8 +266,7 @@
   // totals of the period. A total skips the days that lack the value.
   // Today is still running: its forecast is the sun tile's figure, with the
   // evening's one beside it, and it has no miss to show until it is over.
-  function daily(days, today = null, now = Date.now()) {
-    const sun = todaySun(today, now);
+  function daily(days) {
     const list = Array.isArray(days) ? days : [];
     const own = (load, grid) => load > 0 && grid != null
       ? Math.round(Math.min(1, Math.max(0, 1 - grid / load)) * 100) : null;
@@ -273,9 +279,8 @@
     return {
       rows: list.map(d => Object.assign({}, d, {
         ownPct: own(number(d.load_kwh), number(d.grid_import_kwh)),
-        pvForecastKwh: d.today ? (sun ? sun.pvKwh : null) : number(d.pv_plan_kwh),
-        pvEveningKwh: d.today ? number(d.pv_plan_kwh) : null,
-        pvDiffPct: d.today ? null : diffPct(d.pv_plan_kwh, d.pv_measured_kwh),
+        // A forecast made during the day already holds its measured hours.
+        pvDiffPct: d.today || d.pv_plan_from ? null : diffPct(d.pv_plan_kwh, d.pv_measured_kwh),
       })),
       pvMaxKwh: Math.max(0, ...list.map(d => number(d.pv_measured_kwh) || 0)),
       totals: {
@@ -286,7 +291,18 @@
       },
     };
   }
-  const api = {summary, plan, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily};
+  // The bars of the day chart are the day's own forecast; the latest run's is
+  // drawn apart (updated_kw), today only and for the hours not over yet.
+  // Without a day forecast the latest run is all there is to draw.
+  function chartForecast(day) {
+    const fixed = day.hours.some(h => h.day_forecast);
+    const running = day.hours.some(h => h.current);
+    return Object.assign({}, day, {hours: day.hours.map(h => Object.assign({}, h, {
+      day_forecast: fixed ? h.day_forecast : h.forecast,
+      updated_kw: fixed && running && !h.past && h.forecast ? number(h.forecast.p50) : null,
+    }))});
+  }
+  const api = {summary, plan, chartForecast, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

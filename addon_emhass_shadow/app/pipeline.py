@@ -574,6 +574,10 @@ CURTAIL_FULL_SOC = 0.95  # battery full: nothing absorbs a PV surplus
 CURTAIL_TAPER_SOC = 0.90  # BMS tapers charge current near full
 CURTAIL_SATURATION = 0.9  # share of max charge power counted as "charging flat out"
 FLOW_EPS_KW = 0.05  # hourly mean power below this is "no flow"
+# A throttling inverter still takes a trickle from the grid or the battery:
+# only a draw above both limits shows that the sun did not cover the house.
+SHORTFALL_MIN_KW = 0.1
+SHORTFALL_LOAD_SHARE = 0.1
 
 
 def _finite(value) -> float | None:
@@ -584,15 +588,27 @@ def _finite(value) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def pv_shortfall(battery_kw, grid_kw, load_kw=None) -> bool:
+    """Whether the house took noticeably more than the sun gave: the grid or
+    the battery covered the rest, so the panels already gave all they could.
+
+    Told from the power drawn, not from load minus PV: the load sensor may see
+    only a part of the house. Unknown powers count as no draw.
+    """
+    drawn = sum(max(_finite(power) or 0.0, 0.0) for power in (battery_kw, grid_kw))
+    load = _finite(load_kw) or 0.0
+    return drawn > max(SHORTFALL_MIN_KW, SHORTFALL_LOAD_SHARE * load)
+
+
 def pv_sink_limited(
-    soc_mean, export_kwh, battery_kw, grid_kw, max_charge_kw=None
+    soc_mean, export_kwh, battery_kw, grid_kw, max_charge_kw=None, load_kw=None
 ) -> bool:
     """Whether measured PV was likely throttled for lack of a sink.
 
     With feed-in closed the inverter caps PV at load + battery charge, so
     measured PV is only a lower bound of what the array could produce.
-    Exporting means a sink existed, so the hour is never flagged then;
-    otherwise three signatures (sign convention: battery < 0 charging,
+    Exporting means a sink existed, and a shortfall (pv_shortfall) means the
+    house took all there was, so the hour is never flagged then; otherwise three signatures (sign convention: battery < 0 charging,
     grid > 0 importing):
 
     * battery full (SOC >= 95 %);
@@ -609,6 +625,8 @@ def pv_sink_limited(
     soc = _finite(soc_mean)
     export = _finite(export_kwh)
     if soc is None or export is None or export > 0.01:
+        return False
+    if pv_shortfall(battery_kw, grid_kw, load_kw):
         return False
     if soc >= CURTAIL_FULL_SOC:
         return True
@@ -633,18 +651,41 @@ def pv_sink_limited_mask(audit: pd.DataFrame, max_charge_kw=None) -> pd.Series:
 
     return pd.Series(
         [
-            pv_sink_limited(soc, export, battery, grid, max_charge_kw)
-            for soc, export, battery, grid in zip(
+            pv_sink_limited(soc, export, battery, grid, max_charge_kw, load)
+            for soc, export, battery, grid, load in zip(
                 column("soc_mean"),
                 column("export_kwh"),
                 column("battery_power_kw_raw_sign"),
                 column("grid_power_kw_raw_sign"),
+                column("load_kw"),
                 strict=True,
             )
         ],
         index=audit.index,
         dtype=bool,
     )
+
+
+def clear_false_curtailment(audit: pd.DataFrame) -> pd.DataFrame:
+    """Stored rows by today's rule: before 0.42.0 every hour with a full
+    battery was written as throttled, also when the house took more than the
+    sun gave (see pv_shortfall)."""
+    if "pv_filter" not in audit:
+        return audit
+    flagged = audit["pv_filter"] == "possible_curtailment"
+    if "possible_pv_curtailment" in audit:
+        flagged |= audit["possible_pv_curtailment"].eq(True)
+    if not flagged.any():
+        return audit
+    powers = audit.reindex(columns=["battery_power_kw_raw_sign", "grid_power_kw_raw_sign", "load_kw"])
+    false = flagged & np.array([pv_shortfall(*row) for row in powers.itertuples(index=False)])
+    if not false.any():
+        return audit
+    audit = audit.copy()
+    audit.loc[false & (audit["pv_filter"] == "possible_curtailment"), "pv_filter"] = "keep"
+    if "possible_pv_curtailment" in audit:
+        audit.loc[false, "possible_pv_curtailment"] = False
+    return audit
 
 
 def build_audit_rows(history, hours, latitude, longitude, ent, max_charge_kw=None):
@@ -760,6 +801,7 @@ def apply_quality_filters(row: dict, max_charge_kw=None) -> None:
         row.get("battery_power_kw_raw_sign"),
         row.get("grid_power_kw_raw_sign"),
         max_charge_kw,
+        row.get("load_kw"),
     )
     row["possible_pv_curtailment"] = bool(curtailment)
     if row.get("pv_measured_kw") is None:
@@ -832,7 +874,7 @@ def _read_audit() -> pd.DataFrame:
     audit = data_store.read_frame(DATA / "hourly_audit.jsonl")
     # Writers disagree on spelling ("…Z" vs "+00:00"); mixed parses both.
     audit["start_utc"] = pd.to_datetime(audit["start_utc"], utc=True, format="mixed")
-    return audit.set_index("start_utc").sort_index()
+    return clear_false_curtailment(audit.set_index("start_utc").sort_index())
 
 
 def _json_default(v):
@@ -2504,6 +2546,17 @@ def publish_sensors(report: dict, flexible: list[dict], tz) -> list[str]:
                 "typical_h": outage["remaining_typical_h"] if outage else 0.0,
             },
         ),
+        # Filled before the next outage starts, so a message about it can say
+        # how long they usually last.
+        (
+            "sensor.emhass_shadow_outage_stats",
+            report["outage_stats"]["week_hours"],
+            {
+                "unit_of_measurement": "h",
+                "friendly_name": "Solar Reserve: без сети за 7 дней",
+                **report["outage_stats"],
+            },
+        ),
     ]
     sensors += _forecast_sensors(report)
     for item in flexible:
@@ -3784,6 +3837,7 @@ class OutageReserve:
     margin_hours: float
     margin_kwh: float
     risk: OutageRiskProfile | None
+    stats: dict
     risk_windows: list[str]
     reserve_by_hour: list[float]
     profile: FloorProfile
@@ -4342,6 +4396,7 @@ def _outage_reserve(
         margin_hours=margin_hours,
         margin_kwh=margin_kwh,
         risk=risk,
+        stats=policy.outage_stats(events, datetime.now(UTC)),
         risk_windows=risk_windows,
         reserve_by_hour=reserve_by_hour,
         profile=profile,
@@ -5247,6 +5302,7 @@ def _build_report(facts: RunFacts, lines: list[str], summary: list[str]) -> dict
             if reserve.risk is not None
             else None
         ),
+        "outage_stats": reserve.stats,
         "battery_now_pct": inverter.battery_now,
         "notification": "\n".join(lines),
         "summary": "\n".join(summary),

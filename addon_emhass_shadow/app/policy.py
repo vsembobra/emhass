@@ -125,6 +125,65 @@ def recent_events(events, now: datetime, memory: float) -> list:
 
 
 FLAP_GAP_HOURS = 0.5  # back for less than this: the same outage for the battery
+STATS_DAYS = 30.0  # outages older than this say little about the next one
+STATS_MIN_OUTAGES = 5  # fewer are not called "usual"
+STATS_MIN_HOURS = 2.0 / 60.0  # a blink is not an outage worth a message
+
+
+def duration_range_text(low_h: float, high_h: float) -> str:
+    """"2–4 ч", "10–35 мин", "около 3 ч": a range of durations as one says it."""
+    if high_h < 1.0:
+        unit, low, high = "мин", *(max(5, 5 * round(h * 12)) for h in (low_h, high_h))
+    else:
+        unit, low, high = "ч", *(round(h * 2) / 2 for h in (low_h, high_h))
+    if low == high:
+        text = f"около {high:g}"
+    elif low == 0:
+        text = f"до {high:g}"
+    else:
+        text = f"{low:g}–{high:g}"
+    return f"{text} {unit}".replace(".", ",")
+
+
+def outage_stats(events, now: datetime) -> dict:
+    """Plain outage statistics for the owner's automations, such as a message
+    to the neighbours: how long the outages of the last month usually lasted
+    (the middle half of them) and the last seven days. What happened, not a
+    forecast. An outage still going on counts for the week only."""
+    measured = [
+        e
+        for e in events
+        if getattr(e, "source", None) == "measured" and not e.interrupted and e.start <= now
+    ]
+    ongoing = max((e.start for e in measured if e.end is None), default=None)
+    glued = [
+        (start, end)
+        for start, end in _merge_intervals(
+            [(e.start, e.end or now) for e in measured], timedelta(hours=FLAP_GAP_HOURS)
+        )
+        if (end - start).total_seconds() / 3600 >= STATS_MIN_HOURS
+    ]
+    month, week = now - timedelta(days=STATS_DAYS), now - timedelta(days=7)
+    finished = [
+        (end - start).total_seconds() / 3600
+        for start, end in glued
+        if end > month and not (ongoing is not None and start <= ongoing <= end)
+    ]
+    low = high = None
+    if len(finished) >= STATS_MIN_OUTAGES:
+        low, high = _quantile(finished, 0.25), _quantile(finished, 0.75)
+    recent = [(max(start, week), end) for start, end in glued if end > week]
+    return {
+        "typical_from_h": None if low is None else round(low, 1),
+        "typical_to_h": None if high is None else round(high, 1),
+        "typical_text": None if low is None else duration_range_text(low, high),
+        "count": len(finished),
+        "days": int(STATS_DAYS),
+        "week_count": len(recent),
+        "week_hours": round(sum((e - s).total_seconds() for s, e in recent) / 3600, 1),
+    }
+
+
 BEYOND_SERIES_HOURS = 1.0  # longer than every outage of the series: look an hour ahead
 
 

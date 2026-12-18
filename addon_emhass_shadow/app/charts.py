@@ -10,6 +10,9 @@ value is not a forecast miss), and the battery SOC — measured up to now,
 planned by the optimizer from the current hour on. The current hour shows
 the live PV power and SOC.
 
+The forecast of the day itself is one figure that later runs do not change
+(day_forecast): the sun tile, this chart and the history table all show it.
+
 A past day shows what was expected of it the evening before: the last
 forecast issued before its midnight and the plan archived that evening,
 against the measured values.
@@ -201,6 +204,40 @@ def day_hours(start: pd.Timestamp) -> pd.DatetimeIndex:
     )
 
 
+def day_forecast(entries: list[dict], start: pd.Timestamp, measured: pd.Series) -> dict | None:
+    """What the app forecast for the local day beginning at ``start``: the one
+    figure the sun tile, the day chart and the history table show.
+
+    It is the last run issued before the day began, so it stays the same while
+    the day runs and afterwards. Without such a run (a fresh install, the
+    add-on was off) it is the day's first run: what ``measured`` (PV, kW per
+    hour start) shows before it plus its forecast for the rest, with ``from``
+    naming its local time. ``hours`` holds the P10/P50/P90 by hour start. None
+    when an hour of the day has neither.
+    """
+    hours = day_hours(start)
+    midnight = start.tz_convert(UTC)
+    end = (start + pd.DateOffset(days=1)).tz_convert(UTC)
+    issued = [(pd.Timestamp(e["issue_utc"]), e) for e in entries]
+    evening = [e for issue, e in issued if issue < midnight]
+    found = {h: _forecast(evening, h, before=midnight) for h in hours}
+    first, done = None, 0.0
+    if None in found.values():
+        first, run = next(((i, e) for i, e in issued if midnight <= i < end), (None, None))
+        if first is None:
+            return None
+        past = pd.to_numeric(measured.reindex(hours[hours < first]), errors="coerce")
+        found = {h: _forecast([run], h) for h in hours[hours >= first]}
+        if past.isna().any() or None in found.values():
+            return None
+        done = float(past.sum())
+    return {
+        "kwh": round(done + sum(f["p50"] for f in found.values()), 1),
+        "from": None if first is None else first.tz_convert(start.tz).strftime("%H:%M"),
+        "hours": found,
+    }
+
+
 def _min_day(entries: list[dict], today: pd.Timestamp, tz: ZoneInfo) -> int:
     """Offset of the first day with a forecast issued the evening before."""
     if not entries:
@@ -266,8 +303,11 @@ def day_charts(
             return None
         return float(row[column])
 
+    measured = audit["pv_measured_kw"] if "pv_measured_kw" in audit else pd.Series(dtype=float)
+    fixed = day_forecast(entries, start, measured[~measured.index.duplicated(keep="last")])
     label, label_en = DAY_LABELS.get(day, ("", ""))
     hours = []
+    done = []  # kWh by hour up to now, unrounded: the history table sums the same
     for stamp in day_hours(start):
         key = stamp.isoformat()
         row = audit.loc[stamp] if stamp in audit.index else None
@@ -288,11 +328,15 @@ def day_charts(
             # to: what has been produced so far, not the power at this moment.
             actual = produced if produced is not None else actual
             soc = live_soc / 100.0 if live_soc is not None else soc
+        if stamp <= current and actual is not None:
+            done.append(actual)
         hours.append(
             {
                 "start_utc": key,
                 "label": stamp.tz_convert(tz).strftime("%H"),
+                # The run the plan uses now, and the day's own forecast.
                 "forecast": _forecast(entries, stamp, before=before),
+                "day_forecast": fixed["hours"].get(stamp) if fixed else None,
                 "actual_kw": None if actual is None else round(actual, 3),
                 "live_kw": live_pv if is_current else None,
                 "load_actual_kw": number(row, "load_kw"),
@@ -312,17 +356,6 @@ def day_charts(
                 "current": is_current,
             }
         )
-    p50 = [h["forecast"]["p50"] for h in hours if h["forecast"]]
-    # The current hour's production so far counts too: "ahead" holds only the
-    # rest of that hour, so leaving it out lost part of the hour from both.
-    done = [
-        h["actual_kw"] for h in hours if (h["past"] or h["current"]) and h["actual_kw"] is not None
-    ]
-    ahead = sum(
-        h["forecast"]["p50"] * (1 - now.minute / 60 if h["current"] else 1.0)
-        for h in hours
-        if h["forecast"] and not h["past"]
-    )
     days = [
         {
             "label": label,
@@ -330,9 +363,9 @@ def day_charts(
             "date": start.strftime("%d.%m"),
             "date_iso": start.strftime("%Y-%m-%d"),
             "hours": hours,
-            "forecast_kwh": round(sum(p50), 1) if p50 else None,
-            "actual_kwh": round(sum(done), 1) if done else None,
-            "ahead_kwh": round(ahead, 1),
+            "forecast_kwh": fixed["kwh"] if fixed else None,
+            "forecast_from": fixed["from"] if fixed else None,
+            "actual_kwh": round(sum(done), 2) if done else None,
         }
     ]
     if plan:

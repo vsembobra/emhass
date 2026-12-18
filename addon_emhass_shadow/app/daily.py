@@ -47,18 +47,16 @@ def _potential_pv(bundle, hours: pd.DatetimeIndex) -> pd.Series:
     return prediction.reindex(hours)
 
 
-def _evening_pv_kwh(
-    entries: list[dict], issues: list[pd.Timestamp], day: pd.Timestamp, source: str = "pv"
+def _evening_solcast_kwh(
+    entries: list[dict], issues: list[pd.Timestamp], day: pd.Timestamp
 ) -> float | None:
-    """The day's PV P50 (kWh) as forecast the evening before: the same rule
-    as the day chart's past days, so the table and the chart agree.
-    ``source="solcast"``: Solcast's, logged in the same runs."""
+    """The day's PV P50 (kWh) as Solcast forecast it the evening before."""
     before = day.tz_convert("UTC")
     earlier = entries[: bisect.bisect_left(issues, before)]  # the log is in issue order
     if not earlier:
         return None
     hours = charts.day_hours(day)
-    p50 = [f["p50"] for h in hours if (f := charts._forecast(earlier, h, source, before))]
+    p50 = [f["p50"] for h in hours if (f := charts._forecast(earlier, h, "solcast", before))]
     return round(sum(p50), 2) if p50 else None
 
 
@@ -71,7 +69,7 @@ def daily_stats(days: int = 14, now: pd.Timestamp | None = None) -> list[dict]:
     audit = data_store.read_frame(audit_path)
     # Writers disagree on spelling ("…Z" vs "+00:00"); mixed parses both.
     audit["start_utc"] = pd.to_datetime(audit["start_utc"], utc=True, format="mixed")
-    audit = audit.set_index("start_utc").sort_index()
+    audit = pipeline.clear_false_curtailment(audit.set_index("start_utc").sort_index())
 
     today = (pd.Timestamp.now(tz) if now is None else now.tz_convert(tz)).normalize()
     # Calendar days, not 24 h steps: across a clock change a Timedelta lands
@@ -102,6 +100,7 @@ def daily_stats(days: int = 14, now: pd.Timestamp | None = None) -> list[dict]:
         pv = pd.to_numeric(chunk["pv_measured_kw"], errors="coerce")
         batt = pd.to_numeric(chunk["battery_power_kw_raw_sign"], errors="coerce")
         grid = pd.to_numeric(chunk["grid_power_kw_raw_sign"], errors="coerce")
+        plan = charts.day_forecast(entries, day, pv[~pv.index.duplicated(keep="last")])
         cur_hours = chunk.index[chunk["pv_filter"] == "possible_curtailment"]
         lost = None
         if potential is not None and len(cur_hours):
@@ -122,8 +121,9 @@ def daily_stats(days: int = 14, now: pd.Timestamp | None = None) -> list[dict]:
                 "pv_measured_kwh": round(float(pv.sum(min_count=1)), 2)
                 if pv.notna().any()
                 else None,
-                "pv_plan_kwh": _evening_pv_kwh(entries, issues, day),
-                "pv_solcast_kwh": _evening_pv_kwh(entries, issues, day, "solcast"),
+                "pv_plan_kwh": plan["kwh"] if plan else None,
+                "pv_plan_from": plan["from"] if plan else None,
+                "pv_solcast_kwh": _evening_solcast_kwh(entries, issues, day),
                 "pv_curtailed_hours": int(len(cur_hours)),
                 "pv_curtailment_loss_kwh": round(lost, 2) if lost is not None else None,
                 "battery_charge_kwh": round(abs(float(batt[batt < 0].sum())), 2),

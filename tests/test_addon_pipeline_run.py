@@ -341,6 +341,7 @@ def test_priority_flexible_loads_and_sensors(fake_site, monkeypatch):
         "sensor.emhass_shadow_autonomy_hours",
         "binary_sensor.emhass_shadow_save_battery",
         "sensor.emhass_shadow_outage_remaining_hours",
+        "sensor.emhass_shadow_outage_stats",
         "sensor.emhass_shadow_boiler_start",
         "sensor.emhass_shadow_pv_forecast",
         "sensor.emhass_shadow_pv_forecast_p10",

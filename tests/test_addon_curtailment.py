@@ -1,5 +1,6 @@
 """PV censoring on no-export sites: full battery, charge taper, charge saturation."""
 
+import json
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -42,6 +43,60 @@ def test_charge_saturation_at_mid_soc():
     assert not limited(0.5, 0.0, -4.6, 0.0)  # unknown limit: no saturation rule
 
 
+def test_full_battery_with_the_house_taking_more_than_the_sun_is_not_throttled():
+    # 10 kW of load, 6 kW of sun, 99 %: the panels already give all they can.
+    assert not limited(0.99, 0.0, 0.0, 4.0, load_kw=10.0)  # the grid covers the rest
+    assert not limited(0.99, 0.0, 4.0, 0.0, load_kw=10.0)  # the battery does
+    assert not limited(0.99, 0.0, 2.0, 2.0, load_kw=10.0)  # both do
+
+
+def test_full_battery_with_only_a_trickle_from_the_grid_is_throttled():
+    # An inverter that throttles still takes a little from the grid or battery.
+    assert limited(0.99, 0.0, 0.0, 0.8, load_kw=10.0)
+    assert limited(0.99, 0.0, 0.08, 0.0, load_kw=0.3)
+    assert limited(0.99, 0.0, 0.08, 0.0)  # load unknown: the fixed floor alone
+    assert not limited(0.99, 0.0, 0.5, 0.0)
+
+
+def test_hours_stored_as_throttled_by_the_old_rule_are_read_anew():
+    index = pd.date_range("2026-06-21 08:00", periods=4, freq="h", tz="UTC")
+    audit = pd.DataFrame(
+        {
+            "pv_filter": ["possible_curtailment"] * 2 + ["grid_quality", "outside_daylight"],
+            "possible_pv_curtailment": [True, True, True, False],
+            "load_kw": [10.0, 3.0, 10.0, 10.0],
+            "battery_power_kw_raw_sign": [0.0, 0.0, 4.0, 4.0],
+            "grid_power_kw_raw_sign": [4.0, 0.0, 0.0, 0.0],
+        },
+        index=index,
+    )
+    out = pipeline.clear_false_curtailment(audit)
+    assert list(out["pv_filter"]) == [
+        "keep", "possible_curtailment", "grid_quality", "outside_daylight",
+    ]
+    assert list(out["possible_pv_curtailment"]) == [False, True, False, False]
+    assert list(audit["possible_pv_curtailment"]) == [True, True, True, False]  # input untouched
+
+
+def test_every_reader_of_the_stored_hours_sees_them_by_the_new_rule(tmp_path, monkeypatch):
+    import daily
+
+    row = {
+        "start_utc": "2026-06-21T09:00:00.000Z", "pv_filter": "possible_curtailment",
+        "possible_pv_curtailment": True, "load_kw": 10.0, "pv_measured_kw": 6.0,
+        "battery_power_kw_raw_sign": 0.0, "grid_power_kw_raw_sign": 4.0,
+        "soc_mean": 0.99, "export_kwh": 0.0, "raw_grid_status": "up",
+    }
+    (tmp_path / "hourly_audit.jsonl").write_text(json.dumps(row) + "\n")
+    (tmp_path / "options.json").write_text(json.dumps({"time_zone": "UTC"}))
+    for module in (pipeline, retrain, daily):
+        monkeypatch.setattr(module, "DATA", tmp_path)
+    assert list(pipeline._read_audit()["pv_filter"]) == ["keep"]
+    assert list(retrain._audit_frame()["pv_filter"]) == ["keep"]
+    (day,) = daily.daily_stats(1, now=pd.Timestamp("2026-06-21 12:00", tz="UTC"))
+    assert day["pv_curtailed_hours"] == 0
+
+
 def test_export_means_a_sink_existed():
     assert not limited(0.97, 0.5, 0.0, 0.0)
     assert not limited(0.92, 0.5, -1.0, 0.0)
@@ -75,7 +130,9 @@ def _states(value, minutes=-5):
     return [{"state": str(value), "last_changed": at, "last_updated": at}]
 
 
-def _audit_row(soc_pct, battery_w, max_charge_kw, export_counter="sensor.export", grid_w=0):
+def _audit_row(
+    soc_pct, battery_w, max_charge_kw, export_counter="sensor.export", grid_w=0, load_w=500
+):
     ent = {
         "mean_sensors": {
             "load_kw": ("sensor.load", 0.001),
@@ -90,9 +147,9 @@ def _audit_row(soc_pct, battery_w, max_charge_kw, export_counter="sensor.export"
         "grid_binary": "binary_sensor.grid",
     }
     history = {
-        "sensor.load": _states(500),
+        "sensor.load": _states(load_w),
         "sensor.ups": _states(300),
-        "sensor.pv": _states(500 - battery_w),
+        "sensor.pv": _states(load_w - battery_w - grid_w),
         "sensor.battery": _states(battery_w),
         "sensor.grid": _states(grid_w),
         "sensor.soc": _states(soc_pct, minutes=20),
@@ -113,6 +170,11 @@ def test_audit_flags_taper_hour():
 
 def test_audit_flags_saturated_hour():
     assert _audit_row(50, -4800, 5.0)["pv_filter"] == "possible_curtailment"
+
+
+def test_audit_keeps_a_full_battery_hour_the_sun_could_not_cover():
+    assert _audit_row(99, 0, 5.0, grid_w=4000, load_w=10000)["pv_filter"] == "keep"
+    assert _audit_row(99, 0, 5.0, grid_w=800, load_w=10000)["pv_filter"] == "possible_curtailment"
 
 
 def test_audit_keeps_unconstrained_hour():

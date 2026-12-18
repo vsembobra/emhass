@@ -318,8 +318,8 @@ OPTION_META = {
         "type": "bool",
         "label": "Публиковать сенсоры",
         "label_en": "Publish sensors",
-        "hint": "Создавать в HA сенсоры sensor.emhass_shadow_*: рекомендуемый пол SOC, автономия в часах, старт переносимых нагрузок — для ваших автоматизаций. Это не запись в инвертор.",
-        "hint_en": "Create sensor.emhass_shadow_* in Home Assistant: recommended SOC floor, battery autonomy in hours and flexible-load start times — for your automations. This is not an inverter write.",
+        "hint": "Создавать в HA сенсоры sensor.emhass_shadow_*: рекомендуемый пол SOC, автономия в часах, старт переносимых нагрузок, статистика отключений — для ваших автоматизаций. Это не запись в инвертор.",
+        "hint_en": "Create sensor.emhass_shadow_* in Home Assistant: recommended SOC floor, battery autonomy in hours, flexible-load start times and outage statistics — for your automations. This is not an inverter write.",
     },
     "optimizer_enabled": {
         "type": "bool",

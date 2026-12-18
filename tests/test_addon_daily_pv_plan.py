@@ -11,8 +11,10 @@ ADDON = Path(__file__).resolve().parent.parent / "addon_emhass_shadow"
 sys.path.insert(0, str(ADDON / "src"))
 sys.path.insert(0, str(ADDON / "app"))
 
+import charts  # noqa: E402
 import daily  # noqa: E402
 import learning  # noqa: E402
+import pipeline  # noqa: E402
 
 
 def _entry(issue, pv):
@@ -61,7 +63,35 @@ def test_each_day_shows_the_solar_forecast_from_the_evening_before(site):
     first = (site - pd.Timedelta(days=2)).date().isoformat()
     assert rows[yesterday]["pv_plan_kwh"] == 48.0  # 24 h x 2 kW, not the midnight run
     assert rows[yesterday]["pv_measured_kwh"] == 24.0
-    assert rows[first]["pv_plan_kwh"] is None  # nothing was issued before it
+    # Nothing was issued before it: 20 h x 1 kW measured + 4 h x 2 kW of its
+    # first run, named as such.
+    assert (rows[first]["pv_plan_kwh"], rows[first]["pv_plan_from"]) == (28.0, "20:00")
+    assert rows[yesterday]["pv_plan_from"] is None
+
+
+def test_the_table_and_the_chart_show_the_same_forecast(site, tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, "DATA", tmp_path)
+    now = site + pd.Timedelta(hours=10)
+    rows = {r["date"]: r for r in daily.daily_stats(14, now=now)}
+    for back in (1, 2):
+        # Seen while the day runs and after it is over: one figure.
+        day = site - pd.Timedelta(days=back)
+        running = charts.day_charts(None, now=day + pd.Timedelta(hours=22), live=False)["days"][0]
+        row = rows[day.date().isoformat()]
+        assert row["pv_plan_kwh"] == running["forecast_kwh"]
+        assert row["pv_plan_from"] == running["forecast_from"]
+
+
+def test_the_chart_rounds_a_past_days_production_like_the_table(site, tmp_path, monkeypatch):
+    """Rounded apart, the two showed -15 % and -16 % for one day."""
+    monkeypatch.setattr(pipeline, "DATA", tmp_path)
+    path = tmp_path / "hourly_audit.jsonl"
+    path.write_text(path.read_text().replace('"pv_measured_kw": 1.0', '"pv_measured_kw": 0.2896'))
+    now = site + pd.Timedelta(hours=10)
+    row = next(r for r in daily.daily_stats(14, now=now)
+               if r["date"] == (site - pd.Timedelta(days=1)).date().isoformat())
+    chart = charts.day_charts(None, now=now, live=False, day=-1)["days"][0]
+    assert chart["actual_kwh"] == row["pv_measured_kwh"] == 6.95
 
 
 def test_only_the_running_day_is_marked_today(site):

@@ -277,7 +277,7 @@ def _scheduled_env(monkeypatch, tmp_path, last_age):
     (tmp_path / "retrain_state.json").write_text(json.dumps(state))
     live = tmp_path / "models" / pipeline.PV_MODEL
     live.mkdir(parents=True)
-    (live / "bundle.json").write_text("{}")
+    (live / "bundle.json").write_text(json.dumps({"target_method": retrain.TARGET_METHOD}))
     ran = []
     monkeypatch.setattr(retrain, "_audit_frame", lambda: ran.append(True) or _audit(3))
     monkeypatch.setattr(retrain, "_ensure_weather_history", lambda site, start: None)

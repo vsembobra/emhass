@@ -43,7 +43,9 @@ from emhass.load_quantiles import QUANTILE_LABELS, QUANTILES, _row_weights
 MODEL_VERSION = "pv-quantiles-1"
 # How lower-bound rows are used; a bundle fitted another way is not a fair
 # champion for one fitted this way (the add-on rebuilds it once).
-TARGET_METHOD = "lower-bound-p10-p50-v1"
+# v2: hours with a full battery are exact rows when the sun did not cover the
+# house; v1 learned them as lower bounds and could forecast too high.
+TARGET_METHOD = "lower-bound-p10-p50-v2"
 # P90 stays on exact rows: with lower bounds it got worse in a backtest on
 # real history while P10 and P50 lost most of their low bias.
 LOWER_BOUND_QUANTILES = (0.1, 0.5)
@@ -366,7 +368,7 @@ class PvQuantileBundle:
         # Re-apply the night mask AFTER the conformal offsets: a positive
         # additive correction must not fabricate generation at night.
         clipped.loc[clearsky < self.min_clearsky_kw, :] = 0.0
-        if self.target_method == TARGET_METHOD:
+        if self.target_method is not None:
             # P10/P50 learned from lower bounds, P90 from exact rows only: P50
             # anchors the band. A plain sort would pull P50 down to a lower P90.
             clipped["pv_p90_kw"] = clipped[["pv_p50_kw", "pv_p90_kw"]].max(axis=1)

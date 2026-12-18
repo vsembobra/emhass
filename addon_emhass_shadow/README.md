@@ -237,6 +237,7 @@ grid towards the old value.
 | `sensor.emhass_shadow_autonomy_hours` | How many hours the battery can power the critical load without grid or solar power | — |
 | `binary_sensor.emhass_shadow_save_battery` | `on` — an outage is in progress and the battery cannot cover its likely remaining duration: reduce the load | Required load reduction in kW, autonomy |
 | `sensor.emhass_shadow_outage_remaining_hours` | Estimated remaining duration of the current outage, with a margin, in hours. A value of 0 means the grid is available | Elapsed duration, typical remaining duration |
+| `sensor.emhass_shadow_outage_stats` | Hours without the grid in the last 7 days | How long the outages of the last 30 days usually lasted (the middle half of them): `typical_from_h`, `typical_to_h`, `typical_text` (“2–4 ч”), empty with fewer than 5 outages; `count`; `week_count`, `week_hours` |
 | `sensor.emhass_shadow_<load>_start` | Best start time for a deferrable load, HH:MM (Cyrillic names are transliterated: “Бойлер” → `boyler`; duplicate names get `_2`, `_3`) | Window, solar share, energy from avoided curtailment |
 | `sensor.emhass_shadow_pv_forecast` / `_pv_forecast_p10` | Solar forecast for the current hour (P50 / pessimistic P10), W | Hour start |
 | `sensor.emhass_shadow_load_forecast` | Load forecast for the current hour (P50), W | Hour start |
@@ -249,6 +250,51 @@ The forecast and weather sensors help assess forecast errors: they have a
 “Statistics graph” card with `sensor.emhass_shadow_pv_forecast_day_ahead` and
 `sensor.inverter_pv_power` shows how much the solar forecast missed
 on each day. The value changes at every replan, shortly after the hour starts.
+
+#### Example: tell the neighbours about an outage
+
+The automation below sends a Telegram message when the grid goes down and when
+it comes back. It needs the Telegram bot integration in Home Assistant;
+replace `binary_sensor.grid` with your grid sensor (`on` — the grid is
+available). Outages shorter than two minutes are not reported. Switch the
+automation off before you open the breaker yourself: the sensor cannot tell
+your breaker from a grid fault.
+
+```yaml
+alias: Grid outage message
+mode: queued
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.grid
+    from: "on"
+    to: "off"
+    for: "00:02:00"
+    id: down
+  - trigger: state
+    entity_id: binary_sensor.grid
+    from: "off"
+    to: "on"
+    for: "00:01:00"
+    id: up
+conditions:
+  - condition: template
+    value_template: >
+      {{ trigger.id == 'down' or
+         (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() >= 120 }}
+actions:
+  - action: telegram_bot.send_message
+    data:
+      message: >
+        {% set at = as_local(trigger.to_state.last_changed).strftime('%H:%M') %}
+        {% if trigger.id == 'down' %}
+        🔴 Света нет с {{ at }}.
+        {% set usual = state_attr('sensor.emhass_shadow_outage_stats', 'typical_text') %}
+        {% if usual %}Обычно отключают на {{ usual }} (это статистика, не обещание).{% endif %}
+        {% else %}
+        {% set m = ((trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() / 60) | round | int %}
+        🟢 Свет есть с {{ at }}. Не было {{ m // 60 }} ч {{ m % 60 }} мин.
+        {% endif %}
+```
 
 ### Notifications
 
@@ -312,7 +358,9 @@ Each hour receives quality flags:
   ≥ 95% of total load during normal hours), an outage does not disconnect
   any loads, so those hours remain in training.
 - **For solar** — only daylight hours (solar elevation above 10°) are used,
-  and hours with **curtailed** PV are excluded: the battery is full
+  and hours with **curtailed** PV are excluded: nothing is exported, the
+  house does not take more than the sun gives (no draw from the grid or the
+  battery above 0.1 kW and 10% of the load), and the battery is full
   (SOC ≥ 95%), charging current is reduced near full charge (SOC ≥ 90%,
   charging, no import), or charging reaches 90% of maximum power. With
   export disabled, the inverter reduces generation in these hours, so the

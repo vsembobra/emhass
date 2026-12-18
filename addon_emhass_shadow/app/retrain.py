@@ -128,7 +128,7 @@ def _audit_frame() -> pd.DataFrame:
     audit = data_store.read_frame(DATA / "hourly_audit.jsonl")
     # Writers disagree on spelling ("…Z" vs "+00:00"); mixed parses both.
     audit["start_utc"] = pd.to_datetime(audit["start_utc"], utc=True, format="mixed")
-    audit = audit.set_index("start_utc").sort_index()
+    audit = pipeline.clear_false_curtailment(audit.set_index("start_utc").sort_index())
     audit = audit[~audit.index.duplicated(keep="last")]
     full = pd.date_range(audit.index[0], audit.index[-1], freq="h", tz=UTC)
     return audit.reindex(full)
@@ -233,6 +233,15 @@ def geometry_changed(model: PvGeometry | PvArrays, site: dict) -> bool:
         ):
             return True
     return False
+
+
+def pv_method_changed(models_dir: Path) -> bool:
+    """Whether the saved PV model was fitted by an older method (TARGET_METHOD)."""
+    try:
+        meta = json.loads((models_dir / pipeline.PV_MODEL / "bundle.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return False
+    return meta.get("target_method") != TARGET_METHOD
 
 
 def pv_geometry_changed(models_dir: Path, site: dict) -> bool:
@@ -628,8 +637,9 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
         result["geometry_changed"] = True
     if other_set:
         result["inverter_set_changed"] = True
-    # A champion fitted without lower bounds is scored on exact rows only,
-    # the very sample that hid its low bias: rebuild once, without the duel.
+    # A champion fitted without lower bounds is scored on exact rows only, the
+    # very sample that hid its low bias; one fitted with false lower bounds
+    # (v1) has seen the hours it is scored on: rebuild once, without the duel.
     method_changed = champion is not None and getattr(champion, "target_method", None) != TARGET_METHOD
     if method_changed:
         result["target_method_changed"] = True
@@ -762,6 +772,10 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     upgrade = upgrade or (
         state.get("pv_geometry_tried") != panels and pv_geometry_changed(models_dir, site)
     )
+    # So does a better fitting method: the old model keeps the errors it learned.
+    upgrade = upgrade or (
+        state.get("pv_method_tried") != TARGET_METHOD and pv_method_changed(models_dir)
+    )
     # A bundle set aside as another inverter set's (<name>.other_set) leaves
     # the plan on the fallback forecast: retry daily, not on the schedule.
     set_aside = any(
@@ -845,6 +859,7 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     if any((models_dir / name / "bundle.json").exists() for name in ("load_quantiles_v1", pipeline.PV_MODEL)):
         state["last_retrain_utc"] = result["started_utc"]
     state["pv_model_tried"] = pipeline.PV_MODEL
+    state["pv_method_tried"] = TARGET_METHOD
     # Once per panel setting: a rebuild that could not be promoted is not
     # retried on every run, only on the schedule or the next settings change.
     state["pv_geometry_tried"] = _panel_key(site)

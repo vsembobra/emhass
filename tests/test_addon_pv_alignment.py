@@ -129,6 +129,6 @@ def test_installed_v2_model_needs_no_upgrade_retrain(monkeypatch, tmp_path):
     calls = _upgrade_env(monkeypatch, tmp_path, {"last_retrain_utc": recent})
     model = tmp_path / "models" / pipeline.PV_MODEL
     model.mkdir(parents=True)
-    (model / "bundle.json").write_text("{}", encoding="utf-8")
+    (model / "bundle.json").write_text(json.dumps({"target_method": retrain.TARGET_METHOD}), encoding="utf-8")
     retrain.retrain_if_due(site=SITE)
     assert calls == []

@@ -78,7 +78,48 @@ def test_today_shows_the_forecast_in_effect_and_the_measurements(site):
     assert hours[10]["soc_pct"] == 50.0 and hours[10]["soc_plan_pct"] is None
     assert hours[12]["soc_plan_pct"] == 60.0 and hours[13]["soc_plan_pct"] == 65.0
     assert today["actual_kwh"] == 13.0  # 11 h x 1 kW + 2 kW
-    assert today["ahead_kwh"] == pytest.approx(3.0 * 0.5 + 3.0 * 11, abs=0.1)
+
+
+def test_the_day_keeps_one_forecast_whatever_later_runs_say(site, tmp_path):
+    """The last run before midnight is what the app forecast for the day: the
+    runs of 00:00 and 10:00 change the plan, not that figure."""
+    today = charts.day_charts(site, now=NOW, live=False)["days"][0]
+    assert today["forecast_kwh"] == 48.0 and today["forecast_from"] is None  # 24 h x 2 kW
+    assert {h["day_forecast"]["p50"] for h in today["hours"]} == {2.0}
+    # The next day the chart and the history table still show the same figure.
+    later = NOW + timedelta(days=1)
+    past = charts.day_charts(None, now=later, live=False, day=-1)["days"][0]
+    assert past["forecast_kwh"] == 48.0
+
+
+def test_without_an_evening_run_the_first_run_of_the_day_is_the_forecast(site, tmp_path):
+    # A fresh install at 10:00: what was measured before it plus its forecast.
+    log = learning.read_forecast_log(tmp_path / "forecast_log.jsonl")[2:]
+    log.append(_entry(pd.Timestamp("2026-11-21 12:00", tz="UTC"), 9.0))
+    (tmp_path / "forecast_log.jsonl").write_text("\n".join(json.dumps(e) for e in log) + "\n")
+    today = charts.day_charts(site, now=NOW, live=False)["days"][0]
+    assert today["forecast_kwh"] == 52.0  # 10 h x 1 kW measured + 14 h x 3 kW
+    assert today["forecast_from"] == "10:00"
+    assert today["hours"][9]["day_forecast"] is None
+    assert today["hours"][10]["day_forecast"]["p50"] == 3.0
+
+
+def test_a_first_run_after_unmeasured_hours_gives_no_day_figure(site, tmp_path):
+    log = learning.read_forecast_log(tmp_path / "forecast_log.jsonl")[2:]
+    (tmp_path / "forecast_log.jsonl").write_text("\n".join(json.dumps(e) for e in log) + "\n")
+    (tmp_path / "hourly_audit.jsonl").write_text(
+        "\n".join((tmp_path / "hourly_audit.jsonl").read_text().splitlines()[6:]) + "\n"
+    )
+    assert charts.day_charts(site, now=NOW, live=False)["days"][0]["forecast_kwh"] is None
+
+
+def test_an_evening_run_that_ends_before_the_day_does_is_not_its_forecast(site, tmp_path):
+    # The add-on was off for a day: that run covers today only until 08:00.
+    log = [_entry(pd.Timestamp("2026-11-19 08:00", tz="UTC"), 2.0),
+           _entry(pd.Timestamp("2026-11-21 10:00", tz="UTC"), 3.0)]
+    (tmp_path / "forecast_log.jsonl").write_text("\n".join(json.dumps(e) for e in log) + "\n")
+    today = charts.day_charts(site, now=NOW, live=False)["days"][0]
+    assert (today["forecast_kwh"], today["forecast_from"]) == (52.0, "10:00")
 
 
 def test_tomorrow_is_forecast_and_plan_only(site):

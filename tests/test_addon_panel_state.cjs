@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {summary, plan, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily} = require('../addon_emhass_shadow/app/panel_state.js');
+const {chartForecast, summary, plan, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily} = require('../addon_emhass_shadow/app/panel_state.js');
 const now = Date.parse('2026-11-25T12:00:00Z');
 const report = () => ({
   issue_utc: '2026-11-25T11:30:00Z', apply_mode: true, battery_now_pct: 60,
@@ -273,18 +273,42 @@ test('daily rows carry the own-energy share and the solar miss; totals skip gaps
   assert.deepEqual(daily(null).totals.ownPct, null);
 });
 
-test('today in the daily table shows the sun tile\'s figure and no percentage yet', () => {
-  const days = [
-    {date: '2026-11-24', pv_plan_kwh: 10, pv_measured_kwh: 12, today: false},
-    {date: '2026-11-25', pv_plan_kwh: 22.14, pv_measured_kwh: 1.94, today: true},
-  ];
-  const [past, today] = daily(days, todayDay(), halfPast).rows;
-  assert.deepEqual([past.pvForecastKwh, past.pvEveningKwh, past.pvDiffPct], [10, null, 20]);
-  assert.equal(today.pvForecastKwh, plan(planned(), todayDay(), halfPast).solar.pvKwh);
-  assert.deepEqual([today.pvEveningKwh, today.pvDiffPct], [22.14, null]);
-  // The day's hours unknown: only the evening's forecast, still named as such.
-  const unknown = daily(days, null).rows[1];
-  assert.deepEqual([unknown.pvForecastKwh, unknown.pvEveningKwh, unknown.pvDiffPct], [null, 22.14, null]);
+test('the sun tile and the daily table show the one forecast of the day', () => {
+  const day = {...todayDay(), forecast_kwh: 22.1, forecast_from: null};
+  const sun = plan(planned(), day, halfPast).solar;
+  assert.deepEqual([sun.forecastKwh, sun.forecastFrom], [22.1, null]);
+  const [past, today] = daily([
+    {date: '2026-11-24', pv_plan_kwh: 10, pv_plan_from: null, pv_measured_kwh: 12, today: false},
+    {date: '2026-11-25', pv_plan_kwh: 22.1, pv_plan_from: null, pv_measured_kwh: 1.94, today: true},
+  ]).rows;
+  assert.equal(today.pv_plan_kwh, sun.forecastKwh);
+  assert.equal(today.pvDiffPct, null);  // the day is not over
+  assert.equal(past.pvDiffPct, 20);
+  // The expected total still follows the measurements and the latest run.
+  assert.notEqual(sun.pvKwh, sun.forecastKwh);
+  assert.equal(plan(planned(), null, halfPast).solar.forecastKwh, null);
+});
+test('today is added up at the moment the figures were read, not when the page is redrawn', () => {
+  const day = {...todayDay(), now_utc: new Date(halfPast).toISOString()};
+  assert.equal(plan(planned(), day).solar.pvKwh, plan(planned(), todayDay(), halfPast).solar.pvKwh);
+});
+test('the day chart draws the forecast of the day and, apart, the update for the hours to come', () => {
+  const day = todayDay();
+  day.hours.forEach((h, i) => { h.day_forecast = i < 3 ? null : {p10: 5, p50: 6, p90: 7}; });
+  const hours = chartForecast(day).hours;
+  assert.equal(hours[2].day_forecast, null);  // before the day's first run
+  assert.deepEqual([hours[5].day_forecast.p50, hours[5].updated_kw], [6, null]);
+  assert.equal(hours[20].updated_kw, day.hours[20].forecast.p50);
+  // No forecast of the day: the latest run is drawn once, not twice.
+  const plain = chartForecast(todayDay()).hours[20];
+  assert.deepEqual([plain.day_forecast.p50, plain.updated_kw], [day.hours[20].forecast.p50, null]);
+  // Tomorrow and past days have no running hour: nothing to update.
+  day.hours.forEach(h => { h.current = false; });
+  assert.ok(chartForecast(day).hours.every(h => h.updated_kw === null));
+});
+test('a forecast made during the day is not scored against the whole day', () => {
+  const [row] = daily([{pv_plan_kwh: 28, pv_plan_from: '20:00', pv_measured_kwh: 24}]).rows;
+  assert.equal(row.pvDiffPct, null);
 });
 
 test('the plan carries the optimistic solar forecast next to the pessimistic one', () => {
