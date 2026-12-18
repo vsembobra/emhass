@@ -48,10 +48,10 @@ import solcast_blend
 import tuner
 import weather_models
 
-from emhass.battery_planning import ForecastStep, floor_profile
+from emhass.battery_planning import FloorProfile, ForecastStep, floor_profile
 from emhass.load_quantiles import LoadQuantileBundle
 from emhass.outage_log import OutageEvent, read_events, record_observation_csv
-from emhass.outage_risk import outage_risk_profile
+from emhass.outage_risk import OutageRiskProfile, outage_risk_profile
 from emhass.pv_quantiles import (
     PvArrays,
     PvGeometry,
@@ -59,7 +59,13 @@ from emhass.pv_quantiles import (
     clear_sky_power_kw,
     plane_power_kw,
 )
-from emhass.reserve import LoadObservation, ReserveSettings, calculate_reserve, pv_aware_reserve
+from emhass.reserve import (
+    LoadObservation,
+    ReservePlan,
+    ReserveSettings,
+    calculate_reserve,
+    pv_aware_reserve,
+)
 
 DATA = Path("/data")
 SHARE = Path("/share/emhass_shadow")
@@ -3719,47 +3725,157 @@ def _apply_mode_still_on() -> bool:
         return False  # cannot confirm the owner still wants writes
 
 
-def run(
-    notify: str = "always", inverter_set_refresh: dict | None = None, scheduled: bool = True
-) -> dict:
-    """One planning run; notify "changes" sends the notification only when
-    the run wrote to the inverter or hit a write error. inverter_set_refresh
-    is this run's history rebuild (or its error), reported only when given.
-    scheduled is False for a run an event started: it writes only the outage
-    reserve (and a calibration charge), the rest waits for a scheduled run."""
-    snapshot_states()
-    configured = options()
-    learned_hardware = hardware.load(DATA)
-    # autotune: learned capacity/efficiency/limits/geometry replace the
-    # configured ones (in this run's copy only); otherwise opts == configured.
-    opts, autotune_notes, autotune_notes_en = hardware.effective_options(
-        configured, learned_hardware
-    )
-    ent = resolve_entities(opts)
-    entity_checks = validate_entities()
-    site = {
-        "latitude": opts["latitude"],
-        "longitude": opts["longitude"],
-        "time_zone": opts["time_zone"],
-        "open_meteo_model": weather_models.selected(opts),
-    }
-    tz = ZoneInfo(site["time_zone"])
+@dataclasses.dataclass(frozen=True)
+class Forecast:
+    """Load and PV forecasts of one run, and how they were made."""
 
-    audit, appended = update_audit(
-        dict(site, max_charge_kw=opts.get("max_charge_kw")),
-        ent,
-        backfill_days=float(opts.get("history_backfill_days", 14)),
-    )
-    # Rows of a site without an export counter written before 0.34.0: read as
-    # the retrain reads them, or the nowcast, the stage checks and the Solcast
-    # blend would have no measured PV for hours the model was trained on.
-    audit = assume_no_export(audit, ent, opts.get("max_charge_kw"))
-    new_transitions = update_outage_log(ent)
+    weather: pd.DataFrame | None
+    weather_name: str | None
+    weather_stale: bool
+    model: str
+    models_learning: bool
+    snow_state: dict | None
+    snow_error: str | None
+    snow_left: np.ndarray
+    snow_closed: np.ndarray
+    snow_applied: bool
+    snow_loss_pct: int
+    load_prediction: pd.DataFrame
+    load_method: str
+    load_fallback_reason: str | None
+    pv_p10: list[float]
+    pv_p50: list[float]
+    pv_p90: list[float]
+    pv_method: str
+    pv_fallback_reason: str | None
+    raw_load: tuple
+    raw_pv: tuple
+    model_versions: dict
+    calibrations: dict
+    drift: dict
+    self_learning_error: str | None
+    pv_stages: dict
+    pv_checks: dict
+    pv_solcast: dict | None
+    solcast_block: dict | None
+    pv_ensemble: dict | None
+    pv_spread: np.ndarray
+    pv_nowcast: dict | None
+    pv_p50_before_snow: list[float]
+    pv_p50_before_nowcast: list[float]
+    pv_day: dict | None
+    pv_day2: dict | None
 
-    issue = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
-    starts = pd.date_range(issue, periods=HORIZON_HOURS, freq="h")
-    starts_plan = pd.date_range(issue, periods=PLAN_HOURS, freq="h")
 
+@dataclasses.dataclass(frozen=True)
+class OutageReserve:
+    """The outage reserve and the SOC floors of one run."""
+
+    soh: float
+    soh_source: str
+    memory: float
+    settings: ReserveSettings
+    grid_down: bool
+    events: list[OutageEvent]
+    off_grid: OutageEvent | None
+    plan: ReservePlan
+    regime: dict
+    tuning: dict | None
+    margin_hours: float
+    margin_kwh: float
+    risk: OutageRiskProfile | None
+    risk_windows: list[str]
+    reserve_by_hour: list[float]
+    profile: FloorProfile
+    reserve_shortfall_kwh: float
+    floors_plan: list[float]
+    floors: list[float]
+    recommended_floor: float
+    reserve_floors_plan: list[float]
+
+
+@dataclasses.dataclass(frozen=True)
+class InverterView:
+    """The inverter as one run read it."""
+
+    floor_warning: str | None
+    current_floor: float
+    battery_now: float
+    programs: list[dict]
+    inverter_notes: list[str]
+    master_notes: list[str]
+    programs_by_inverter: dict[int, list[dict]] | None
+    would_raise: list[dict]
+
+
+@dataclasses.dataclass(frozen=True)
+class BmsCalibration:
+    """The BMS calibration charge of one run (calib: its status)."""
+
+    calib: dict
+    calib_zones: set[int]
+    full_soc: float
+    floors_plan: list[float]
+
+
+@dataclasses.dataclass(frozen=True)
+class Writes:
+    """What one run wrote to the inverter (confirmed) and what failed or waits."""
+
+    applied: list[str]
+    applied_zones: list[tuple[int, int]]
+    applied_flags: list[tuple[int, str]]
+    apply_errors: list[str]
+    deferred: int
+
+
+@dataclasses.dataclass(frozen=True)
+class RunFacts:
+    """Everything one run decided: what the texts and the report are made of."""
+
+    configured: dict
+    learned_hardware: dict | None
+    opts: dict
+    autotune_notes: list[str]
+    autotune_notes_en: list[str]
+    ent: dict
+    entity_checks: list[dict]
+    site: dict
+    tz: ZoneInfo
+    audit: pd.DataFrame
+    appended: int
+    new_transitions: int
+    issue: datetime
+    starts: pd.DatetimeIndex
+    starts_plan: pd.DatetimeIndex
+    caps: adapter.InverterCaps
+    optimizer_plan: dict | None
+    optimizer_error: str | None
+    flexible: list[dict]
+    autonomy_hours: float | None
+    outage_now: dict | None
+    grid_charge: list[dict]
+    scheduled: bool
+    inverter_set_refresh: dict | None
+    hold_until: str | None
+    load_day: dict
+    load_day2: dict
+    delta_pp: int
+    entity_note: str | None
+    apply_mode: bool
+    forecast: Forecast
+    reserve: OutageReserve
+    inverter: InverterView
+    bms: BmsCalibration
+    writes: Writes
+
+
+def _forecast(
+    opts: dict, ent: dict, site: dict, tz, audit: pd.DataFrame, issue: datetime, starts_plan
+) -> tuple[pd.DataFrame, Forecast]:
+    """Load and PV forecasts for the plan horizon, after every learned
+    correction (snow, self-correction, Solcast, ensemble, nowcast). Returns
+    the audit with snow-covered hours marked, and the forecast."""
     models_learning = False
     model = weather_models.selected(site)
     models_dir = weather_models.scoped(DATA / "models", model)
@@ -4025,7 +4141,51 @@ def run(
             q: round(float(np.sum(values[HORIZON_HOURS:])), 2)
             for q, values in (("p10", pv_p10), ("p50", pv_p50), ("p90", pv_p90))
         }
+    return audit, Forecast(
+        weather=weather,
+        weather_name=weather_name,
+        weather_stale=weather_stale,
+        model=model,
+        models_learning=models_learning,
+        snow_state=snow_state,
+        snow_error=snow_error,
+        snow_left=snow_left,
+        snow_closed=snow_closed,
+        snow_applied=snow_applied,
+        snow_loss_pct=snow_loss_pct,
+        load_prediction=load_prediction,
+        load_method=load_method,
+        load_fallback_reason=load_fallback_reason,
+        pv_p10=pv_p10,
+        pv_p50=pv_p50,
+        pv_p90=pv_p90,
+        pv_method=pv_method,
+        pv_fallback_reason=pv_fallback_reason,
+        raw_load=raw_load,
+        raw_pv=raw_pv,
+        model_versions=model_versions,
+        calibrations=calibrations,
+        drift=drift,
+        self_learning_error=self_learning_error,
+        pv_stages=pv_stages,
+        pv_checks=pv_checks,
+        pv_solcast=pv_solcast,
+        solcast_block=solcast_block,
+        pv_ensemble=pv_ensemble,
+        pv_spread=pv_spread,
+        pv_nowcast=pv_nowcast,
+        pv_p50_before_snow=pv_p50_before_snow,
+        pv_p50_before_nowcast=pv_p50_before_nowcast,
+        pv_day=pv_day,
+        pv_day2=pv_day2,
+    )
 
+
+def _outage_reserve(
+    opts: dict, site: dict, tz, audit: pd.DataFrame, issue: datetime, starts_plan,
+    learned_hardware: dict, caps, forecast: Forecast,
+) -> OutageReserve:
+    """The outage reserve per plan hour and the SOC floors that hold it."""
     # State of health: entity id or a plain number ("99"); missing or
     # unreadable values keep the nominal 100 % and are flagged in the report.
     soh, soh_source = _battery_soh(opts)
@@ -4078,8 +4238,8 @@ def run(
         ForecastStep(
             start=starts_plan[i].to_pydatetime(),
             hours=1.0,
-            pv_p10_kw=float(pv_p10[i]),
-            load_p90_kw=float(load_prediction["load_p90_kw"].iloc[i]),
+            pv_p10_kw=float(forecast.pv_p10[i]),
+            load_p90_kw=float(forecast.load_prediction["load_p90_kw"].iloc[i]),
         )
         for i in range(PLAN_HOURS)
     ]
@@ -4136,7 +4296,7 @@ def run(
         )
         reserve_by_hour = pv_aware_reserve(
             reserve_by_hour,
-            pv_p10,
+            forecast.pv_p10,
             plan.duration_hours,
             settings.discharge_efficiency,
             baseline_kwh,
@@ -4145,7 +4305,6 @@ def run(
     profile = floor_profile(steps, reserve_by_hour, settings)  # advisory figures only
     # The hard floor is the outage reserve alone, rounded UP to the
     # inverter's step: rounding down would shave the reserve.
-    caps = adapter.caps(opts)
     reserve_shortfall_kwh = max(settings.floor_for_energy(kwh)[1] for kwh in reserve_by_hour)
     floors_plan = [caps.ceil_soc(settings.floor_for_energy(kwh)[0]) for kwh in reserve_by_hour]
     floors = floors_plan[:HORIZON_HOURS]  # advisory/report day; plan horizon is longer
@@ -4153,53 +4312,88 @@ def run(
     # Outage reserve alone, as device SOC per hour: the hard lower bound of
     # every TOU zone (see optimize.zone_targets / recommend_zone_socs).
     reserve_floors_plan = [settings.floor_for_energy(kwh)[0] for kwh in reserve_by_hour]
+    return OutageReserve(
+        soh=soh,
+        soh_source=soh_source,
+        memory=memory,
+        settings=settings,
+        grid_down=grid_down,
+        events=events,
+        off_grid=off_grid,
+        plan=plan,
+        regime=regime,
+        tuning=tuning,
+        margin_hours=margin_hours,
+        margin_kwh=margin_kwh,
+        risk=risk,
+        risk_windows=risk_windows,
+        reserve_by_hour=reserve_by_hour,
+        profile=profile,
+        reserve_shortfall_kwh=reserve_shortfall_kwh,
+        floors_plan=floors_plan,
+        floors=floors,
+        recommended_floor=recommended_floor,
+        reserve_floors_plan=reserve_floors_plan,
+    )
+
+
+def _log_forecast(issue: datetime, starts_plan, forecast: Forecast, reserve: OutageReserve) -> None:
+    """Append this run's raw forecasts and what the plan used to the forecast
+    log (self-correction, the tuner and the day-ahead sensors read it)."""
     try:
         learning.append_forecast_log(
             DATA / "forecast_log.jsonl",
             learning.log_entry(
                 issue,
                 starts_plan,
-                raw_load,
-                load_method,
-                raw_pv,
-                pv_method,
-                reserve_by_hour,
-                versions=model_versions,
+                forecast.raw_load,
+                forecast.load_method,
+                forecast.raw_pv,
+                forecast.pv_method,
+                reserve.reserve_by_hour,
+                versions=forecast.model_versions,
                 extras={
-                    "outage_regime": bool(regime["active"]),
-                    "load_fallback_reason": load_fallback_reason,
-                    "critical_kw": round(float(plan.critical_load_kw), 4),
-                    "margin_hours": margin_hours,
+                    "outage_regime": bool(reserve.regime["active"]),
+                    "load_fallback_reason": forecast.load_fallback_reason,
+                    "critical_kw": round(float(reserve.plan.critical_load_kw), 4),
+                    "margin_hours": reserve.margin_hours,
                     # Already inside reserve_kwh_by_hour; the tuner takes it out
                     # before it replays its own margin candidates.
-                    "margin_kwh": round(float(margin_kwh), 4),
+                    "margin_kwh": round(float(reserve.margin_kwh), 4),
                     # What the plan used (after self-correction), for the
                     # day-ahead sensors.
-                    "pv_p50_used": [round(float(v), 3) for v in pv_p50],
+                    "pv_p50_used": [round(float(v), 3) for v in forecast.pv_p50],
                     # Self-corrected but before the nowcast: what the next
                     # nowcast is measured against, so it never compounds.
-                    "pv_p50_before_nowcast": [round(float(v), 3) for v in pv_p50_before_nowcast],
+                    "pv_p50_before_nowcast": [round(float(v), 3) for v in forecast.pv_p50_before_nowcast],
                     # Before the snow closure: what production is checked
                     # against to reopen the forecast.
-                    "pv_p50_before_snow": [round(float(v), 3) for v in pv_p50_before_snow],
-                    "pv_p10_used": [round(float(v), 3) for v in pv_p10],
+                    "pv_p50_before_snow": [round(float(v), 3) for v in forecast.pv_p50_before_snow],
+                    "pv_p10_used": [round(float(v), 3) for v in forecast.pv_p10],
                     # What each PV correction made of the band it received,
                     # also when switched off: judged once the hours are measured.
-                    "pv_stages": pv_stages,
+                    "pv_stages": forecast.pv_stages,
                     "pv_ensemble_spread": [
-                        None if not np.isfinite(v) else round(float(v), 4) for v in pv_spread
+                        None if not np.isfinite(v) else round(float(v), 4) for v in forecast.pv_spread
                     ],
-                    "pv_p90_used": [round(float(v), 3) for v in pv_p90],
+                    "pv_p90_used": [round(float(v), 3) for v in forecast.pv_p90],
                     "load_p50_used": [
-                        round(float(v), 3) for v in load_prediction["load_p50_kw"].iloc[:PLAN_HOURS]
+                        round(float(v), 3) for v in forecast.load_prediction["load_p50_kw"].iloc[:PLAN_HOURS]
                     ],
-                    **({"solcast": solcast_block} if solcast_block else {}),
+                    **({"solcast": forecast.solcast_block} if forecast.solcast_block else {}),
                 },
             ),
         )
     except OSError:
         pass
 
+
+def _inverter_view(
+    opts: dict, ent: dict, audit: pd.DataFrame, issue: datetime, starts, tz, caps,
+    reserve: OutageReserve,
+) -> InverterView:
+    """The inverter as read now (battery, zones, SOC floor), what blocks a
+    write, and the zones the reserve would raise."""
     floor_entity = ent["floor_input"]
     floor_warning: str | None = None
     current_floor = optimize.soc_bounds(opts)[0]
@@ -4231,7 +4425,7 @@ def run(
     if ent["topology"] != "single":
         inverter_notes += shared_battery_check(ent, float(opts["capacity_kwh"]))
     recommend_zone_socs(
-        programs, floors, reserve_floors_plan[:HORIZON_HOURS], starts, tz, caps.soc_step_pct
+        programs, reserve.floors, reserve.reserve_floors_plan[:HORIZON_HOURS], starts, tz, caps.soc_step_pct
     )
     would_raise = [
         p
@@ -4239,14 +4433,32 @@ def run(
         if p.get("recommended_soc_pct") is not None
         and p["soc_pct"] < p["recommended_soc_pct"]
     ]
+    return InverterView(
+        floor_warning=floor_warning,
+        current_floor=current_floor,
+        battery_now=battery_now,
+        programs=programs,
+        inverter_notes=inverter_notes,
+        master_notes=master_notes,
+        programs_by_inverter=programs_by_inverter,
+        would_raise=would_raise,
+    )
 
+
+def _bms_calibration(
+    opts: dict, audit: pd.DataFrame, issue: datetime, starts, tz,
+    reserve: OutageReserve, inverter: InverterView,
+) -> BmsCalibration:
+    """The BMS calibration charge, when due: the zones that carry it and the
+    plan floors with the full charge at the end of the night window."""
+    floors_plan = reserve.floors_plan
     # BMS calibration: not full for calibration_interval_days -> charge to
     # 100 % in the next night window (the optimizer plans it as a floor at
     # the window's end; the zones covering it get 100 % and grid charge).
-    calib = calibration.status(audit, float(battery_now) / 100.0, issue, opts)
+    calib = calibration.status(audit, float(inverter.battery_now) / 100.0, issue, opts)
     calib_window = calibration.night_window(starts, tz, opts) if calib["due"] else []
     calib_zones = (
-        calibration.zones_in_window(programs, starts, tz, calib_window) if calib_window else set()
+        calibration.zones_in_window(inverter.programs, starts, tz, calib_window) if calib_window else set()
     )
     full_soc = optimize.soc_bounds(opts)[1]
     if calib_window and not calib_zones:
@@ -4263,10 +4475,22 @@ def run(
         calib["zones"] = sorted(calib_zones)
         floors_plan = list(floors_plan)
         floors_plan[calib_window[-1]] = max(floors_plan[calib_window[-1]], full_soc)
-        for program in programs:
+        for program in inverter.programs:
             if program["n"] in calib_zones:
                 program["recommended_soc_pct"] = round(full_soc * 100)
+    return BmsCalibration(
+        calib=calib,
+        calib_zones=calib_zones,
+        full_soc=full_soc,
+        floors_plan=floors_plan,
+    )
 
+
+def _optimize(
+    opts: dict, starts_plan, forecast: Forecast, reserve: OutageReserve,
+    inverter: InverterView, bms: BmsCalibration,
+) -> tuple[dict | None, str | None]:
+    """The optimizer's plan (or None) and its error, if it failed."""
     # MILP layer: optimize the 48 h horizon against the tariff and the
     # floating floor; only the first day is applied or reported. Battery
     # energy capacity is scaled by the measured SoH so kWh accounting inside
@@ -4277,21 +4501,21 @@ def run(
     if opts.get("optimizer_enabled", True):
         try:
             load_p50 = [
-                float(load_prediction["load_p50_kw"].iloc[i]) for i in range(PLAN_HOURS)
+                float(forecast.load_prediction["load_p50_kw"].iloc[i]) for i in range(PLAN_HOURS)
             ]
-            opt_opts = dict(opts, capacity_kwh=float(opts["capacity_kwh"]) * soh)
+            opt_opts = dict(opts, capacity_kwh=float(opts["capacity_kwh"]) * reserve.soh)
             # The night charge is sized for the owner's sun scenario:
             # optimistic, median or pessimistic (priority_mode); the load
             # scenario is always the median.
             scenario = policy.priority(opts)["forecast"]
-            pv_by_q = {"p10": pv_p10, "p50": pv_p50, "p90": pv_p90}
+            pv_by_q = {"p10": forecast.pv_p10, "p50": forecast.pv_p50, "p90": forecast.pv_p90}
             optimizer_plan = optimize.run_plan(
-                starts_plan, pv_p50, load_p50, floors_plan,
-                float(battery_now) / 100.0, programs, opt_opts,
-                reserve_floors=reserve_floors_plan,
+                starts_plan, forecast.pv_p50, load_p50, bms.floors_plan,
+                float(inverter.battery_now) / 100.0, inverter.programs, opt_opts,
+                reserve_floors=reserve.reserve_floors_plan,
                 pv_scenario_kw=list(pv_by_q[scenario["pv"]]),
                 load_scenario_kw=[
-                    float(load_prediction[f"load_{scenario['load']}_kw"].iloc[i])
+                    float(forecast.load_prediction[f"load_{scenario['load']}_kw"].iloc[i])
                     for i in range(PLAN_HOURS)
                 ],
             )
@@ -4300,15 +4524,23 @@ def run(
         except Exception as exc:
             optimizer_plan = None
             optimizer_error = _failure(exc)
-    if optimizer_plan is not None and calib_zones:
+    if optimizer_plan is not None and bms.calib_zones:
         for target in optimizer_plan["zone_targets"]:
-            if target["n"] in calib_zones:
-                target["optimal_soc_pct"] = round(full_soc * 100)
+            if target["n"] in bms.calib_zones:
+                target["optimal_soc_pct"] = round(bms.full_soc * 100)
+    return optimizer_plan, optimizer_error
 
+
+def _outlook(
+    opts: dict, starts, tz, forecast: Forecast, reserve: OutageReserve,
+    inverter: InverterView, optimizer_plan: dict | None,
+) -> tuple[list[dict], float | None, dict | None]:
+    """Flexible-load starts, the battery's autonomy now, and the outage in
+    progress (if any)."""
     # Flexible loads: the best start inside each load's window, on the sun
     # the plan expects to curtail first, then on plain surplus.
-    load_p50_day = load_prediction["load_p50_kw"].to_numpy()[:HORIZON_HOURS]
-    surplus = np.maximum(np.asarray(pv_p50[:HORIZON_HOURS]) - load_p50_day, 0.0)
+    load_p50_day = forecast.load_prediction["load_p50_kw"].to_numpy()[:HORIZON_HOURS]
+    surplus = np.maximum(np.asarray(forecast.pv_p50[:HORIZON_HOURS]) - load_p50_day, 0.0)
     curtail = (
         (optimizer_plan or {}).get("p_curtail_kw") or [0.0] * PLAN_HOURS
     )[:HORIZON_HOURS]
@@ -4316,25 +4548,32 @@ def run(
         list(opts.get("deferrable_loads") or []), starts, tz, curtail, surplus
     )
     autonomy_hours = autonomy(
-        float(battery_now) / 100.0,
+        float(inverter.battery_now) / 100.0,
         optimize.soc_bounds(opts)[0],
-        float(opts["capacity_kwh"]) * soh,
-        settings.discharge_efficiency,
-        plan.critical_load_kw,
+        float(opts["capacity_kwh"]) * reserve.soh,
+        reserve.settings.discharge_efficiency,
+        reserve.plan.critical_load_kw,
     )
     outage_now = policy.outage_in_progress(
-        events,
+        reserve.events,
         datetime.now(UTC),
-        memory,
+        reserve.memory,
         policy.priority(opts)["reserve_quantile"],
-        soc=float(battery_now) / 100.0,
+        soc=float(inverter.battery_now) / 100.0,
         min_soc=optimize.soc_bounds(opts)[0],
-        capacity_kwh=float(opts["capacity_kwh"]) * soh,
-        discharge_efficiency=settings.discharge_efficiency,
-        critical_kw=plan.critical_load_kw,
-        pv_kw=list(pv_p10),
+        capacity_kwh=float(opts["capacity_kwh"]) * reserve.soh,
+        discharge_efficiency=reserve.settings.discharge_efficiency,
+        critical_kw=reserve.plan.critical_load_kw,
+        pv_kw=list(forecast.pv_p10),
     )
+    return flexible, autonomy_hours, outage_now
 
+
+def _grid_charge_flags(
+    opts: dict, ent: dict, caps, starts, tz, forecast: Forecast, reserve: OutageReserve,
+    inverter: InverterView, bms: BmsCalibration, optimizer_plan: dict | None,
+) -> list[dict]:
+    """The grid-charge flag each zone should have, with its current state."""
     # Apply mode (off by default): write the plan into the inverter through
     # Home Assistant services. Optimizer zone targets win when available,
     # otherwise the heuristic per-zone floors. Exception: when the optimizer
@@ -4348,17 +4587,17 @@ def run(
     grid_charge = []
     if caps.controls_grid_charge:
         grid_charge = adapter.grid_charge_plan(
-            programs,
+            inverter.programs,
             starts,
             tz,
             opts,
-            reserve_floors_plan[:HORIZON_HOURS],
-            pv_p10[:HORIZON_HOURS],
+            reserve.reserve_floors_plan[:HORIZON_HOURS],
+            forecast.pv_p10[:HORIZON_HOURS],
             (optimizer_plan or {}).get("soc_opt"),
-            float(battery_now) / 100.0,
+            float(inverter.battery_now) / 100.0,
         )
         for item in grid_charge:
-            if item["n"] in calib_zones:
+            if item["n"] in bms.calib_zones:
                 item["desired"], item["reason"] = True, "калибровка BMS: заряд до 100%"
                 item["reason_en"] = "BMS calibration: charge to 100%"
             entity = ent["tou_grid_charge"][item["n"] - 1]
@@ -4371,16 +4610,22 @@ def run(
                 item["current"] = None
             if item["current"] in (None, "", "unavailable", "unknown") and ent["topology"] != "independent":
                 # inverter_programs says the same for every independent inverter.
-                inverter_notes.append(f"флаг заряда из сети, зона {item['n']} недоступен")
+                inverter.inverter_notes.append(f"флаг заряда из сети, зона {item['n']} недоступен")
             item["target_state"] = adapter.flag_state(item, opts)
+    return grid_charge
+
+
+def _apply(
+    opts: dict, ent: dict, caps, issue: datetime, starts, tz, reserve: OutageReserve,
+    inverter: InverterView, bms: BmsCalibration, optimizer_plan: dict | None,
+    grid_charge: list[dict], scheduled: bool,
+) -> Writes:
+    """Write the plan into the inverter (apply mode) under the write rules,
+    and read every write back."""
     applied: list[str] = []
     applied_zones: list[tuple[int, int]] = []  # confirmed zone SOC writes, for the summary
     applied_flags: list[tuple[int, str]] = []  # confirmed grid-charge writes, for the summary
     apply_errors: list[str] = []
-    if opts.get("apply_mode", False) and not _apply_mode_still_on():
-        # Switched off while this run was computing: the off switch acts now,
-        # and the report says "shadow" like any run with apply mode off.
-        opts = {**opts, "apply_mode": False}
     deferred = 0
     # The optimizer is on but gave no usable plan (an error, an infeasible or
     # a relaxed solve): the stand-in targets may raise a zone, never lower it:
@@ -4392,10 +4637,10 @@ def run(
     # value seen (100 % after a calibration). After a day without a plan of
     # the optimizer the stand-in targets are written like a plan.
     stand_in_plan = _stand_in_holds(stand_in_plan, issue)
-    if opts.get("apply_mode", False) and inverter_notes:
+    if opts.get("apply_mode", False) and inverter.inverter_notes:
         # Never write zones planned on a stand-in SOC or zone layout.
-        apply_errors.append("запись пропущена: " + "; ".join(inverter_notes))
-    elif opts.get("apply_mode", False) and grid_down:
+        apply_errors.append("запись пропущена: " + "; ".join(inverter.inverter_notes))
+    elif opts.get("apply_mode", False) and reserve.grid_down:
         # Without the grid the inverter discharges to its shutdown SOC
         # whatever the zones say: a write now only wears its memory. The run
         # that the grid's return starts writes what is needed then.
@@ -4407,7 +4652,7 @@ def run(
                 if t.get("optimal_soc_pct") is not None:
                     zone_pct[t["n"]] = t["optimal_soc_pct"]
         else:
-            for p in programs:
+            for p in inverter.programs:
                 if p.get("recommended_soc_pct") is not None:
                     zone_pct[p["n"]] = p["recommended_soc_pct"]
         # Bounds on the inverter's own step: a value between two steps reads
@@ -4420,11 +4665,11 @@ def run(
         # only (parallel slaves follow it); independent writes each inverter
         # that is off the plan, then retries an unconfirmed write once.
         independent = ent["topology"] == "independent"
-        windows = optimize.zone_windows(programs, starts, tz)
+        windows = optimize.zone_windows(inverter.programs, starts, tz)
         zone_reserve = {
             n: min(
                 optimize.reserve_floor_pct(
-                    reserve_floors_plan[:HORIZON_HOURS], zone.window, caps.soc_step_pct
+                    reserve.reserve_floors_plan[:HORIZON_HOURS], zone.window, caps.soc_step_pct
                 ),
                 max_pct,
             )
@@ -4434,11 +4679,11 @@ def run(
         write_now = datetime.now(UTC)
         state = _write_state()
         rules = write_rules(
-            state, windows, starts, tz, opts, write_now, zone_reserve, calib_zones, scheduled
+            state, windows, starts, tz, opts, write_now, zone_reserve, bms.calib_zones, scheduled
         )
         items, deferred = write_targets(
             ent,
-            programs_by_inverter if independent else {0: programs},
+            inverter.programs_by_inverter if independent else {0: inverter.programs},
             zone_pct,
             grid_charge,
             caps.soc_step_pct,
@@ -4464,226 +4709,237 @@ def run(
                     applied_zones.append((item["n"], round(float(item["expected"]))))
             elif item["n"] not in [n for n, _ in applied_flags]:
                 applied_flags.append((item["n"], str(item["expected"])))
-
-    hold_until = (
-        datetime.fromisoformat(regime["series_until_utc"]).astimezone(tz).date().isoformat()
-        if regime["active"] and regime["series_until_utc"]
-        else None
+    return Writes(
+        applied=applied,
+        applied_zones=applied_zones,
+        applied_flags=applied_flags,
+        apply_errors=apply_errors,
+        deferred=deferred,
     )
 
-    load_day = {
-        q: round(float(load_prediction[f"load_{q}_kw"].iloc[:HORIZON_HOURS].sum()), 2)
-        for q in ("p10", "p50", "p90")
-    }
-    load_day2 = {
-        q: round(float(load_prediction[f"load_{q}_kw"].iloc[HORIZON_HOURS:].sum()), 2)
-        for q in ("p10", "p50", "p90")
-    }
-    metrics_scored = update_metrics(audit, tz, dict(opts, capacity_kwh=float(opts["capacity_kwh"]) * soh))
-    delta_pp = round((recommended_floor - current_floor) * 100)
 
+def _series_hold_until(regime: dict, tz) -> str | None:
+    """Local date the live outage series holds the reserve until, if any."""
+    if not (regime["active"] and regime["series_until_utc"]):
+        return None
+    return datetime.fromisoformat(regime["series_until_utc"]).astimezone(tz).date().isoformat()
+
+
+def _load_kwh(load_prediction: pd.DataFrame, hours: slice) -> dict:
+    """Forecast load in kWh over the given plan hours, per quantile."""
+    return {
+        q: round(float(load_prediction[f"load_{q}_kw"].iloc[hours].sum()), 2)
+        for q in ("p10", "p50", "p90")
+    }
+
+
+def _detail_lines(facts: RunFacts) -> list[str]:
+    """The full list of plan details (the report's "notification")."""
+    forecast = facts.forecast
+    reserve = facts.reserve
+    inverter = facts.inverter
+    bms = facts.bms
+    writes = facts.writes
     pv_line = (
-        f"• Солнце 24 ч, кВт·ч: P50 {pv_day['p50']} (пессимистично P10 {pv_day['p10']})"
-        if pv_day is not None
+        f"• Солнце 24 ч, кВт·ч: P50 {forecast.pv_day['p50']} (пессимистично P10 {forecast.pv_day['p10']})"
+        if forecast.pv_day is not None
         else "• Солнце: прогноз недоступен (нет интернета и архива) — считаем худший случай 0 кВт·ч"
     )
     snow_line = None
-    if snow_applied and (snow_state or {}).get("held"):
+    if forecast.snow_applied and (forecast.snow_state or {}).get("held"):
         snow_line = (
             "• Снег на панелях: выработки почти нет, прогноз солнца обнулён, "
             "пока она не покажет, что панели очистились"
         )
-    elif snow_applied and snow_loss_pct > 0:
-        depth_cm = float((snow_state or {}).get("depth_cm") or 0.0)
+    elif forecast.snow_applied and forecast.snow_loss_pct > 0:
+        depth_cm = float((forecast.snow_state or {}).get("depth_cm") or 0.0)
         layer = f" (слой ≈{_ru(depth_cm)} см)" if 0.0 < depth_cm < snow.OPAQUE_CM else ""
         snow_line = (
-            f"• Снег на панелях{layer}: ожидаемый прогноз солнца на 24 ч снижен на {snow_loss_pct}% "
+            f"• Снег на панелях{layer}: ожидаемый прогноз солнца на 24 ч снижен на {forecast.snow_loss_pct}% "
             "по погоде и наклону панелей. Пессимистичный сценарий — без солнца, пока снег не сойдёт, "
             "оптимистичный — как без снега; выработка уточнит раньше"
         )
-    elif (snow_state or {}).get("unmeasured"):
+    elif (forecast.snow_state or {}).get("unmeasured"):
         snow_line = (
             "• ⚠️ Шёл снег, но выработка панелей не измеряется: прогноз солнца не обнулён. "
             "Проверьте датчики мощности солнца у каждого инвертора"
         )
-    elif (snow_left < 1.0).any() and (snow_state or {}).get("future_snowfall_utc"):
+    elif (forecast.snow_left < 1.0).any() and (forecast.snow_state or {}).get("future_snowfall_utc"):
         snow_line = (
-            f"• Ожидается снег с {pd.Timestamp(snow_state['future_snowfall_utc']).astimezone(tz):%d.%m %H:%M}: "
+            f"• Ожидается снег с {pd.Timestamp(forecast.snow_state['future_snowfall_utc']).astimezone(facts.tz):%d.%m %H:%M}: "
             "прогноз солнца после него снижен, пока снег не сойдёт с панелей"
         )
-    apply_mode = bool(opts.get("apply_mode", False))
-    if apply_mode:
-        head = f"План батареи на {issue.astimezone(tz):%d.%m}"
+    if facts.apply_mode:
+        head = f"План батареи на {facts.issue.astimezone(facts.tz):%d.%m}"
         head += (
-            " — применён частично (есть ошибки записи):" if apply_errors
-            else " — сети нет, в инвертор не пишу:" if grid_down
-            else " — изменения ждут следующей записи:" if deferred and not applied
+            " — применён частично (есть ошибки записи):" if writes.apply_errors
+            else " — сети нет, в инвертор не пишу:" if reserve.grid_down
+            else " — изменения ждут следующей записи:" if writes.deferred and not writes.applied
             else " — применён в инвертор:"
         )
     else:
-        head = f"Теневой план на {issue.astimezone(tz):%d.%m} (без записи в инвертор):"
+        head = f"Теневой план на {facts.issue.astimezone(facts.tz):%d.%m} (без записи в инвертор):"
     lines = [
         head,
-        *([outage_now_line(outage_now)] if outage_now else []),
-        *([off_grid_line(off_grid, issue)] if off_grid else []),
-        f"• Нагрузка 24 ч, кВт·ч: P50 {load_day['p50']} (P10 {load_day['p10']} … P90 {load_day['p90']})",
+        *([outage_now_line(facts.outage_now)] if facts.outage_now else []),
+        *([off_grid_line(reserve.off_grid, facts.issue)] if reserve.off_grid else []),
+        f"• Нагрузка 24 ч, кВт·ч: P50 {facts.load_day['p50']} (P10 {facts.load_day['p10']} … P90 {facts.load_day['p90']})",
         pv_line,
         *([snow_line] if snow_line else []),
-        _reserve_line(regime, plan, margin_hours, hold_until, settings.cold_start_hours)
-        + ("" if soh >= 0.999 else f", SoH батареи {soh:.0%}"),
-        f"• Пол SOC плавающий: сейчас {recommended_floor:.0%}, "
-        f"диапазон суток {min(floors):.0%}–{max(floors):.0%} "
-        f"(инвертор держит {current_floor:.0%}, {delta_pp:+d} п.п.), батарея сейчас {battery_now}%",
+        _reserve_line(reserve.regime, reserve.plan, reserve.margin_hours, facts.hold_until, reserve.settings.cold_start_hours)
+        + ("" if reserve.soh >= 0.999 else f", SoH батареи {reserve.soh:.0%}"),
+        f"• Пол SOC плавающий: сейчас {reserve.recommended_floor:.0%}, "
+        f"диапазон суток {min(reserve.floors):.0%}–{max(reserve.floors):.0%} "
+        f"(инвертор держит {inverter.current_floor:.0%}, {facts.delta_pp:+d} п.п.), батарея сейчас {inverter.battery_now}%",
     ]
-    if pv_day2 is not None:
-        deficit2 = round(load_day2["p50"] - pv_day2["p50"], 2)
+    if forecast.pv_day2 is not None:
+        deficit2 = round(facts.load_day2["p50"] - forecast.pv_day2["p50"], 2)
         outlook = (
             "солнце перекрывает нагрузку"
             if deficit2 <= 0
             else f"дефицит {deficit2} кВт·ч — учтён в сегодняшнем плане"
         )
         lines.append(
-            f"• Завтра: нагрузка P50 {load_day2['p50']} кВт·ч, солнце P50 {pv_day2['p50']} "
+            f"• Завтра: нагрузка P50 {facts.load_day2['p50']} кВт·ч, солнце P50 {forecast.pv_day2['p50']} "
             f"кВт·ч — {outlook}"
         )
-    if floor_warning:
+    if inverter.floor_warning:
         lines.append(
-            f"• Внимание: {floor_warning} — текущий порог показан как минимум SOC"
+            f"• Внимание: {inverter.floor_warning} — текущий порог показан как минимум SOC"
         )
-    if risk_windows:
+    if reserve.risk_windows:
         lines.append(
-            f"• По журналу отключения чаще всего в {', '.join(risk_windows)} ч — "
-            f"резерв в эти часы поднят ({risk.outages_count} отключений за "
-            f"{risk.days_observed:.0f} дней наблюдений)"
+            f"• По журналу отключения чаще всего в {', '.join(reserve.risk_windows)} ч — "
+            f"резерв в эти часы поднят ({reserve.risk.outages_count} отключений за "
+            f"{reserve.risk.days_observed:.0f} дней наблюдений)"
         )
-    if would_raise:
+    if inverter.would_raise:
         zones = ", ".join(
             f"зона {p['n']} ({p['from'][:5]}) {p['soc_pct']:.0f}→{p['recommended_soc_pct']:.0f}%"
-            for p in would_raise
+            for p in inverter.would_raise
         )
         lines.append(f"• Подняла бы SOC зон TOU: {zones}")
     else:
         lines.append("• Зоны TOU: без изменений")
-    if optimizer_plan is not None:
-        horizon_h = optimizer_plan.get("horizon_hours", HORIZON_HOURS)
-        day1_cost = optimizer_plan.get("cost_plan_day1")
+    if facts.optimizer_plan is not None:
+        horizon_h = facts.optimizer_plan.get("horizon_hours", HORIZON_HOURS)
+        day1_cost = facts.optimizer_plan.get("cost_plan_day1")
         if day1_cost is None:
-            day1_cost = optimizer_plan["cost_plan"]
+            day1_cost = facts.optimizer_plan["cost_plan"]
         opt_line = (
             f"• Оптимизатор (MILP, горизонт {horizon_h} ч): сегодня обойдётся в {day1_cost:.1f}"
         )
-        savings_day1 = optimizer_plan.get("savings_day1")
+        savings_day1 = facts.optimizer_plan.get("savings_day1")
         if savings_day1 is not None:
             opt_line += (
-                f", без батареи было бы {optimizer_plan['cost_baseline_day1']:.1f} — "
+                f", без батареи было бы {facts.optimizer_plan['cost_baseline_day1']:.1f} — "
                 f"экономия {savings_day1:.1f}"
             )
-        elif optimizer_plan.get("savings") is not None:
+        elif facts.optimizer_plan.get("savings") is not None:
             opt_line += (
-                f", без батареи было бы {optimizer_plan['cost_baseline']:.1f} — "
-                f"экономия {optimizer_plan['savings']:.1f}"
+                f", без батареи было бы {facts.optimizer_plan['cost_baseline']:.1f} — "
+                f"экономия {facts.optimizer_plan['savings']:.1f}"
             )
-        if optimizer_plan.get("tariff_enabled"):
+        if facts.optimizer_plan.get("tariff_enabled"):
             opt_line += " (в тарифных единицах)"
         lines.append(opt_line)
-        scenario = optimizer_plan.get("night_scenario")
-        if optimizer_plan.get("tariff_enabled") and scenario:
-            mode = str(opts.get("priority_mode", policy.DEFAULT_PRIORITY))
+        scenario = facts.optimizer_plan.get("night_scenario")
+        if facts.optimizer_plan.get("tariff_enabled") and scenario:
+            mode = str(facts.opts.get("priority_mode", policy.DEFAULT_PRIORITY))
             day = {"economy": "оптимистичный", "balanced": "средний"}.get(mode, "пессимистичный")
             lines.append(
                 f"• Ночной заряд рассчитан на {day} день: солнце {scenario['pv'].upper()}, "
                 f"нагрузка {scenario['load'].upper()} (приоритет {mode})"
             )
-        if optimizer_plan["grid_charge_kwh_cheap"] >= 0.3:
+        if facts.optimizer_plan["grid_charge_kwh_cheap"] >= 0.3:
             lines.append(
                 f"• Ночная зарядка из сети по дешёвому тарифу: "
-                f"{optimizer_plan['grid_charge_kwh_cheap']:.1f} кВт·ч"
+                f"{facts.optimizer_plan['grid_charge_kwh_cheap']:.1f} кВт·ч"
                 + (
-                    f" (из них {optimizer_plan['night_margin_kwh']:.1f} — запас "
+                    f" (из них {facts.optimizer_plan['night_margin_kwh']:.1f} — запас "
                     "сверх среднего прогноза под сценарий приоритета)"
-                    if optimizer_plan.get("night_margin_kwh", 0.0) >= 0.3
+                    if facts.optimizer_plan.get("night_margin_kwh", 0.0) >= 0.3
                     else ""
                 )
             )
-        if optimizer_plan["floor_relaxed"]:
+        if facts.optimizer_plan["floor_relaxed"]:
             relaxed_note = (
                 "• Оптимизатор: плавающий пол недостижим по прогнозу — "
                 "план посчитан с плоским минимумом SOC"
             )
-            if apply_mode:
+            if facts.apply_mode:
                 relaxed_note += "; цели оптимизатора НЕ применяются, записаны эвристические полы"
             lines.append(relaxed_note)
         zone_changes = [
             t
-            for t in optimizer_plan["zone_targets"]
+            for t in facts.optimizer_plan["zone_targets"]
             if t.get("optimal_soc_pct") is not None
-            and abs(t["optimal_soc_pct"] - t["soc_pct"]) >= caps.soc_step_pct
+            and abs(t["optimal_soc_pct"] - t["soc_pct"]) >= facts.caps.soc_step_pct
         ]
         # When the relaxed targets are not applied (reserve protection), do
         # not present them as the plan's zone targets.
-        if zone_changes and not (apply_mode and optimizer_plan["floor_relaxed"]):
+        if zone_changes and not (facts.apply_mode and facts.optimizer_plan["floor_relaxed"]):
             zones = ", ".join(
                 f"зона {t['n']} ({t['from'][:5]}) {t['soc_pct']:.0f}→{t['optimal_soc_pct']:.0f}%"
                 for t in zone_changes
             )
             lines.append(f"• Целевые SOC зон от оптимизатора: {zones}")
-    elif opts.get("optimizer_enabled", True):
+    elif facts.opts.get("optimizer_enabled", True):
         lines.append("• Оптимизатор: расчёт не удался, действует эвристика пола SOC")
-    if reserve_shortfall_kwh > 0.05:
+    if reserve.reserve_shortfall_kwh > 0.05:
         lines.append(
             "• Внимание: резерв на отключение не помещается в батарею, нехватка "
-            f"{reserve_shortfall_kwh:.1f} кВт·ч"
+            f"{reserve.reserve_shortfall_kwh:.1f} кВт·ч"
         )
-    if apply_mode and grid_down:
+    if facts.apply_mode and reserve.grid_down:
         lines.append(GRID_DOWN_LINE)
-    elif apply_mode:
-        if applied:
-            lines.append(f"• Записано в инвертор: {', '.join(applied)}")
-        elif not deferred:
+    elif facts.apply_mode:
+        if writes.applied:
+            lines.append(f"• Записано в инвертор: {', '.join(writes.applied)}")
+        elif not writes.deferred:
             lines.append(
                 "• Инвертор: записей не было — значения зон в пределах шага SOC "
                 "или их зоны ещё не наступают до следующего пересчёта"
             )
-        if deferred:
-            lines.append(deferred_line(deferred, scheduled))
-        if apply_errors:
-            lines.append(f"• Ошибка записи: {', '.join(apply_errors)}")
-    if models_learning:
+        if writes.deferred:
+            lines.append(deferred_line(writes.deferred, facts.scheduled))
+        if writes.apply_errors:
+            lines.append(f"• Ошибка записи: {', '.join(writes.apply_errors)}")
+    if forecast.models_learning:
         lines.append(
             "• Модели прогноза ещё обучаются на данных этого объекта — "
             "пока используется упрощённый прогноз; точность вырастет через несколько дней"
         )
-    entity_note = _entity_issue_note(entity_checks)
-    if entity_note is not None:
-        lines.append(entity_note)
-    if weather_stale and weather_name is not None:
+    if facts.entity_note is not None:
+        lines.append(facts.entity_note)
+    if forecast.weather_stale and forecast.weather_name is not None:
         lines.append(
-            f"• Погода: интернет недоступен, взят архивный снапшот {weather_name}"
+            f"• Погода: интернет недоступен, взят архивный снапшот {forecast.weather_name}"
         )
-    tuning_note = _tuning_note(tuning, margin_hours, bool(opts.get("autotune")), regime["active"])
+    tuning_note = _tuning_note(reserve.tuning, reserve.margin_hours, bool(facts.opts.get("autotune")), reserve.regime["active"])
     if tuning_note is not None:
         lines.append(tuning_note)
-    hardware_note = _hardware_note(configured, learned_hardware, autotune_notes)
+    hardware_note = _hardware_note(facts.configured, facts.learned_hardware, facts.autotune_notes)
     if hardware_note is not None:
         lines.append(hardware_note)
-    if calib.get("window_local"):
-        since = calib["days_since_full"]
+    if bms.calib.get("window_local"):
+        since = bms.calib["days_since_full"]
         lines.append(
             "• Калибровка BMS: "
             + (f"до 100% батарея не заряжалась {since:.0f} дн." if since is not None else "полного заряда в истории нет")
-            + f" — заряд до 100% в {calib['window_local']}"
+            + f" — заряд до 100% в {bms.calib['window_local']}"
         )
-    if autonomy_hours is not None:
+    if facts.autonomy_hours is not None:
         lines.append(
-            f"• Автономия сейчас: ~{autonomy_hours:.1f} ч критической нагрузки "
-            f"({plan.critical_load_kw:.2f} кВт)"
+            f"• Автономия сейчас: ~{facts.autonomy_hours:.1f} ч критической нагрузки "
+            f"({reserve.plan.critical_load_kw:.2f} кВт)"
         )
-    for item in flexible:
+    for item in facts.flexible:
         lines.append(_deferrable_line(item))
-    learning_note = _self_learning_note(calibrations, drift)
+    learning_note = _self_learning_note(forecast.calibrations, forecast.drift)
     if learning_note is not None:
         lines.append(learning_note)
-    checks_note = _pv_checks_note(pv_checks, pv_ensemble, pv_solcast)
+    checks_note = _pv_checks_note(forecast.pv_checks, forecast.pv_ensemble, forecast.pv_solcast)
     if checks_note is not None:
         lines.append(checks_note)
     retrain_note = _retrain_note()
@@ -4692,292 +4948,319 @@ def run(
     pvf_note = _plan_vs_fact_note()
     if pvf_note is not None:
         lines.append(pvf_note)
+    return lines
 
+
+def _summary_lines(facts: RunFacts) -> list[str]:
+    """The short summary: the decision, what changed, the forecast, and
+    warnings only when present (the notification and the panel's top)."""
+    forecast = facts.forecast
+    reserve = facts.reserve
+    inverter = facts.inverter
+    bms = facts.bms
+    writes = facts.writes
     # Short summary for the notification and the top of the plan details:
     # the decision, what changed, the forecast, and warnings only when present.
     # The full list above stays in the report ("notification") for the panel.
-    zone_starts = {p["n"]: str(p["from"]) for p in programs}
-    if apply_mode:
-        title = f"План батареи на {issue.astimezone(tz):%d.%m}" + (
-            " — записан частично, есть ошибки" if apply_errors
-            else " — сети нет, в инвертор не пишу" if grid_down
-            else " — изменения ждут следующей записи" if deferred and not applied
+    zone_starts = {p["n"]: str(p["from"]) for p in inverter.programs}
+    if facts.apply_mode:
+        title = f"План батареи на {facts.issue.astimezone(facts.tz):%d.%m}" + (
+            " — записан частично, есть ошибки" if writes.apply_errors
+            else " — сети нет, в инвертор не пишу" if reserve.grid_down
+            else " — изменения ждут следующей записи" if writes.deferred and not writes.applied
             else " — записан в инвертор"
         )
     else:
-        title = f"Теневой план на {issue.astimezone(tz):%d.%m} — в инвертор ничего не записано"
+        title = f"Теневой план на {facts.issue.astimezone(facts.tz):%d.%m} — в инвертор ничего не записано"
     summary = [
         title,
-        *([outage_now_line(outage_now)] if outage_now else []),
-        *([off_grid_line(off_grid, issue)] if off_grid else []),
-        *([GRID_DOWN_LINE] if apply_mode and grid_down else []),
+        *([outage_now_line(facts.outage_now)] if facts.outage_now else []),
+        *([off_grid_line(reserve.off_grid, facts.issue)] if reserve.off_grid else []),
+        *([GRID_DOWN_LINE] if facts.apply_mode and reserve.grid_down else []),
     ]
-    battery_line = f"• Батарея сейчас {battery_now}%"
-    if autonomy_hours is not None:
-        battery_line += f", при отключении сети хватит ≈{autonomy_hours:.0f} ч"
+    battery_line = f"• Батарея сейчас {inverter.battery_now}%"
+    if facts.autonomy_hours is not None:
+        battery_line += f", при отключении сети хватит ≈{facts.autonomy_hours:.0f} ч"
     summary.append(battery_line)
-    if round(recommended_floor * 100) == round(current_floor * 100):
-        summary.append(f"• Минимум заряда {recommended_floor:.0%} — как сейчас в инверторе")
+    if round(reserve.recommended_floor * 100) == round(inverter.current_floor * 100):
+        summary.append(f"• Минимум заряда {reserve.recommended_floor:.0%} — как сейчас в инверторе")
     else:
         summary.append(
-            f"• Минимум заряда по плану {recommended_floor:.0%} (в инверторе сейчас {current_floor:.0%})"
+            f"• Минимум заряда по плану {reserve.recommended_floor:.0%} (в инверторе сейчас {inverter.current_floor:.0%})"
         )
-    if apply_mode:
+    if facts.apply_mode:
         written = []
-        if applied_zones:
-            written.append(f"зоны {compact_zones(applied_zones, zone_starts)}")
-        for n, state in applied_flags:
+        if writes.applied_zones:
+            written.append(f"зоны {compact_zones(writes.applied_zones, zone_starts)}")
+        for n, state in writes.applied_flags:
             word = {"on": "включён", "off": "выключен"}.get(str(state), str(state))
             written.append(f"заряд из сети в зоне {n} {word}")
         if written:
             summary.append(f"• Записал: {'; '.join(written)}")
-        if deferred:
-            summary.append(deferred_line(deferred, scheduled))
-        if apply_errors:
-            summary.append(f"• ⚠️ Не удалось записать: {', '.join(apply_errors)}")
+        if writes.deferred:
+            summary.append(deferred_line(writes.deferred, facts.scheduled))
+        if writes.apply_errors:
+            summary.append(f"• ⚠️ Не удалось записать: {', '.join(writes.apply_errors)}")
     else:
-        if optimizer_plan is not None and not optimizer_plan["floor_relaxed"]:
+        if facts.optimizer_plan is not None and not facts.optimizer_plan["floor_relaxed"]:
             changes = [
                 (t["n"], round(t["optimal_soc_pct"]))
-                for t in optimizer_plan["zone_targets"]
+                for t in facts.optimizer_plan["zone_targets"]
                 if t.get("optimal_soc_pct") is not None
-                and abs(t["optimal_soc_pct"] - t["soc_pct"]) >= caps.soc_step_pct
+                and abs(t["optimal_soc_pct"] - t["soc_pct"]) >= facts.caps.soc_step_pct
             ]
         else:
-            changes = [(p["n"], round(p["recommended_soc_pct"])) for p in would_raise]
+            changes = [(p["n"], round(p["recommended_soc_pct"])) for p in inverter.would_raise]
         if changes:
             summary.append(f"• Предлагаю зоны: {compact_zones(changes, zone_starts)}")
         else:
             summary.append("• Зоны в инверторе менять не нужно")
     summary += forecast_lines(
         calendar_day_totals(
-            starts_plan,
-            tz,
-            load_prediction["load_p50_kw"].to_numpy()[:PLAN_HOURS],
-            pv_p50[:PLAN_HOURS] if pv_day is not None else None,
+            facts.starts_plan,
+            facts.tz,
+            forecast.load_prediction["load_p50_kw"].to_numpy()[:PLAN_HOURS],
+            forecast.pv_p50[:PLAN_HOURS] if forecast.pv_day is not None else None,
         )
     )
-    if optimizer_plan is not None:
-        savings = optimizer_plan.get("savings_day1")
+    if facts.optimizer_plan is not None:
+        savings = facts.optimizer_plan.get("savings_day1")
         if savings is None:
-            savings = optimizer_plan.get("savings")
+            savings = facts.optimizer_plan.get("savings")
         if savings is not None:
-            summary.append(savings_line(savings, bool(optimizer_plan.get("tariff_enabled"))))
-        if optimizer_plan["grid_charge_kwh_cheap"] >= 0.3:
+            summary.append(savings_line(savings, bool(facts.optimizer_plan.get("tariff_enabled"))))
+        if facts.optimizer_plan["grid_charge_kwh_cheap"] >= 0.3:
             summary.append(
                 "• Ночью зарядит из сети по дешёвому тарифу "
-                f"≈{_ru(optimizer_plan['grid_charge_kwh_cheap'])} кВт·ч"
+                f"≈{_ru(facts.optimizer_plan['grid_charge_kwh_cheap'])} кВт·ч"
             )
-        if optimizer_plan["floor_relaxed"]:
+        if facts.optimizer_plan["floor_relaxed"]:
             summary.append(
                 "• ⚠️ Почасовой запас заряда по прогнозу не выдержать — "
                 "план с одним минимумом на все часы"
             )
-    elif optimizer_error:
+    elif facts.optimizer_error:
         summary.append(
             "• ⚠️ Оптимизатор завершился ошибкой — зоны посчитаны по простому правилу "
-            f"({optimizer_error[:120]})"
+            f"({facts.optimizer_error[:120]})"
         )
-    elif opts.get("optimizer_enabled", True):
+    elif facts.opts.get("optimizer_enabled", True):
         summary.append("• ⚠️ Оптимизатор не нашёл решения — зоны посчитаны по простому правилу")
-    if self_learning_error:
+    if forecast.self_learning_error:
         summary.append(
             "• ⚠️ Самокоррекция прогнозов не сработала — прогнозы без поправки "
-            f"({self_learning_error[:120]})"
+            f"({forecast.self_learning_error[:120]})"
         )
-    if reserve_shortfall_kwh > 0.05:
+    if reserve.reserve_shortfall_kwh > 0.05:
         summary.append(
             "• ⚠️ Запас на отключение сети не помещается в батарею: "
-            f"не хватает ≈{_ru(reserve_shortfall_kwh)} кВт·ч"
+            f"не хватает ≈{_ru(reserve.reserve_shortfall_kwh)} кВт·ч"
         )
-    if floor_warning:
-        summary.append(f"• ⚠️ {floor_warning[0].upper()}{floor_warning[1:]}")
-    for note in inverter_notes:
+    if inverter.floor_warning:
+        summary.append(f"• ⚠️ {inverter.floor_warning[0].upper()}{inverter.floor_warning[1:]}")
+    for note in inverter.inverter_notes:
         summary.append(f"• ⚠️ {note[0].upper()}{note[1:]} — в инвертор ничего не записано")
     summary += [
         line
         for line in (
-            _inverter_set_line(inverter_set_refresh),
-            _pv_capacity_note(audit, configured, issue),
+            _inverter_set_line(facts.inverter_set_refresh),
+            _pv_capacity_note(facts.audit, facts.configured, facts.issue),
         )
         if line is not None
     ]
-    if entity_note is not None:
-        summary.append(entity_note)
-    if weather_stale and weather_name is not None:
+    if facts.entity_note is not None:
+        summary.append(facts.entity_note)
+    if forecast.weather_stale and forecast.weather_name is not None:
         summary.append("• ⚠️ Нет интернета — погода взята из последнего сохранённого прогноза")
-    if calib.get("window_local"):
-        summary.append(f"• Калибровка батареи: зарядит до 100% в {calib['window_local']}")
-    elif calib.get("no_zone"):
+    if bms.calib.get("window_local"):
+        summary.append(f"• Калибровка батареи: зарядит до 100% в {bms.calib['window_local']}")
+    elif bms.calib.get("no_zone"):
         summary.append(
             "• Калибровка батареи отложена: ни одна зона инвертора не лежит целиком "
             "в ночном окне заряда — сдвиньте границы зон к началу и концу дешёвого тарифа"
         )
-    summary += [_deferrable_line(item) for item in flexible if item.get("start_local")]
+    summary += [_deferrable_line(item) for item in facts.flexible if item.get("start_local")]
+    return summary
 
+
+def _build_report(facts: RunFacts, lines: list[str], summary: list[str]) -> dict:
+    """The run's report (saved, read by the panel and the sensors)."""
+    forecast = facts.forecast
+    reserve = facts.reserve
+    inverter = facts.inverter
+    bms = facts.bms
+    writes = facts.writes
     report = {
-        "issue_utc": issue.isoformat(),
-        "site": site,
-        "apply_mode": apply_mode,
-        "apply_deferred": {"count": deferred},
-        "inverter_writes": write_counts(_write_state(), datetime.now(UTC), tz),
+        "issue_utc": facts.issue.isoformat(),
+        "site": facts.site,
+        "apply_mode": facts.apply_mode,
+        "apply_deferred": {"count": writes.deferred},
+        "inverter_writes": write_counts(_write_state(), datetime.now(UTC), facts.tz),
         "data": {
-            **({"inverter_set_refresh": inverter_set_refresh} if inverter_set_refresh is not None else {}),
-            "audit_rows_appended": appended,
-            "audit_through": audit.index[-1].isoformat(),
-            "grid_transitions_recorded": new_transitions,
-            "weather_archive": weather_name,
-            "weather_model": model,
-            "weather_stale": weather_stale,
-            "models_learning": models_learning,
-            "load_method": load_method,
-            "load_fallback_reason": load_fallback_reason,
-            **({"pv_fallback_reason": pv_fallback_reason} if pv_fallback_reason else {}),
-            "optimizer_error": optimizer_error,
-            "inverter_state_fallback": inverter_notes,
-            "topology": ent["topology"],
-            "inverters": inverter_report(opts, ent, inverter_notes, master_notes),
-            "pv_arrays": pv_arrays_report(opts),
-            "self_learning_error": self_learning_error,
-            "battery_soh": round(soh, 4),
-            "battery_soh_source": soh_source,
-            "entity_checks": entity_checks,
+            **({"inverter_set_refresh": facts.inverter_set_refresh} if facts.inverter_set_refresh is not None else {}),
+            "audit_rows_appended": facts.appended,
+            "audit_through": facts.audit.index[-1].isoformat(),
+            "grid_transitions_recorded": facts.new_transitions,
+            "weather_archive": forecast.weather_name,
+            "weather_model": forecast.model,
+            "weather_stale": forecast.weather_stale,
+            "models_learning": forecast.models_learning,
+            "load_method": forecast.load_method,
+            "load_fallback_reason": forecast.load_fallback_reason,
+            **({"pv_fallback_reason": forecast.pv_fallback_reason} if forecast.pv_fallback_reason else {}),
+            "optimizer_error": facts.optimizer_error,
+            "inverter_state_fallback": inverter.inverter_notes,
+            "topology": facts.ent["topology"],
+            "inverters": inverter_report(facts.opts, facts.ent, inverter.inverter_notes, inverter.master_notes),
+            "pv_arrays": pv_arrays_report(facts.opts),
+            "self_learning_error": forecast.self_learning_error,
+            "battery_soh": round(reserve.soh, 4),
+            "battery_soh_source": reserve.soh_source,
+            "entity_checks": facts.entity_checks,
             "plan_horizon_hours": PLAN_HOURS,
-            "whole_house_backup": learning.whole_house_on_backup(audit),
-            "calibration": calib,
-            "priority_mode": str(opts.get("priority_mode", policy.DEFAULT_PRIORITY)),
-            "reserve_margin_hours": margin_hours,
-            "tuning": tuning,
-            "reserve_pv_aware": bool(opts.get("reserve_pv_aware", True)),
+            "whole_house_backup": learning.whole_house_on_backup(facts.audit),
+            "calibration": bms.calib,
+            "priority_mode": str(facts.opts.get("priority_mode", policy.DEFAULT_PRIORITY)),
+            "reserve_margin_hours": reserve.margin_hours,
+            "tuning": reserve.tuning,
+            "reserve_pv_aware": bool(facts.opts.get("reserve_pv_aware", True)),
             "hardware": {
-                "learned": learned_hardware,
-                "autotune": bool(opts.get("autotune", False)),
-                "applied": autotune_notes,
-                "applied_en": autotune_notes_en,
+                "learned": facts.learned_hardware,
+                "autotune": bool(facts.opts.get("autotune", False)),
+                "applied": facts.autotune_notes,
+                "applied_en": facts.autotune_notes_en,
             },
             "self_learning": {
-                "load": calibrations["load"].to_dict() if "load" in calibrations else None,
-                "drift": drift or None,
-                "pv_nowcast": pv_nowcast,
-                "pv_checks": pv_checks or None,
-                "pv_ensemble": pv_ensemble,
-                "pv_solcast": pv_solcast,
+                "load": forecast.calibrations["load"].to_dict() if "load" in forecast.calibrations else None,
+                "drift": forecast.drift or None,
+                "pv_nowcast": forecast.pv_nowcast,
+                "pv_checks": forecast.pv_checks or None,
+                "pv_ensemble": forecast.pv_ensemble,
+                "pv_solcast": forecast.pv_solcast,
             },
             "snow": dict(
-                snow_state or {},
-                covered=snow.covered(snow_state),
-                applied=snow_applied,
-                closed_hours=int(snow_closed.sum()),
-                reduced_hours=int((snow_left < 1.0).sum()),
-                loss_pct=snow_loss_pct,
-                error=snow_error,
+                forecast.snow_state or {},
+                covered=snow.covered(forecast.snow_state),
+                applied=forecast.snow_applied,
+                closed_hours=int(forecast.snow_closed.sum()),
+                reduced_hours=int((forecast.snow_left < 1.0).sum()),
+                loss_pct=forecast.snow_loss_pct,
+                error=forecast.snow_error,
             ),
         },
-        "weather_hour": weather_hour(weather, issue),
-        "day_ahead_hour": _day_ahead_hour(issue),
+        "weather_hour": weather_hour(forecast.weather, facts.issue),
+        "day_ahead_hour": _day_ahead_hour(facts.issue),
         "hourly": {
-            "starts_utc": [s.isoformat() for s in starts],
-            "load_p10_kw": [round(float(load_prediction["load_p10_kw"].iloc[i]), 4) for i in range(HORIZON_HOURS)],
-            "load_p50_kw": [round(float(load_prediction["load_p50_kw"].iloc[i]), 4) for i in range(HORIZON_HOURS)],
-            "load_p90_kw": [round(float(load_prediction["load_p90_kw"].iloc[i]), 4) for i in range(HORIZON_HOURS)],
-            "pv_p10_kw": [round(v, 4) for v in pv_p10[:HORIZON_HOURS]],
-            "pv_p50_kw": [round(v, 4) for v in pv_p50[:HORIZON_HOURS]],
-            "pv_p90_kw": [round(v, 4) for v in pv_p90[:HORIZON_HOURS]],
+            "starts_utc": [s.isoformat() for s in facts.starts],
+            "load_p10_kw": [round(float(forecast.load_prediction["load_p10_kw"].iloc[i]), 4) for i in range(HORIZON_HOURS)],
+            "load_p50_kw": [round(float(forecast.load_prediction["load_p50_kw"].iloc[i]), 4) for i in range(HORIZON_HOURS)],
+            "load_p90_kw": [round(float(forecast.load_prediction["load_p90_kw"].iloc[i]), 4) for i in range(HORIZON_HOURS)],
+            "pv_p10_kw": [round(v, 4) for v in forecast.pv_p10[:HORIZON_HOURS]],
+            "pv_p50_kw": [round(v, 4) for v in forecast.pv_p50[:HORIZON_HOURS]],
+            "pv_p90_kw": [round(v, 4) for v in forecast.pv_p90[:HORIZON_HOURS]],
         },
-        "load_forecast_kwh_24h": load_day,
-        "pv_forecast_kwh_24h": pv_day,
-        "load_forecast_kwh_day2": load_day2,
-        "pv_forecast_kwh_day2": pv_day2,
+        "load_forecast_kwh_24h": facts.load_day,
+        "pv_forecast_kwh_24h": forecast.pv_day,
+        "load_forecast_kwh_day2": facts.load_day2,
+        "pv_forecast_kwh_day2": forecast.pv_day2,
         "reserve": {
-            "reserve_kwh": round(plan.reserve_kwh, 3),
-            "floor_soc": round(plan.floor_soc, 4),
-            "critical_load_kw": round(plan.critical_load_kw, 3),
-            "duration_hours": round(plan.duration_hours, 2),
-            "hold_until_local": hold_until,
-            "regime": regime,
-            "margin_hours": margin_hours,
-            "shortfall_reserve_kwh": round(reserve_shortfall_kwh, 3),
-            "shortfall_kwh": round(plan.shortfall_kwh, 3),
-            "soh": round(soh, 4),
+            "reserve_kwh": round(reserve.plan.reserve_kwh, 3),
+            "floor_soc": round(reserve.plan.floor_soc, 4),
+            "critical_load_kw": round(reserve.plan.critical_load_kw, 3),
+            "duration_hours": round(reserve.plan.duration_hours, 2),
+            "hold_until_local": facts.hold_until,
+            "regime": reserve.regime,
+            "margin_hours": reserve.margin_hours,
+            "shortfall_reserve_kwh": round(reserve.reserve_shortfall_kwh, 3),
+            "shortfall_kwh": round(reserve.plan.shortfall_kwh, 3),
+            "soh": round(reserve.soh, 4),
         },
         "advisory": {
-            "recommended_floor_soc": recommended_floor,
-            "exact_floor_soc": round(profile.steps[0].floor_soc, 4),
+            "recommended_floor_soc": reserve.recommended_floor,
+            "exact_floor_soc": round(reserve.profile.steps[0].floor_soc, 4),
             "floor_profile": [
                 {
-                    "start_local": profile.steps[i].start.astimezone(tz).strftime("%H:%M"),
-                    "floor_soc": floors[i],
+                    "start_local": reserve.profile.steps[i].start.astimezone(facts.tz).strftime("%H:%M"),
+                    "floor_soc": reserve.floors[i],
                     "crossover_local": (
-                        profile.steps[i].crossover.astimezone(tz).strftime("%H:%M")
-                        if profile.steps[i].crossover
+                        reserve.profile.steps[i].crossover.astimezone(facts.tz).strftime("%H:%M")
+                        if reserve.profile.steps[i].crossover
                         else None
                     ),
                 }
                 for i in range(HORIZON_HOURS)
             ],
-            "max_floor_soc": caps.ceil_soc(profile.max_floor_soc),
-            "energy_to_crossover_kwh": round(profile.steps[0].stored_kwh, 3),
+            "max_floor_soc": facts.caps.ceil_soc(reserve.profile.max_floor_soc),
+            "energy_to_crossover_kwh": round(reserve.profile.steps[0].stored_kwh, 3),
             "crossover_utc": (
-                profile.steps[0].crossover.isoformat() if profile.steps[0].crossover else None
+                reserve.profile.steps[0].crossover.isoformat() if reserve.profile.steps[0].crossover else None
             ),
-            "current_floor_soc": current_floor,
-            "delta_pp": delta_pp,
-            "programs": programs,
+            "current_floor_soc": inverter.current_floor,
+            "delta_pp": facts.delta_pp,
+            "programs": inverter.programs,
             **(
                 {
                     "programs_by_inverter": {
-                        ent["inverters"][i]["name"]: p for i, p in programs_by_inverter.items()
+                        facts.ent["inverters"][i]["name"]: p for i, p in inverter.programs_by_inverter.items()
                     }
                 }
-                if programs_by_inverter
+                if inverter.programs_by_inverter
                 else {}
             ),
-            "would_raise_zones": would_raise,
-            "deferrable": flexible,
-            "grid_charge": grid_charge,
-            "autonomy_hours": None if autonomy_hours is None else round(autonomy_hours, 2),
-            "outage_now": outage_now,
-            "off_grid_since_utc": off_grid.start.isoformat() if off_grid else None,
-            "writes_paused": "grid_down" if apply_mode and grid_down else None,
-            "optimizer": optimizer_plan,
-            "applied": applied,
-            "apply_errors": apply_errors,
+            "would_raise_zones": inverter.would_raise,
+            "deferrable": facts.flexible,
+            "grid_charge": facts.grid_charge,
+            "autonomy_hours": None if facts.autonomy_hours is None else round(facts.autonomy_hours, 2),
+            "outage_now": facts.outage_now,
+            "off_grid_since_utc": reserve.off_grid.start.isoformat() if reserve.off_grid else None,
+            "writes_paused": "grid_down" if facts.apply_mode and reserve.grid_down else None,
+            "optimizer": facts.optimizer_plan,
+            "applied": writes.applied,
+            "apply_errors": writes.apply_errors,
         },
         "outage_risk": (
             {
-                "hourly_probability": [round(p, 4) for p in risk.hourly_probability],
-                "risk_hours": [h for h in range(24) if risk.risk_hours[h]],
-                "risk_windows": risk_windows,
-                "mean_duration_hours": round(risk.mean_duration_hours, 2),
-                "duration_p90_hours": round(risk.duration_p90_hours, 2),
-                "days_observed": round(risk.days_observed, 1),
-                "outages_count": risk.outages_count,
+                "hourly_probability": [round(p, 4) for p in reserve.risk.hourly_probability],
+                "risk_hours": [h for h in range(24) if reserve.risk.risk_hours[h]],
+                "risk_windows": reserve.risk_windows,
+                "mean_duration_hours": round(reserve.risk.mean_duration_hours, 2),
+                "duration_p90_hours": round(reserve.risk.duration_p90_hours, 2),
+                "days_observed": round(reserve.risk.days_observed, 1),
+                "outages_count": reserve.risk.outages_count,
             }
-            if risk is not None
+            if reserve.risk is not None
             else None
         ),
-        "battery_now_pct": battery_now,
+        "battery_now_pct": inverter.battery_now,
         "notification": "\n".join(lines),
         "summary": "\n".join(summary),
     }
+    return report
+
+
+def _save_and_notify(facts: RunFacts, report: dict, metrics_scored, notify: str) -> None:
+    """Save the report, publish the sensors, send the plan notification and
+    raise or clear the problem notifications."""
+    forecast = facts.forecast
+    writes = facts.writes
     out_dir = DATA / "shadow_reports"
     out_dir.mkdir(exist_ok=True)
-    out_path = out_dir / f"{issue.astimezone(tz):%Y-%m-%d}.json"
+    out_path = out_dir / f"{facts.issue.astimezone(facts.tz):%Y-%m-%d}.json"
     data_store.write_json(out_path, report)
 
     report["data"]["metrics_scored_days"] = metrics_scored
 
     published: list[str] = []
-    if opts.get("publish_sensors", False):
-        published = publish_sensors(report, flexible, tz)
+    if facts.opts.get("publish_sensors", False):
+        published = publish_sensors(report, facts.flexible, facts.tz)
     report["data"]["published_sensors"] = published
 
-    if opts.get("notifications", True) and (notify == "always" or applied or apply_errors):
+    if facts.opts.get("notifications", True) and (notify == "always" or writes.applied or writes.apply_errors):
         ha_service(
             "persistent_notification",
             "create",
             {
-                "title": f"Solar Reserve — план батареи, {issue.astimezone(tz):%d.%m}",
+                "title": f"Solar Reserve — план батареи, {facts.issue.astimezone(facts.tz):%d.%m}",
                 "message": report["summary"],
                 "notification_id": "emhass_shadow_plan",
             },
@@ -4985,13 +5268,13 @@ def run(
 
     # Error notifications: stable ids, self-clearing on recovery. Unlike the
     # plan summary these fire on every run, including quiet hourly replans.
-    if weather_stale:
-        if weather_name is not None:
+    if forecast.weather_stale:
+        if forecast.weather_name is not None:
             notify_problem(
                 "weather",
                 "Solar Reserve: прогноз погоды устарел",
                 "Нет связи с Open-Meteo — солнечный прогноз посчитан по архивному "
-                f"снапшоту {weather_name} и может расходиться с реальной погодой. "
+                f"снапшоту {forecast.weather_name} и может расходиться с реальной погодой. "
                 "Проверь интернет и маршрут на хосте. Уведомление исчезнет само, "
                 "когда свежий прогноз скачается.",
             )
@@ -5005,14 +5288,123 @@ def run(
             )
     else:
         notify_problem("weather", "", None)
-    if entity_note is not None:
+    if facts.entity_note is not None:
         notify_problem(
             "entities",
             "Solar Reserve: проблемы с сущностями",
-            entity_note.lstrip("• ")
+            facts.entity_note.lstrip("• ")
             + " Панель → «Проверка и настройка сущностей» подскажет, что именно не так.",
         )
     else:
         notify_problem("entities", "", None)
+
+
+def run(
+    notify: str = "always", inverter_set_refresh: dict | None = None, scheduled: bool = True
+) -> dict:
+    """One planning run; notify "changes" sends the notification only when
+    the run wrote to the inverter or hit a write error. inverter_set_refresh
+    is this run's history rebuild (or its error), reported only when given.
+    scheduled is False for a run an event started: it writes only the outage
+    reserve (and a calibration charge), the rest waits for a scheduled run."""
+    snapshot_states()
+    configured = options()
+    learned_hardware = hardware.load(DATA)
+    # autotune: learned capacity/efficiency/limits/geometry replace the
+    # configured ones (in this run's copy only); otherwise opts == configured.
+    opts, autotune_notes, autotune_notes_en = hardware.effective_options(
+        configured, learned_hardware
+    )
+    ent = resolve_entities(opts)
+    entity_checks = validate_entities()
+    site = {
+        "latitude": opts["latitude"],
+        "longitude": opts["longitude"],
+        "time_zone": opts["time_zone"],
+        "open_meteo_model": weather_models.selected(opts),
+    }
+    tz = ZoneInfo(site["time_zone"])
+
+    audit, appended = update_audit(
+        dict(site, max_charge_kw=opts.get("max_charge_kw")),
+        ent,
+        backfill_days=float(opts.get("history_backfill_days", 14)),
+    )
+    # Rows of a site without an export counter written before 0.34.0: read as
+    # the retrain reads them, or the nowcast, the stage checks and the Solcast
+    # blend would have no measured PV for hours the model was trained on.
+    audit = assume_no_export(audit, ent, opts.get("max_charge_kw"))
+    new_transitions = update_outage_log(ent)
+
+    issue = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    starts = pd.date_range(issue, periods=HORIZON_HOURS, freq="h")
+    starts_plan = pd.date_range(issue, periods=PLAN_HOURS, freq="h")
+
+    audit, forecast = _forecast(opts, ent, site, tz, audit, issue, starts_plan)
+    caps = adapter.caps(opts)
+    reserve = _outage_reserve(
+        opts, site, tz, audit, issue, starts_plan, learned_hardware, caps, forecast
+    )
+    _log_forecast(issue, starts_plan, forecast, reserve)
+    inverter = _inverter_view(opts, ent, audit, issue, starts, tz, caps, reserve)
+    bms = _bms_calibration(opts, audit, issue, starts, tz, reserve, inverter)
+    optimizer_plan, optimizer_error = _optimize(opts, starts_plan, forecast, reserve, inverter, bms)
+    flexible, autonomy_hours, outage_now = _outlook(
+        opts, starts, tz, forecast, reserve, inverter, optimizer_plan
+    )
+    grid_charge = _grid_charge_flags(
+        opts, ent, caps, starts, tz, forecast, reserve, inverter, bms, optimizer_plan
+    )
+    if opts.get("apply_mode", False) and not _apply_mode_still_on():
+        # Switched off while this run was computing: the off switch acts now,
+        # and the report says "shadow" like any run with apply mode off.
+        opts = {**opts, "apply_mode": False}
+    writes = _apply(
+        opts, ent, caps, issue, starts, tz, reserve, inverter, bms, optimizer_plan,
+        grid_charge, scheduled,
+    )
+
+    metrics_scored = update_metrics(
+        audit, tz, dict(opts, capacity_kwh=float(opts["capacity_kwh"]) * reserve.soh)
+    )
+    facts = RunFacts(
+        configured=configured,
+        learned_hardware=learned_hardware,
+        opts=opts,
+        autotune_notes=autotune_notes,
+        autotune_notes_en=autotune_notes_en,
+        ent=ent,
+        entity_checks=entity_checks,
+        site=site,
+        tz=tz,
+        audit=audit,
+        appended=appended,
+        new_transitions=new_transitions,
+        issue=issue,
+        starts=starts,
+        starts_plan=starts_plan,
+        caps=caps,
+        optimizer_plan=optimizer_plan,
+        optimizer_error=optimizer_error,
+        flexible=flexible,
+        autonomy_hours=autonomy_hours,
+        outage_now=outage_now,
+        grid_charge=grid_charge,
+        scheduled=scheduled,
+        inverter_set_refresh=inverter_set_refresh,
+        hold_until=_series_hold_until(reserve.regime, tz),
+        load_day=_load_kwh(forecast.load_prediction, slice(None, HORIZON_HOURS)),
+        load_day2=_load_kwh(forecast.load_prediction, slice(HORIZON_HOURS, None)),
+        delta_pp=round((reserve.recommended_floor - inverter.current_floor) * 100),
+        entity_note=_entity_issue_note(entity_checks),
+        apply_mode=bool(opts.get("apply_mode", False)),
+        forecast=forecast,
+        reserve=reserve,
+        inverter=inverter,
+        bms=bms,
+        writes=writes,
+    )
+    report = _build_report(facts, _detail_lines(facts), _summary_lines(facts))
+    _save_and_notify(facts, report, metrics_scored, notify)
     drop_states()
     return report
