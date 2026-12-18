@@ -61,7 +61,7 @@ _CYRILLIC = dict(zip(
 
 
 def slug(name: str) -> str:
-    """Entity-id part of a load name; Cyrillic is transliterated ("Бойлер" -> "boyler")."""
+    """Entity-id part of a load name; Cyrillic is transliterated (the Russian word for "boiler" becomes "boyler")."""
     text = "".join(_CYRILLIC.get(ch, ch) for ch in str(name).lower())
     text = re.sub(r"[^a-z0-9]+", "_", text).strip("_")
     return text or "load"

@@ -315,7 +315,7 @@ def test_matched_extra_keeps_its_name_and_defaults_avoid_it():
     a, b, c = (_cand(x, "Deye", f"sensor.{x}_soc") for x in "abc")
     stored = [{"name": "Инвертор 2", "entity_battery_soc": "sensor.c_soc"}]
     opts = discovery.set_options([a, b, c], "a", "parallel", stored)
-    # c keeps "Инвертор 2"; the unmatched b takes the next free number
+    # c keeps its name (inverter 2); the unmatched b takes the next free number
     assert [x["name"] for x in opts["extra_inverters"]] == ["Инвертор 3", "Инвертор 2"]
     named = [{"name": "Гараж", "entity_battery_soc": "sensor.b_soc"}]
     opts = discovery.set_options([a, b], "a", "parallel", named)

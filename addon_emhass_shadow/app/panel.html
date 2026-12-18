@@ -929,7 +929,7 @@ function renderStatus(s) {
   if (s.last_error) el.innerHTML += '<div class="notice error">' + esc(t("last_error")) + "\n" + esc(s.last_error) + "</div>";
 }
 
-// "пт, 11.12" from an ISO date; the date as given when it is not one.
+// Weekday and date ("Fri, 11.12" in English) from an ISO date; the date as given when it is not one.
 function dayCell(iso) {
   const d = new Date(iso + "T12:00:00Z");
   if (Number.isNaN(d.getTime())) return esc(iso);

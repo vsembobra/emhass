@@ -371,7 +371,8 @@ def removed_extras(
     """Names of the stored extras that no selected inverter is the same one as.
 
     The master counts too: an extra chosen as the new master stays in the
-    set. An extra without a name is called by its default "Инвертор N".
+    set. An extra without a name is called by its default name ("Inverter N",
+    in the panel language).
     """
     master = _resolve_master(candidates, master_id)
     others = [c for c in candidates if c is not master]

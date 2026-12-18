@@ -3498,7 +3498,7 @@ def validate_entities() -> list[dict]:
     specs.append(("SoH батареи", "Battery SoH", str(opts.get("entity_battery_soh") or ""), "soh", "entity_battery_soh"))
 
     # Several inverters: each one's sensors and zones form their own group
-    # ("Инвертор 1", "Инвертор 2"), and an extra inverter's sensors are edited
+    # ("Inverter 1", "Inverter 2" in the panel language), and an extra inverter's sensors are edited
     # in place (key extra_inverters.<index>.<option>), empty ones included.
     multi = len(ent["inverters"]) > 1
     inverter_of: dict[int, int] = {}  # spec index -> inverter index
