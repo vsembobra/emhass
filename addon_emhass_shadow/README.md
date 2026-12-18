@@ -91,8 +91,9 @@ plan ──► TOU zone SOC targets, grid-charge flags, BMS calibration
 A full run takes place once a day at `run_time`, with **replanning every two
 hours** in between (`replan_minutes`, 120 minutes by default). The add-on learns
 immediately from Home Assistant when the grid goes down or returns (a WebSocket subscription to the
-grid-status entity) and replans after about 15 seconds, at most once an hour
-if the grid is unstable. Polling every 10 minutes remains a fallback. It also replans
+grid-status entity) and replans after about 15 seconds. The return of the grid
+replans at once and writes the whole plan; an unstable grid gets at most one
+outage and one return replan an hour. Polling every 10 minutes remains a fallback. It also replans
 when SOC deviates from the plan by more than 10 percentage points (at most once every 20 minutes) and
 every hour during an outage. During cheap-rate hours, only
 falling behind the plan counts: Deye starts charging as soon as a zone's target exceeds SOC, while the plan schedules charging

@@ -150,10 +150,13 @@ def test_replan_interval_and_trigger(monkeypatch):
     monkeypatch.setattr(pipeline, "resolve_entities", lambda opts: {"grid_binary": ""})
     monkeypatch.setattr(main, "latest_report", lambda: None)
     main.STATE.update(
-        last_trigger=None, last_run=(datetime.now(UTC) - timedelta(minutes=121)).isoformat()
+        last_trigger=None,
+        last_run=(datetime.now(UTC) - timedelta(minutes=121)).isoformat(),
+        last_scheduled_run=(datetime.now(UTC) - timedelta(minutes=121)).isoformat(),
     )
     assert main._trigger_reason({}) == "плановый пересчёт"
     main.STATE["last_run"] = (datetime.now(UTC) - timedelta(minutes=90)).isoformat()
+    main.STATE["last_scheduled_run"] = main.STATE["last_run"]
     assert main._trigger_reason({}) is None  # within the two-hour default
 
 

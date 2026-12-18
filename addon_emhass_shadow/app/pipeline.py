@@ -4181,11 +4181,22 @@ def _forecast(
     )
 
 
+def _entity_state(entity: str | None) -> str | None:
+    """An entity's state now; None when unset or unreadable."""
+    if not entity:
+        return None
+    try:
+        return str(ha_get(f"/api/states/{entity}")["state"])
+    except Exception:
+        return None
+
+
 def _outage_reserve(
     opts: dict, site: dict, tz, audit: pd.DataFrame, issue: datetime, starts_plan,
-    learned_hardware: dict, caps, forecast: Forecast,
+    learned_hardware: dict, caps, forecast: Forecast, grid_sensor: str | None,
 ) -> OutageReserve:
-    """The outage reserve per plan hour and the SOC floors that hold it."""
+    """The outage reserve per plan hour and the SOC floors that hold it.
+    grid_sensor: the grid status entity's state now ("on": the grid is up)."""
     # State of health: entity id or a plain number ("99"); missing or
     # unreadable values keep the nominal 100 % and are flagged in the report.
     soh, soh_source = _battery_soh(opts)
@@ -4210,10 +4221,15 @@ def _outage_reserve(
         site_timezone=site["time_zone"],
     )
     all_events = load_outage_events()
-    # The grid is down right now (an open measured stretch, outage or not).
-    grid_down = any(e.source == "measured" and e.end is None for e in all_events)
+    # The grid is down right now: an open measured stretch (outage or not),
+    # unless the grid sensor itself says the grid is up. The journal closes
+    # a stretch only when new observations arrive; a recorder that went
+    # quiet must not pause the inverter writes for good.
+    grid_down = grid_sensor != "on" and any(
+        e.source == "measured" and e.end is None for e in all_events
+    )
     events, autonomous = policy.split_autonomous(all_events, issue, policy.autonomy_hours(opts))
-    off_grid = next((e for e in autonomous if e.end is None), None)
+    off_grid = next((e for e in autonomous if e.end is None), None) if grid_down else None
     observations = outage_load_observations(audit)
     plan = calculate_reserve(issue, events, observations, settings)
     # Outage series or quiet: only a live series earns an outage reserve.
@@ -5343,7 +5359,8 @@ def run(
     audit, forecast = _forecast(opts, ent, site, tz, audit, issue, starts_plan)
     caps = adapter.caps(opts)
     reserve = _outage_reserve(
-        opts, site, tz, audit, issue, starts_plan, learned_hardware, caps, forecast
+        opts, site, tz, audit, issue, starts_plan, learned_hardware, caps, forecast,
+        _entity_state(ent["grid_binary"]),
     )
     _log_forecast(issue, starts_plan, forecast, reserve)
     inverter = _inverter_view(opts, ent, audit, issue, starts, tz, caps, reserve)

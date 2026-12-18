@@ -145,6 +145,12 @@ def run_pipeline(retrain_first: bool = True, notify: str = "always", scheduled: 
                 pass
         pipeline.run(notify=notify, inverter_set_refresh=refresh_info, scheduled=scheduled)
         STATE["last_run"] = datetime.now(UTC).isoformat()
+        if scheduled:
+            # Only a run that writes the whole plan restarts the replan
+            # interval: event runs write just the reserve, and must not push
+            # the next full write away (a SOC off the plan would otherwise
+            # start one every 20 minutes and the plan would never be written).
+            STATE["last_scheduled_run"] = STATE["last_run"]
         STATE["sensors_hour"] = _hour_now()  # the run published this hour
         pipeline.notify_problem("run", "", None)
     except Exception:
@@ -358,7 +364,10 @@ def _trigger_reason(opts) -> str | None:
     last_run = STATE.get("last_run")
     if last_run is None:
         return REASON_FIRST
-    if datetime.now(UTC) - datetime.fromisoformat(last_run) >= replan_interval(opts):
+    last_scheduled = STATE.get("last_scheduled_run")
+    if last_scheduled is None or (
+        datetime.now(UTC) - datetime.fromisoformat(last_scheduled) >= replan_interval(opts)
+    ):
         return REASON_REPLAN
     report = latest_report()
     if ((report or {}).get("advisory") or {}).get("outage_now") and (
@@ -376,6 +385,17 @@ def _trigger_reason(opts) -> str | None:
         except Exception:
             pass
     return None
+
+
+def next_run_utc(opts) -> str | None:
+    """The next planned run: the next replan, or the daily run if sooner."""
+    candidates = [STATE.get("next_run")]
+    if STATE.get("last_scheduled_run"):
+        candidates.append(
+            (datetime.fromisoformat(STATE["last_scheduled_run"]) + replan_interval(opts)).isoformat()
+        )
+    known = [datetime.fromisoformat(c) for c in candidates if c]
+    return min(known).isoformat() if known else None
 
 
 def scheduler() -> None:
@@ -425,12 +445,11 @@ def scheduler() -> None:
                             "reason": reason,
                             "at": datetime.now(UTC).isoformat(),
                         }
-                        # A grid change is news; routine replans speak only
-                        # when they wrote something or failed to.
-                        notify = "always" if reason.startswith("сеть") else "changes"
+                        # Routine replans speak only when they wrote something
+                        # or failed to (grid changes go through on_grid_change).
                         threading.Thread(
                             target=run_pipeline,
-                            kwargs={"notify": notify, "scheduled": scheduled_reason(reason)},
+                            kwargs={"notify": "changes", "scheduled": scheduled_reason(reason)},
                             daemon=True,
                         ).start()
             if not rescheduled:
@@ -610,7 +629,7 @@ class Handler(BaseHTTPRequestHandler):
                     "configuration_missing": STATE.get("configuration_missing", []),
                     "last_error": STATE["last_error"],
                     "last_run": STATE["last_run"],
-                    "next_run": STATE["next_run"],
+                    "next_run": next_run_utc(current_options),
                     "audit_rows": audit_rows,
                     "retrain": retrain.retrain_status(),
                     "last_backfill": STATE.get("last_backfill"),
@@ -794,8 +813,13 @@ _GRID_EVENT_LOCK = threading.Lock()
 
 def _run_for_grid_event() -> None:
     last = STATE.get("last_grid_run")
+    # The grid came back after an outage this queue already handled: replan
+    # at once and write the whole plan (writes paused while it was down).
+    # Only further changes within the hour wait: a flapping grid gives at
+    # most one outage and one return run an hour.
+    restore = STATE.get("grid_state") == "on" and STATE.get("last_grid_run_state") != "on"
     wait = 0.0
-    if last is not None:
+    if last is not None and not restore:
         wait = (GRID_EVENT_MIN_GAP - (datetime.now(UTC) - datetime.fromisoformat(last))).total_seconds()
     if STATE["running"] or wait > 0:
         # Coalesce: try again once the gap is over (or the running run is done).
@@ -805,8 +829,9 @@ def _run_for_grid_event() -> None:
         STATE["grid_event_pending"] = False  # a change from now on queues the next run
     now = datetime.now(UTC).isoformat()
     STATE["last_grid_run"] = now
+    STATE["last_grid_run_state"] = STATE.get("grid_state")
     STATE["last_trigger"] = {"reason": STATE.get("grid_event_reason") or "сеть", "at": now}
-    run_pipeline(notify="always", scheduled=False)
+    run_pipeline(notify="always", scheduled=restore)
 
 
 def grid_watcher() -> None:
