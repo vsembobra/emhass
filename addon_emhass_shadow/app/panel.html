@@ -227,6 +227,15 @@
     </table>
   </div>
 
+  <details class="card full" id="journal-card">
+    <summary data-i18n="journal_title">Журнал команд инвертора</summary>
+    <p class="sub" id="journal-info"></p>
+    <div style="max-height:360px;overflow:auto"><table>
+      <thead><tr><th data-i18n="journal_time"></th><th data-i18n="journal_parameter"></th>
+        <th data-i18n="journal_change"></th><th data-i18n="th_why"></th><th data-i18n="journal_result"></th></tr></thead>
+      <tbody id="journal-rows"></tbody>
+    </table></div>
+  </details>
   <details class="plan-details" id="plan-details"><summary data-i18n="plan_details">Подробности плана</summary>
   <section class="notice" id="notice" style="display:none;white-space:normal;margin-top:14px">
     <h3 data-i18n="shadow_plan_title">Теневой план батареи</h3>
@@ -295,8 +304,17 @@
   </div>
 
   <div class="card full">
+    <h3 data-i18n="saved_title"></h3>
+    <p class="sub" data-i18n="saved_note"></p>
+    <div id="savings"></div>
+  </div>
+  <div class="grid">
+    <div class="card" id="weather-comparison" style="min-width:0;overflow-x:auto"></div>
+    <div class="card" id="horizons" style="min-width:0;overflow-x:auto"></div>
+  </div>
+  <div class="card full">
     <h3 data-i18n="metrics_title" data-hint="hint_metrics">Точность прогнозов (факт vs P50)</h3>
-    <div class="sub" data-i18n="metrics_explain" style="margin-bottom:6px">Промах — на сколько кВт·ч за день ожидаемый прогноз разошёлся с фактом. В коридоре — доля часов, когда факт оказался между пессимистичным и оптимистичным прогнозом; хорошо, когда около 80 %.</div>
+    <div class="sub" data-i18n="metrics_explain" style="margin-bottom:6px">Промах за 24 часа от расчёта учитывает разницу сумм прогноза и факта только за пригодные часы. В коридоре — доля часов, когда факт оказался между пессимистичным и оптимистичным прогнозом; хорошо, когда около 80 %.</div>
     <div class="tiles" id="metrics-avg"></div>
     <table>
       <thead><tr><th data-i18n="th_day">День</th><th data-i18n="th_load_err" data-hint="hint_err">Потребление: промах</th><th data-i18n="th_load_band" data-hint="hint_band">Потребление: в коридоре</th><th data-i18n="th_pv_err" data-hint="hint_err">Солнце: промах</th><th data-i18n="th_pv_band" data-hint="hint_band">Солнце: в коридоре</th></tr></thead>
@@ -438,7 +456,7 @@ const I18N = {
     tile_days: "За {n} дн.", tile_load: "потребление", tile_pv: "солнце дало", tile_grid: "куплено из сети",
     tile_own: "своя энергия", tile_lost: "солнца не использовано", tile_down: "без сети", hours_short: "ч",
     tile_load_err: "потребление: средний промах в день", tile_pv_err: "солнце: средний промах в день", tile_band: "факт в коридоре",
-    metrics_explain: "Промах — на сколько кВт·ч за день ожидаемый прогноз разошёлся с фактом. В коридоре — доля часов, когда факт оказался между пессимистичным и оптимистичным прогнозом; хорошо, когда около 80 %.",
+    metrics_explain: "Промах за 24 часа от расчёта учитывает разницу сумм прогноза и факта только за пригодные часы. В коридоре — доля часов, когда факт оказался между пессимистичным и оптимистичным прогнозом; хорошо, когда около 80 %.",
     history_explain: "Нижний предел заряда — процент, ниже которого батарея не разряжается, чтобы остался запас на отключение.",
     no_change: "без изменений",
     metrics_title: "Насколько точен прогноз",
@@ -557,7 +575,7 @@ const I18N = {
     discovery_separate_soc_missing: "Аддон планирует одну общую батарею, а SOC прочитан не у всех инверторов: {v}. Если батареи раздельные, такая схема не подходит.",
     discovery_separate_capacity_differs: "Аддон планирует одну общую батарею, а ёмкость батареи у инверторов разная: {v}. Если батареи раздельные, такая схема не подходит.",
     discovery_separate_ok: "Сохранить всё равно — батарея у них общая",
-    choice_auto: "Auto — подбор Open-Meteo", choice_ecmwf: "ECMWF — IFS HRES",
+    choice_auto: "Auto — сравнение моделей", choice_ecmwf: "ECMWF — IFS HRES",
     choice_icon: "ICON — Seamless", choice_gfs: "GFS — Seamless",
     time_placeholder: "ЧЧ:ММ",
     hint_day: "Жёлтое — прогноз выработки панелей по часам, бледный ореол вокруг — коридор P10–P90. Зелёное — сколько панели дали на самом деле (в среднем за час; в текущем часу — мгновенная мощность). Штриховка — час, когда батарея была полной и инвертор урезал панели: там зелёное ниже жёлтого не из-за ошибки прогноза. Красное — обмен с сетью: сплошная линия факт, пунктир — план. Голубой фон — дешёвый тариф, красный фон — отключение сети. Ниже — заряд батареи: сплошная линия — факт, пунктир — план оптимизатора, серая ступенька — пол резерва. Наведите на час — подробности.",
@@ -639,7 +657,7 @@ const I18N = {
     tile_days: "Over {n} d.", tile_load: "consumption", tile_pv: "solar produced", tile_grid: "bought from the grid",
     tile_own: "own energy", tile_lost: "solar left unused", tile_down: "without grid", hours_short: "h",
     tile_load_err: "consumption: average miss per day", tile_pv_err: "solar: average miss per day", tile_band: "actual inside the corridor",
-    metrics_explain: "Miss: how many kWh over the day the expected forecast was off. Inside the corridor: the share of hours when the actual value fell between the pessimistic and the optimistic forecast; about 80 % is good.",
+    metrics_explain: "The 24-hour error compares forecast and measured totals over eligible hours following the run. Inside the corridor: the share of hours when the actual value fell between the pessimistic and the optimistic forecast; about 80 % is good.",
     history_explain: "The lower charge limit is the percentage the battery is not discharged below, so that a reserve stays for an outage.",
     no_change: "no change",
     metrics_title: "How accurate the forecast is",
@@ -758,7 +776,7 @@ const I18N = {
     discovery_separate_soc_missing: "The add-on plans one shared battery, but the SOC could not be read on every inverter: {v}. If the batteries are separate, this setup does not fit.",
     discovery_separate_capacity_differs: "The add-on plans one shared battery, but the inverters report different battery capacities: {v}. If the batteries are separate, this setup does not fit.",
     discovery_separate_ok: "Save anyway — they share one battery",
-    choice_auto: "Auto — Open-Meteo selection", choice_ecmwf: "ECMWF — IFS HRES",
+    choice_auto: "Auto — model comparison", choice_ecmwf: "ECMWF — IFS HRES",
     choice_icon: "ICON — Seamless", choice_gfs: "GFS — Seamless",
     time_placeholder: "HH:MM",
     hint_day: "Yellow — forecast panel output by hour, the pale halo around it is the P10–P90 corridor. Green — what the panels actually produced (hourly average; instantaneous power in the current hour). Hatching — an hour when the battery was full and the inverter clipped the panels: green below yellow there is not a forecast error. Red — grid exchange: solid line actual, dashed plan. Blue background — cheap tariff, red background — grid outage. Below — battery charge: solid line is actual, dashed is the optimizer plan, the grey step line is the reserve floor. Hover an hour for details.",
@@ -884,6 +902,7 @@ async function load() {
     loadDayChart();
     renderStatus(status);
     renderMetrics(metrics);
+    renderReview(latest?.data || {}, metrics.days || [], status.write_journal || []);
     renderDaily(dailyData.days || []);
     renderHistory(history);
     if (latest) render(latest);
@@ -942,13 +961,13 @@ function renderMetrics(m) {
   const avg = m.avg7 || {};
   const tiles = [];
   const band = v => v == null ? "" : " · " + t("tile_band") + " " + v + "%";
-  if (avg.load_mae_kwh != null) tiles.push(tile("t-home", "±" + avg.load_mae_kwh + " " + t("unit_kwh"), t("tile_load_err") + band(avg.load_coverage_pct)));
-  if (avg.pv_mae_kwh != null) tiles.push(tile("t-sun", "±" + avg.pv_mae_kwh + " " + t("unit_kwh"), t("tile_pv_err") + band(avg.pv_coverage_pct)));
+  if (avg.load_total_error_kwh != null) tiles.push(tile("t-home", "±" + avg.load_total_error_kwh + " " + t("unit_kwh"), t("tile_load_err") + band(avg.load_coverage_pct)));
+  if (avg.pv_total_error_kwh != null) tiles.push(tile("t-sun", "±" + avg.pv_total_error_kwh + " " + t("unit_kwh"), t("tile_pv_err") + band(avg.pv_coverage_pct)));
   const box = document.getElementById("metrics-avg");
   box.innerHTML = tiles.length
     ? "<div class='tile'><b>" + esc(t("tile_days", {n: avg.days || 0})) + "</b></div>" + tiles.join("")
     : "<span class='muted'>" + esc(t("metrics_empty")) + "</span>";
-  const cell = s => s ? "±" + s.mae_kwh + " " + t("unit_kwh") : "—";
+  const cell = s => s?.total_error_kwh != null ? "±" + s.total_error_kwh + " " + t("unit_kwh") : "—";
   const cov = s => {
     if (!s) return "—";
     return "<span class='diff " + (s.coverage_pct >= 70 ? "up" : "down") + "' style='font-size:inherit;margin:0'>" + s.coverage_pct +

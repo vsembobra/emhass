@@ -13,6 +13,7 @@ import bisect
 import csv
 import dataclasses
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -23,6 +24,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -34,6 +36,7 @@ import data_store
 import deferrable
 import discovery
 import ensemble
+import forecast_review as review
 import hardware
 import learning
 import numpy as np
@@ -1448,6 +1451,22 @@ def archive_weather(site) -> tuple[pd.DataFrame, str, bool]:
     params = weather_models.parameters(site)
     if params:
         url += "&" + urllib.parse.urlencode(params)
+    if site.get("comparison"):
+        # Keep trial downloads separate from the operator's manual archive.
+        cache = DATA / f"comparison_{model}.json"
+        hour = datetime.now(UTC).strftime("%Y%m%d%H")
+        key = [hour, site["latitude"], site["longitude"]]
+        try:
+            saved = data_store.read_json(cache)
+            if saved["key"] == key:
+                return _weather_frame(saved["payload"]), hour, False
+        except (OSError, ValueError, KeyError):
+            pass
+        with urllib.request.urlopen(url, timeout=6, context=TLS_CONTEXT) as response:
+            payload = json.loads(response.read())
+        frame = _weather_frame(payload)
+        data_store.write_json(cache, {"key": key, "payload": payload})
+        return frame, hour, False
     archive = weather_models.scoped(DATA / "weather_archive", model)
     archive.mkdir(parents=True, exist_ok=True)
     stale = False
@@ -1634,7 +1653,9 @@ def _score(actual: pd.Series, p10: list, p50: list, p90: list) -> dict | None:
     hi = np.array(p90, dtype=float)[mask]
     return {
         "hours": n,
-        "mae_kwh": round(float(np.abs(y - mid).sum()), 2),
+        "mae_kwh": round(float(np.abs(y - mid).sum()), 2),  # legacy hourly absolute sum
+        "mae_kw": round(float(np.abs(y - mid).mean()), 3),
+        "total_error_kwh": round(abs(float((mid - y).sum())), 2),
         "bias_kwh": round(float((mid - y).sum()), 2),
         "coverage_pct": round(float(np.mean((y >= lo) & (y <= hi)) * 100), 1),
     }
@@ -1643,7 +1664,11 @@ def _score(actual: pd.Series, p10: list, p50: list, p90: list) -> dict | None:
 def hindsight_import(
     report: dict, audit: pd.DataFrame, starts: pd.DatetimeIndex, opts: dict
 ) -> float | None:
-    """Grid import the same plan would have needed with perfect forecasts.
+    return _hindsight(report, audit, starts, opts)[0]
+
+
+def _hindsight(report, audit, starts, opts):
+    """Grid import and cost the same plan would have needed with perfect forecasts.
 
     Re-solves the day with the measured load and PV, the same starting SOC
     and floors. planned -> hindsight is the cost of forecast error,
@@ -1658,8 +1683,9 @@ def hindsight_import(
     load = pd.to_numeric(audit["load_kw"], errors="coerce").reindex(starts)
     pv = pd.to_numeric(audit["pv_measured_kw"], errors="coerce").reindex(starts)
     soc = pd.to_numeric(audit["soc_mean"], errors="coerce").reindex(starts[:1])
-    if load.isna().sum() > 4 or pv.isna().sum() > 4 or soc.isna().all():
-        return None
+    replay = report.get("replay")
+    if load.isna().sum() > 4 or pv.isna().sum() > 4 or (not replay and soc.isna().all()):
+        return None, None
     hourly = report["hourly"]
     load = load.fillna(pd.Series(hourly["load_p50_kw"], index=starts))
     pv = pv.fillna(pd.Series(hourly["pv_p50_kw"], index=starts))
@@ -1667,16 +1693,17 @@ def hindsight_import(
     horizon = starts.append(starts + pd.Timedelta(hours=len(starts)))
     plan = optimize.run_plan(
         horizon,
-        list(pv) + list(hourly["pv_p50_kw"]),
-        list(load) + list(hourly["load_p50_kw"]),
-        floors * 2,
-        float(soc.iloc[0]),
+        list(pv) + (replay["pv_day2"] if replay else list(hourly["pv_p50_kw"])),
+        list(load) + (replay["load_day2"] if replay else list(hourly["load_p50_kw"])),
+        replay["floors"] if replay else floors * 2,
+        float(report["battery_now_pct"]) / 100 if replay else float(soc.iloc[0]),
         [],
-        opts,
+        replay["options"] if replay else opts,
     )
-    if plan is None or not plan.get("p_grid_kw"):
-        return None
-    return round(sum(max(0.0, float(v)) for v in plan["p_grid_kw"][: len(starts)]), 2)
+    if plan is None or not plan.get("p_grid_kw") or plan.get("floor_relaxed"):
+        return None, None
+    energy = sum(max(0.0, float(v)) for v in plan["p_grid_kw"][: len(starts)])
+    return round(energy, 2), plan.get("cost_plan_day1")
 
 
 def update_metrics(audit: pd.DataFrame, tz: ZoneInfo, opts: dict | None = None) -> int:
@@ -1688,27 +1715,26 @@ def update_metrics(audit: pd.DataFrame, tz: ZoneInfo, opts: dict | None = None) 
             for line in data_store.read_text(METRICS).splitlines()
             if line.strip()
         ]
-    scored = {entry["issue_utc"] for entry in entries}
+    scored = {entry["issue_utc"]: entry for entry in entries if "issue_utc" in entry}
     audit_end = audit.index[-1]
     added = 0
     reports_dir = DATA / "shadow_reports"
-    for path in data_store.json_paths(reports_dir)[-10:]:
+    for path in data_store.json_paths(reports_dir)[-16:]:
         try:
             report = data_store.read_json(path)
         except (OSError, json.JSONDecodeError):
             continue
         hourly = report.get("hourly")
-        if not hourly or report["issue_utc"] in scored:
+        previous = scored.get(report["issue_utc"])
+        if not hourly or (previous and previous.get("score_version") == 2):
             continue
         starts = pd.DatetimeIndex(pd.to_datetime(hourly["starts_utc"], utc=True))
-        if len(starts) != HORIZON_HOURS or starts[-1] > audit_end:
+        if len(starts) != HORIZON_HOURS or starts[-1] > audit_end or starts[0] < audit.index[0]:
             continue  # horizon not fully observed yet
         actual_load = audit["load_kw"].where(learning.load_target_mask(audit)).reindex(starts)
-        daylight = (audit["solar_elevation_deg"].reindex(starts) > 10).fillna(False)
-        actual_pv = audit["pv_measured_kw"].where(
-            (audit["pv_filter"] == "keep") & daylight
-        ).reindex(starts)
+        actual_pv = learning.actual_series(audit, "pv").reindex(starts)
         entry = {
+            "score_version": 2,
             "issue_utc": report["issue_utc"],
             "date": pd.Timestamp(report["issue_utc"]).astimezone(tz).date().isoformat(),
             "load": _score(
@@ -1719,10 +1745,11 @@ def update_metrics(audit: pd.DataFrame, tz: ZoneInfo, opts: dict | None = None) 
             ),
         }
         # Plan vs fact: the optimizer's promised grid import against the meter.
-        plan_grid = ((report.get("advisory") or {}).get("optimizer") or {}).get("p_grid_kw")
+        plan = (report.get("advisory") or {}).get("optimizer") or {}
+        plan_grid = plan.get("p_grid_kw")
         if plan_grid and len(plan_grid) >= HORIZON_HOURS:
             actual_import = audit["grid_power_kw_raw_sign"].reindex(starts).clip(lower=0.0)
-            if actual_import.notna().sum() >= 20:
+            if actual_import.notna().all():
                 # The night margin is bought on top of the median plan's import.
                 margin = ((report.get("advisory") or {}).get("optimizer") or {}).get(
                     "night_margin_kwh", 0.0
@@ -1734,22 +1761,26 @@ def update_metrics(audit: pd.DataFrame, tz: ZoneInfo, opts: dict | None = None) 
                 )
                 actual = round(float(actual_import.sum()), 2)
                 entry["plan_vs_fact"] = {"planned_grid_kwh": planned, "actual_grid_kwh": actual}
-                hindsight = None
-                if opts is not None:
+                hindsight = cost = None
+                if opts is not None or report.get("replay"):
                     try:
-                        hindsight = hindsight_import(report, audit, starts, opts)
+                        hindsight, cost = _hindsight(report, audit, starts, opts)
                     except Exception:
                         hindsight = None
+                if not plan.get("floor_relaxed"):
+                    entry["savings"] = review.savings(plan, audit.reindex(starts), cost if report.get("replay") else None)
                 if hindsight is not None:
                     entry["plan_vs_fact"].update(
                         hindsight_grid_kwh=hindsight,
                         forecast_effect_kwh=round(hindsight - planned, 2),
                         execution_effect_kwh=round(actual - hindsight, 2),
                     )
+        if previous:
+            entries.remove(previous)
         entries.append(entry)
         added += 1
     if added:
-        entries = entries[-60:]
+        entries = sorted(entries, key=lambda row: row.get("issue_utc", ""))[-60:]
         data_store.write_text(METRICS,
             "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries),
         )
@@ -1850,6 +1881,10 @@ def readback_ok(entity: str, expected, step_pct: float) -> bool:
         state = ha_get(f"/api/states/{entity}")["state"]
     except Exception:
         return False
+    return _matches(state, expected, step_pct)
+
+
+def _matches(state, expected, step_pct):
     if isinstance(expected, str):
         return str(state) == expected
     try:
@@ -1877,6 +1912,9 @@ WRITE_MARGIN = timedelta(minutes=30)  # a scheduled run may start late
 LOWER_STEPS = 2  # a lowering is a saving, not a safety: it waits for two steps
 AGAIN_STEPS = 2  # a zone already written for its period moves only this far
 RETRY_LIMIT = 2  # unconfirmed sends of one value a day, then wait for tomorrow
+# ha-solarman reads the TOU settings every 300 s and until then shows the value
+# the command itself set: an earlier recheck would confirm an echo.
+RECHECK_AFTER = timedelta(minutes=6)
 INVERTER_WRITES = "inverter_writes.json"
 
 
@@ -1886,11 +1924,14 @@ class WriteRules:
 
     due: zones in effect or starting before the next scheduled run.
     period: zone -> its period now (the end of the hours its value governs).
-    written: zone -> (period, value) of its last confirmed write.
+    written: entity (zone number before 0.43.0) -> (period, value) of its
+        last confirmed write.
     reserve: zone -> outage-reserve %, written at once when the zone is below.
     urgent: zones the BMS calibration charges, written at once.
-    exhausted: (zone or "flag N", value) sent RETRY_LIMIT times today unconfirmed.
+    exhausted: (zone or "flag N", value) sent RETRY_LIMIT times today
+        unconfirmed, as stored before 0.43.0.
     scheduled: False for a run an event started.
+    failures: "entity|value" -> today's unconfirmed sends.
     """
 
     due: frozenset = frozenset()
@@ -1900,6 +1941,7 @@ class WriteRules:
     urgent: frozenset = frozenset()
     exhausted: frozenset = frozenset()
     scheduled: bool = True
+    failures: dict = dataclasses.field(default_factory=dict)
 
 
 def write_targets(
@@ -1949,7 +1991,8 @@ def write_targets(
                 continue
             if item["current"] == wanted:
                 continue
-            if rules is not None and (f"flag {flag['n']}", wanted) in rules.exhausted:
+            attempts = (rules.failures.get(f"{entity}|{wanted}", 0) if rules else 0)
+            if rules and (attempts >= RETRY_LIMIT or (f"flag {flag['n']}", wanted) in rules.exhausted):
                 items.append({"prefix": prefix, "n": flag["n"], "error": _gave_up(label, wanted)})
                 continue
             if rules is not None and not (
@@ -1961,31 +2004,56 @@ def write_targets(
                 if flag["n"] not in rules.due:
                     continue
             if flag["desired"]:
-                charging_on.add(flag["n"])
+                n = flag["n"]
+                soc_entity = inverter["tou_soc"][n - 1]
+                target = zone_pct.get(n)
+                if target is None:
+                    items.append({"prefix": prefix, "n": n, "error": f"{label}: нет цели SOC"})
+                    continue
+                if rules and target < zones[n]["soc_pct"] and (
+                    (n, float(target)) in rules.exhausted
+                    or rules.failures.get(f"{soc_entity}|{float(target)}", 0) >= RETRY_LIMIT
+                ):
+                    items.append({"prefix": prefix, "n": n, "error": _gave_up(label, target)})
+                    continue
+                charging_on.add(n)
             items.append({
                 "inverter": inverter["name"], "prefix": prefix, "n": flag["n"], "label": label,
                 "entity": entity, "service": adapter.flag_service(entity, wanted), "expected": wanted,
-                "flag_of": (index, flag["n"]),
+                "flag_of": (index, flag["n"]), "before": item["current"], "prior": attempts,
+                "reason": flag["reason"], "reason_en": flag.get("reason_en"),
                 "ok": f"заряд из сети зона {flag['n']}: {wanted} ({flag['reason']})",
             })
         for p in programs_by_inverter[index]:
             target = zone_pct.get(p["n"])
-            if target is None or not (target > p["soc_pct"] or p["soc_pct"] - target >= step_pct):
+            enabling = p["n"] in charging_on
+            if target is None or target == p["soc_pct"] or (
+                not enabling and 0 < p["soc_pct"] - target < step_pct
+            ):
                 continue
-            if rules is not None and p["n"] not in charging_on:
-                held = _held_by_rules(rules, p, target, step_pct)
+            entity = inverter["tou_soc"][p["n"] - 1]
+            attempts = rules.failures.get(f"{entity}|{float(target)}", 0) if rules else 0
+            if rules and (attempts >= RETRY_LIMIT or (p["n"], float(target)) in rules.exhausted):
+                items.append({"prefix": prefix, "n": p["n"], "error": _gave_up(f"зона {p['n']}", target)})
+                continue
+            if rules is not None and not enabling:
+                held = _held_by_rules(rules, p, target, step_pct, entity)
                 if held == "deferred":
                     deferred += 1
-                if held == "gave up":
-                    items.append({"prefix": prefix, "n": p["n"], "error": _gave_up(f"зона {p['n']}", target)})
                 if held:
                     continue
             # A stand-in plan lowers nothing.
             if p["n"] not in charging_on and raise_only and target <= p["soc_pct"]:
                 deferred += 1
                 continue
-            entity = inverter["tou_soc"][p["n"] - 1]
-            if p["n"] in charging_on and target < p["soc_pct"]:
+            reason = "plan"
+            if rules and p["n"] in rules.urgent:
+                reason = "bms"
+            elif enabling:
+                reason = "charging"
+            elif rules and p["soc_pct"] < rules.reserve.get(p["n"], 0):
+                reason = "reserve"
+            if enabling and target < p["soc_pct"]:
                 # The flag makes the zone's Batt% a grid-charge target: it goes
                 # on only once the lower target is confirmed (execute_writes).
                 for item in items:
@@ -1994,7 +2062,7 @@ def write_targets(
             items.append({
                 "inverter": inverter["name"], "prefix": prefix, "n": p["n"], "label": f"зона {p['n']}",
                 "entity": entity, "service": ("number", "set_value", {"entity_id": entity, "value": target}),
-                "expected": float(target),
+                "expected": float(target), "before": p["soc_pct"], "reason": reason, "prior": attempts,
                 # A device that ignored a raise of under one step must not read back as written.
                 "step": min(step_pct, abs(target - p["soc_pct"])),
                 "ok": f"зона {p['n']} ({p['from'][:5]}) {p['soc_pct']:.0f}→{target}%",
@@ -2002,16 +2070,14 @@ def write_targets(
     return items, deferred
 
 
-def _held_by_rules(rules: WriteRules, zone: dict, target: float, step_pct: int) -> str | None:
+def _held_by_rules(rules: WriteRules, zone: dict, target: float, step_pct: int, entity: str) -> str | None:
     """Why the rules hold this zone change back: "deferred" (a later run
-    writes it), "skip" (too small, or the zone is not due yet), "gave up"
-    (the device refused it today); None when it goes out now."""
+    writes it), "skip" (too small, or the zone is not due yet); None when it
+    goes out now."""
     n, current = zone["n"], zone["soc_pct"]
-    if (n, float(target)) in rules.exhausted:
-        return "gave up"  # resending what the device refused only wears its memory
     if n in rules.urgent or (target > current and current < rules.reserve.get(n, 0)):
         return None
-    period, value = rules.written.get(n, (None, None))
+    period, value = rules.written.get(entity, rules.written.get(n, (None, None)))
     # Already written for this period: only a large change follows, and a
     # lagging inverter (another value than written) is aligned like any zone.
     again = period is not None and period == rules.period.get(n) and abs(value - current) < 0.5
@@ -2059,23 +2125,28 @@ def write_rules(
     written = {}
     for key, entry in (state.get("zones") or {}).items():
         try:
-            written[int(key)] = (str(entry["period"]), float(entry["value"]))
+            written[int(key) if key.isdigit() else key] = (str(entry["period"]), float(entry["value"]))
         except (KeyError, TypeError, ValueError):
             continue
     today = now.astimezone(tz).date().isoformat()
     retries = state.get("retries") or {}
     exhausted = set()
+    failures = {}
     if retries.get("day") == today:
         for key, count in (retries.get("counts") or {}).items():
             what, _, value = key.rpartition("|")
-            if count >= RETRY_LIMIT:
+            if "." in what:
+                failures[key] = count
+            elif count >= RETRY_LIMIT:
                 exhausted.add((what, value) if what.startswith("flag") else (int(what), float(value)))
     return WriteRules(
-        frozenset(due), period, written, dict(reserve), frozenset(urgent), frozenset(exhausted), scheduled
+        frozenset(due), period, written, dict(reserve), frozenset(urgent), frozenset(exhausted), scheduled, failures
     )
 
 
 def _write_key(item: dict) -> str:
+    if item.get("entity"):
+        return f"{item['entity']}|{item['expected']}"
     if item["label"].startswith("зона "):
         return f"{item['n']}|{float(item['expected'])}"
     return f"flag {item['n']}|{item['expected']}"
@@ -2090,20 +2161,85 @@ def record_writes(
     zones = dict(state.get("zones") or {})
     retries = state.get("retries") or {}
     counts = dict(retries.get("counts") or {}) if retries.get("day") == today else {}
-    sent = [item for item in items if item.get("sent")]
-    for item in sent:
+    journal = list(state.get("journal", []))
+    total = 0
+    for item in items:
+        attempts = item.get("attempts", int(bool(item.get("sent"))))
+        if not attempts:
+            continue
+        # A call Home Assistant did not take (a restart) goes into the journal,
+        # but neither wears the inverter nor uses up the day's limit.
+        sent = attempts if item.get("sent") else 0
+        total += sent
         key = _write_key(item)
-        if item in confirmed:
-            counts.pop(key, None)
-            if item["label"].startswith("зона "):
-                zones[str(item["n"])] = {"period": rules.period.get(item["n"]), "value": float(item["expected"])}
-        else:
-            counts[key] = counts.get(key, 0) + 1
+        ok = item in confirmed
+        if ok and item["label"].startswith("зона "):
+            zones[item.get("entity", str(item["n"]))] = {
+                "period": rules.period.get(item["n"]), "value": float(item["expected"])
+            }
+        if sent and not ok:
+            counts[key] = counts.get(key, 0) + sent
+        if not item.get("entity"):
+            continue
+        for previous in reversed(journal):
+            if previous["entity"] == item["entity"]:
+                if previous["status"] == "pending":
+                    previous["status"] = "superseded"
+                break
+        journal.append({
+            "time": item.get("sent_at", now.isoformat()), "inverter": item["inverter"],
+            "entity": item["entity"], "n": item["n"], "before": item["before"],
+            "expected": item["expected"], "reason": item["reason"], "reason_en": item.get("reason_en"),
+            "attempts": attempts, "step": item.get("step", 1),
+            "status": "pending" if ok else "failed",
+        })
     days = dict(state.get("days") or {})
-    if sent:
-        days[today] = int(days.get(today, 0)) + len(sent)
+    if total:
+        days[today] = int(days.get(today, 0)) + total
     days = {day: days[day] for day in sorted(days)[-14:]}
-    return {"zones": zones, "retries": {"day": today, "counts": counts}, "days": days}
+    return {"zones": zones, "retries": {"day": today, "counts": counts}, "days": days,
+            "journal": sorted(journal, key=lambda row: row["time"])[-300:]}
+
+
+def recheck_writes(now: datetime, tz) -> None:
+    """Compare every confirmed command with what the entity shows once the
+    integration has read the inverter again. Sends nothing and never raises."""
+    state = _write_state()
+    changed = False
+    for row in state.get("journal", []):
+        if row["status"] != "pending":
+            continue
+        sent = datetime.fromisoformat(row["time"])
+        if now - sent < RECHECK_AFTER:
+            continue
+        try:
+            observed = ha_get(f"/api/states/{row['entity']}", timeout=5)
+            actual = observed["state"]
+            if actual in ("unknown", "unavailable", "", None):
+                continue
+            reported = observed.get("last_reported")
+            if reported and datetime.fromisoformat(reported) < sent + RECHECK_AFTER:
+                continue  # still the echo of the command
+        except (urllib.error.HTTPError, ValueError, KeyError, TypeError):
+            continue
+        except (OSError, http.client.HTTPException):
+            break  # Home Assistant is unreachable: the next tick asks again
+        same = _matches(actual, row["expected"], row["step"])
+        row.update(status="verified" if same else "changed", observed=actual, checked=now.isoformat())
+        changed = True
+        retries = state["retries"]
+        if retries["day"] == sent.astimezone(tz).date().isoformat():
+            key = _write_key(row)
+            counts = retries["counts"]
+            if same:
+                counts.pop(key, None)
+            else:
+                counts[key] = counts.get(key, 0) + row["attempts"]
+    if changed:
+        try:
+            data_store.write_json(DATA / INVERTER_WRITES, state)
+        except OSError:
+            pass  # the rows stay pending and are rechecked
 
 
 def write_counts(state: dict, now: datetime, tz) -> dict:
@@ -2158,6 +2294,7 @@ def execute_writes(
         if "error" in item:
             errors.append(item["prefix"] + item["error"])
             continue
+        item.update(attempts=1, sent_at=datetime.now(UTC).isoformat())
         try:
             ha_service(*item["service"])
         except Exception:
@@ -2171,6 +2308,9 @@ def execute_writes(
             break
         if attempt:
             for item in pending:
+                if item.get("prior", 0) + item["attempts"] >= RETRY_LIMIT:
+                    continue
+                item["attempts"] += 1
                 try:
                     ha_service(*item["service"])
                 except Exception:
@@ -3815,6 +3955,9 @@ class Forecast:
     pv_spread: np.ndarray
     pv_nowcast: dict | None
     pv_p50_before_snow: list[float]
+    comparison: dict | None
+    candidates: dict
+    horizons: dict
     pv_p50_before_nowcast: list[float]
     pv_day: dict | None
     pv_day2: dict | None
@@ -3881,6 +4024,7 @@ class Writes:
     applied_flags: list[tuple[int, str]]
     apply_errors: list[str]
     deferred: int
+    held_zones: list[int]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -3922,6 +4066,40 @@ class RunFacts:
     inverter: InverterView
     bms: BmsCalibration
     writes: Writes
+
+
+def _compare_weather(site, opts, starts, bundle, auto, log, audit, issue, tz):
+    """Pass all fresh weather inputs through the same site PV predictor."""
+    alternatives = [m for m in weather_models.MODEL_IDS if m != "auto"]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        requests = {
+            m: pool.submit(archive_weather, dict(site, open_meteo_model=m, comparison=True))
+            for m in alternatives
+        }
+    bands = {"auto": np.asarray(auto, dtype=float)}
+    for model, request in requests.items():
+        weather, _, stale = request.result()
+        if stale:
+            raise ValueError(f"{model}: stale")
+        if bundle is None:
+            if "cloud_cover" not in weather:
+                raise ValueError(f"{model}: no cloud cover")
+            band = np.asarray(_fallback_pv_forecast(starts, opts, weather))
+        else:
+            frame = pv_weather_frame(bundle.geometry, weather, starts)
+            if frame["poa_forecast_kw"].isna().any():
+                raise ValueError(f"{model}: incomplete radiation")
+            prediction = bundle.predict(frame)
+            band = prediction[["pv_p10_kw", "pv_p50_kw", "pv_p90_kw"]].to_numpy(dtype=float).T
+        bands[model] = band
+    if any(b.shape != (3, len(starts)) or not np.isfinite(b).all() for b in bands.values()):
+        raise ValueError("invalid weather prediction")
+    sites = [site["latitude"], site["longitude"], bool(bundle is not None), pv_arrays_report(opts)]
+    prior = [e for e in log if e.get("weather_site") == sites]
+    comparison = review.weather_weights(prior, audit, issue, tz)
+    candidates = {"weather_site": sites, "weather_p50": {m: b[1].round(4).tolist() for m, b in bands.items()}}
+    mixed = sum(bands[m] * w for m, w in comparison["weights"].items())
+    return comparison, candidates, mixed.tolist()
 
 
 def _forecast(
@@ -4025,6 +4203,23 @@ def _forecast(
     raw_load = tuple(
         load_prediction[f"load_{q}_kw"].to_numpy(dtype=float).tolist() for q in ("p10", "p50", "p90")
     )
+    log = learning.read_forecast_log(DATA / "forecast_log.jsonl")
+    comparison, candidates = None, {}
+    if model == "auto":
+        comparison = {"status": "unavailable", "weights": {"auto": 1}}
+        if weather is not None and not weather_stale:
+            try:
+                comparison, candidates, mixed = _compare_weather(
+                    site, opts, starts_plan, pv_bundle, (pv_p10, pv_p50, pv_p90), log, audit, issue, tz
+                )
+                pv_p10, pv_p50, pv_p90 = mixed
+            except Exception as exc:
+                print(f"Weather comparison skipped: {exc}", flush=True)
+    try:
+        horizons = review.horizons(log, audit, issue, tz)
+    except (TypeError, KeyError, ValueError) as exc:
+        print(f"Forecast metrics skipped: {exc}", flush=True)
+        horizons = {}
     raw_pv = (list(pv_p10), list(pv_p50), list(pv_p90))
     calibrations: dict = {}
     drift: dict = {}
@@ -4229,6 +4424,9 @@ def _forecast(
         pv_spread=pv_spread,
         pv_nowcast=pv_nowcast,
         pv_p50_before_snow=pv_p50_before_snow,
+        comparison=comparison,
+        candidates=candidates,
+        horizons=horizons,
         pv_p50_before_nowcast=pv_p50_before_nowcast,
         pv_day=pv_day,
         pv_day2=pv_day2,
@@ -4408,7 +4606,7 @@ def _outage_reserve(
     )
 
 
-def _log_forecast(issue: datetime, starts_plan, forecast: Forecast, reserve: OutageReserve) -> None:
+def _log_forecast(issue: datetime, starts_plan, forecast: Forecast, reserve: OutageReserve, night_start=None) -> None:
     """Append this run's raw forecasts and what the plan used to the forecast
     log (self-correction, the tuner and the day-ahead sensors read it)."""
     try:
@@ -4424,6 +4622,8 @@ def _log_forecast(issue: datetime, starts_plan, forecast: Forecast, reserve: Out
                 reserve.reserve_by_hour,
                 versions=forecast.model_versions,
                 extras={
+                    **forecast.candidates,
+                    "night_start_utc": night_start,
                     "outage_regime": bool(reserve.regime["active"]),
                     "load_fallback_reason": forecast.load_fallback_reason,
                     "critical_kw": round(float(reserve.plan.critical_load_kw), 4),
@@ -4698,6 +4898,7 @@ def _apply(
     applied_flags: list[tuple[int, str]] = []  # confirmed grid-charge writes, for the summary
     apply_errors: list[str] = []
     deferred = 0
+    held_zones = []
     # The optimizer is on but gave no usable plan (an error, an infeasible or
     # a relaxed solve): the stand-in targets may raise a zone, never lower it:
     # one failed solve must not wipe the night charge target.
@@ -4764,6 +4965,12 @@ def _apply(
         )
         # floor_input_entity is read only (the inverter's current SOC floor,
         # shown next to the recommendation); the add-on never writes it.
+        attempted = {item.get("entity") for item in items}
+        held_zones = [
+            p["n"] for p in inverter.programs
+            if p["n"] in zone_pct and zone_pct[p["n"]] != p["soc_pct"]
+            and ent["tou_soc"][p["n"] - 1] not in attempted
+        ]
         confirmed, errors = execute_writes(items, caps.soc_step_pct, retry=independent)
         apply_errors += errors
         try:
@@ -4771,7 +4978,7 @@ def _apply(
                 DATA / INVERTER_WRITES, record_writes(state, items, confirmed, rules, write_now, tz)
             )
         except OSError:
-            pass  # the limits fall back to "nothing written yet"; the plan stands
+            apply_errors.append("Не удалось сохранить журнал команд инвертора")
         for item in confirmed:
             applied.append(item["prefix"] + item["ok"])
             # The summary is for the whole set: one entry per zone.
@@ -4786,6 +4993,7 @@ def _apply(
         applied_flags=applied_flags,
         apply_errors=apply_errors,
         deferred=deferred,
+        held_zones=held_zones,
     )
 
 
@@ -5174,6 +5382,8 @@ def _build_report(facts: RunFacts, lines: list[str], summary: list[str]) -> dict
             "grid_transitions_recorded": facts.new_transitions,
             "weather_archive": forecast.weather_name,
             "weather_model": forecast.model,
+            **({"weather_comparison": forecast.comparison} if forecast.comparison else {}),
+            "forecast_horizons": forecast.horizons,
             "weather_stale": forecast.weather_stale,
             "models_learning": forecast.models_learning,
             "load_method": forecast.load_method,
@@ -5286,6 +5496,7 @@ def _build_report(facts: RunFacts, lines: list[str], summary: list[str]) -> dict
             "off_grid_since_utc": reserve.off_grid.start.isoformat() if reserve.off_grid else None,
             "writes_paused": "grid_down" if facts.apply_mode and reserve.grid_down else None,
             "optimizer": facts.optimizer_plan,
+            **({"held_zones": writes.held_zones} if writes.held_zones else {}),
             "applied": writes.applied,
             "apply_errors": writes.apply_errors,
         },
@@ -5307,6 +5518,17 @@ def _build_report(facts: RunFacts, lines: list[str], summary: list[str]) -> dict
         "notification": "\n".join(lines),
         "summary": "\n".join(summary),
     }
+    if facts.optimizer_plan and not facts.optimizer_plan.get("floor_relaxed"):
+        keys = ("time_zone", "min_soc_pct", "max_soc_pct", "charge_efficiency", "discharge_efficiency",
+                "max_charge_kw", "max_discharge_kw", "tariff_enabled", "tariff_cheap_windows",
+                "tariff_normal_price", "tariff_cheap_price")
+        report["replay"] = {
+            "options": {**{k: facts.opts[k] for k in keys},
+                        "capacity_kwh": float(facts.opts["capacity_kwh"]) * reserve.soh},
+            "floors": bms.floors_plan,
+            "pv_day2": forecast.pv_p50[HORIZON_HOURS:],
+            "load_day2": forecast.load_prediction["load_p50_kw"].iloc[HORIZON_HOURS:].tolist(),
+        }
     return report
 
 
@@ -5397,6 +5619,7 @@ def run(
     }
     tz = ZoneInfo(site["time_zone"])
 
+    recheck_writes(datetime.now(UTC), tz)
     audit, appended = update_audit(
         dict(site, max_charge_kw=opts.get("max_charge_kw")),
         ent,
@@ -5418,10 +5641,14 @@ def run(
         opts, site, tz, audit, issue, starts_plan, learned_hardware, caps, forecast,
         _entity_state(ent["grid_binary"]),
     )
-    _log_forecast(issue, starts_plan, forecast, reserve)
     inverter = _inverter_view(opts, ent, audit, issue, starts, tz, caps, reserve)
     bms = _bms_calibration(opts, audit, issue, starts, tz, reserve, inverter)
     optimizer_plan, optimizer_error = _optimize(opts, starts_plan, forecast, reserve, inverter, bms)
+    night_start = None
+    if optimizer_plan and optimizer_plan.get("tariff_enabled") and not optimizer_plan.get("floor_relaxed"):
+        runs = optimize.cheap_runs(starts_plan, tz, optimize._cheap_windows(opts))
+        night_start = next((starts_plan[i].isoformat() for i, _ in runs if 0 < i < 24), None)
+    _log_forecast(issue, starts_plan, forecast, reserve, night_start)
     flexible, autonomy_hours, outage_now = _outlook(
         opts, starts, tz, forecast, reserve, inverter, optimizer_plan
     )

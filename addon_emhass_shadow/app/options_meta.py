@@ -150,8 +150,8 @@ OPTION_META = {
     "open_meteo_model": {
         "type": "select", "choices": ["auto", "ecmwf", "icon", "gfs"],
         "label": "Погодная модель Open-Meteo", "label_en": "Open-Meteo weather model",
-        "hint": "Auto — подбор Open-Meteo; ECMWF — IFS HRES; ICON и GFS — Seamless. При смене модели прогнозы и обучение хранятся отдельно. Первый расчёт может занять дольше из-за обучения.",
-        "hint_en": "Auto uses Open-Meteo selection; ECMWF uses IFS HRES; ICON and GFS use Seamless. Each selection has separate forecasts and training. The first run may take longer to train.",
+        "hint": "Auto — прогноз Open-Meteo; рядом считаются ECMWF, ICON и GFS, и они подмешиваются в план, только когда смесь на измеренных часах точнее. ECMWF — IFS HRES; ICON и GFS — Seamless. При смене модели прогнозы и обучение хранятся отдельно. Первый расчёт может занять дольше из-за обучения.",
+        "hint_en": "Auto uses the Open-Meteo forecast; ECMWF, ICON and GFS are computed next to it and blended into the plan only once the blend is more accurate on measured hours. ECMWF uses IFS HRES; ICON and GFS use Seamless. Each selection has separate forecasts and training. The first run may take longer to train.",
     },
     "solcast_api_key": {
         "type": "secret",

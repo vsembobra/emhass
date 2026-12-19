@@ -363,3 +363,34 @@ test('hours without the grid count only observed hours; an unrecorded one makes 
   day.hours[2].observed = false;
   assert.equal(todayGridDown(day), null);
 });
+test('an unsent change is held even when large enough for an arrow', () => {
+  const r = planned();
+  r.advisory.held_zones = [2];
+  assert.equal(plan(r).zones[1].change, 'held');
+  assert.equal(summary(r,status(),now).application, 'held');
+});
+
+test('journal shows attempts per entity and warns about repeated reversions', () => {
+  const {journalSummary} = require('../addon_emhass_shadow/app/panel_state.js');
+  const row = {entity:'number.test',attempts:1,time:new Date(now-60000).toISOString(),status:'changed'};
+  const result = journalSummary([row, {...row, attempts:2}, {...row,entity:'number.other'}],now);
+  assert.equal(result.top,'number.test');
+  assert.equal(result.count,3);
+  assert.deepEqual(result.conflicts,['number.test']);
+  assert.deepEqual(journalSummary([row,row],now+86400e3).conflicts,[]);
+});
+
+test('a value another automation put back after the check counts as a reversion', () => {
+  const {journalSummary} = require('../addon_emhass_shadow/app/panel_state.js');
+  const at = m => new Date(now - m*60000).toISOString();
+  const sent = (m, before, expected, extra) => ({entity:'number.z1',attempts:1,status:'verified',step:5,time:at(m),before,expected,...extra});
+  // Every command held at the recheck, yet the next one found 30 % again.
+  const fight = [sent(360,30,50), sent(240,30,50), sent(120,30,50)];
+  assert.deepEqual(journalSummary(fight,now).conflicts,['number.z1']);
+  // The plan moving its own target is not a conflict.
+  assert.deepEqual(journalSummary([sent(360,30,50), sent(240,50,30), sent(120,30,50)],now).conflicts,[]);
+  // Nor is a command the inverter never took, sent again.
+  assert.deepEqual(journalSummary(fight.map(r => ({...r,status:'failed'})),now).conflicts,[]);
+  // A reversion the recheck saw is counted once, not again by the next command.
+  assert.deepEqual(journalSummary([sent(240,30,50,{status:'changed'}), sent(120,30,50)],now).conflicts,[]);
+});

@@ -24,7 +24,7 @@
       else if (a.writes_paused === 'grid_down') application = 'paused';
       else if (Array.isArray(a.applied)) {
         // Held back (a stand-in plan lowers nothing) is not "nothing to change".
-        application = a.applied.length ? 'verified' : deferredCount > 0 ? 'deferred' : 'unchanged';
+        application = a.applied.length ? 'verified' : deferredCount > 0 ? 'deferred' : a.held_zones?.length ? 'held' : 'unchanged';
       }
     }
     const criticalKw = number(reserve.critical_load_kw);
@@ -139,8 +139,8 @@
       const flag = flags[p.n] || null;
       return {
         n: p.n, from: String(p.from || '').slice(0, 5), current, target,
-        // A raise is written however small; a lowering needs a whole 5 % step.
-        change: delta == null ? 'unknown' : delta > 0 ? 'raise' : delta <= -5 ? 'lower' : 'same',
+        // New reports carry the actual write decision. Older reports only have targets.
+        change: delta == null ? 'unknown' : a.held_zones?.includes(p.n) ? 'held' : delta > 0 ? 'raise' : delta <= -5 ? 'lower' : 'same',
         gridCharge: flag ? flag.desired === true : null,
         reason: flag ? flag.reason || null : null, reasonEn: flag ? flag.reason_en || null : null,
       };
@@ -302,7 +302,25 @@
       updated_kw: fixed && running && !h.past && h.forecast ? number(h.forecast.p50) : null,
     }))});
   }
-  const api = {summary, plan, chartForecast, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily};
+  // rows: oldest first. A reversion is a command whose value did not last: the
+  // recheck found another one, or the next command started from another one.
+  function journalSummary(rows, now = Date.now()) {
+    const attempts = new Map(), changed = new Map(), last = new Map();
+    const same = (a, b, step) => typeof b === 'number' ? Math.abs(Number(a) - b) < (step || 1)/2 : a === b;
+    for (const row of rows) {
+      const age = now - Date.parse(row.time);
+      if (!(age >= 0 && age < 86400000)) continue;
+      attempts.set(row.entity, (attempts.get(row.entity) || 0) + row.attempts);
+      const previous = last.get(row.entity);
+      const undone = previous?.status === 'verified' && !same(row.before, previous.expected, previous.step);
+      const times = (row.status === 'changed') + undone;
+      if (times) changed.set(row.entity, (changed.get(row.entity) || 0) + times);
+      last.set(row.entity, row);
+    }
+    const [top, count] = [...attempts].sort((a,b) => b[1]-a[1])[0] || [];
+    return {top, count, conflicts:[...changed].filter(([,n]) => n >= 2).map(([id]) => id)};
+  }
+  const api = {journalSummary, summary, plan, chartForecast, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

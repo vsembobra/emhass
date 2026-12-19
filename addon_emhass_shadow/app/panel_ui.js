@@ -4,6 +4,24 @@ const MASTER_NAMES_EN = {'Инвертор 1': 'Inverter 1', 'Поле 1': 'Arra
 const dispName = name => (LANG === 'en' && MASTER_NAMES_EN[name]) || name;
 const PANEL_I18N = {
   ru: {
+    journal_title:'Журнал команд инвертора', journal_time:'Время', journal_parameter:'Параметр',
+    journal_change:'Было → цель', journal_result:'Проверка через 6 минут', journal_none:'Команд пока нет',
+    journal_top:'Чаще всего за 24 часа меняли {id} · попыток {n}', journal_soc:'Цель SOC', journal_flag:'Заряд из сети',
+    reason_bms:'Калибровка BMS', reason_charging:'Перед зарядом из сети', reason_plan:'План батареи', reason_reserve:'Резерв на отключение',
+    check_pending:'Ждём повторной проверки', check_failed:'Не подтверждено', check_verified:'Совпало при повторном чтении',
+    check_changed:'Значение изменилось', check_superseded:'Заменено новой командой',
+    conflict:'Значение повторно изменилось после команды. Проверьте другие автоматизации для {id}.',
+    application_held:'Часть целей отложена по правилам записи', zone_held:'{v}% · пока не записано',
+    saved_title:'Экономия на импорте за 24 часа', saved_note:'Оценка в единицах тарифа по сравнению с домом без батареи. Только полные интервалы с сетью. Пересчёт использует измеренные солнце и нагрузку. Остаток включает изменения плана и работу инвертора. Изменение заряда батареи за это время в деньги не переведено.',
+    saved_empty:'Пока нет 24 часов с полными замерами и сетью.', saved_plan:'План', saved_actual:'По счётчику',
+    saved_impact:'Поправка прогноза', saved_rest:'Остаток', saved_from:'Начало', saved_replay:'Пересчёт', saved_soc:'Заряд батареи, п.п.',
+    weather_title:'Сравнение источников солнца', weather_on:'Смесь улучшила прогноз на проверке на {gain}%.',
+    weather_off:'Смесь пока не улучшила прогноз. Используется Auto.', weather_collecting:'Копим данные за 7 дней и 24 солнечных часа.',
+    weather_unavailable:'Недостаточно свежих данных. Сравнение пропущено.', weather_weight:'Вес', weather_model:'Модель',
+    weather_error:'Средняя ошибка, кВт', weather_samples:'Сравнимых часов {h} за {d} дн.',
+    horizons_title:'Средняя ошибка по часам', horizons_note:'Последние 14 дней · кВт и число измеренных часов',
+    band_next4:'Ближайшие 4 часа', band_today:'До полуночи', band_tomorrow:'Завтра', band_night:'Перед дешёвым тарифом',
+    band_label:'Прогноз', band_pv:'Солнце', band_load:'Дом',
     shadow_plan_title:'Теневой план батареи',
     tab_now:'Сейчас', tab_history:'История', tab_settings:'Настройки',
     overview_battery:'Батарея', autonomy_unknown:'Недостаточно данных для оценки',
@@ -20,7 +38,7 @@ const PANEL_I18N = {
     empty_now:'Первого плана ещё нет. Проверьте сенсоры в настройках и запустите расчёт.',
     grid_on:'Сеть есть', grid_off:'Сеть отключена', grid_unknown:'Состояние сети неизвестно',
     mode_unknown:'Режим загружается', report_time:'Расчёт: {v}', report_missing:'Расчёта ещё нет',
-    application_verified:'Последние записи подтверждены', application_unchanged:'По последнему расчёту изменений не требовалось', application_paused:'Сети нет — в инвертор не пишем',
+    application_verified:'Home Assistant принял команды', application_unchanged:'По последнему расчёту изменений не требовалось', application_paused:'Сети нет — в инвертор не пишем',
     application_error:'Есть неподтверждённые изменения', application_pending:'Ожидается расчёт в режиме управления',
     application_unknown:'Подтверждение применения недоступно', application_shadow:'План только для ознакомления',
     plan_stale:'План устарел — требуется пересчёт. Показан последний доступный снимок.',
@@ -44,7 +62,7 @@ const PANEL_I18N = {
     battery_spend:'Можно потратить ≈{v} кВт·ч', battery_floor_hint:'Нижний предел {f}% (оранжевая метка): ниже него батарея не разряжается, «можно потратить» считается до него.',
     battery_note:'«Без сети хватит» — если сеть пропадёт прямо сейчас: расчёт для важных приборов ({kw} кВт), без подзарядки от солнца.',
     solar_range_hint:'Пасмурно и ясно — границы прогноза: в 8 случаях из 10 выработка окажется между ними.', range_low:'пасмурно', range_mid:'ожидаем', range_high:'ясно',
-    application_deferred:'Изменений ждут записи: {n}', writes_count:'Записей в инвертор: сегодня {d}, за 7 дней {w}',
+    application_deferred:'Изменений ждут записи: {n}', writes_count:'Команд HA: сегодня {d}, за 7 дней {w}',
     q_outage:'Если отключат свет', q_solar:'Солнце на 24 часа', q_solar_today:'Солнце сегодня',
     when_today:'Сегодня, {d}', when_24h:'{a} → {b}', when_calc:'По расчёту {t}', when_night:'Ночь {a} → {b}',
     battery_today:'Сегодня, {d}: заряд от {min}% до {max}% (факт и план)',
@@ -105,6 +123,23 @@ const PANEL_I18N = {
     group_plan:'План и запись в инвертор', group_learning:'Обучение и точность', group_other:'Прочее',
   },
   en: {
+    journal_title:'Inverter commands', journal_time:'Time', journal_parameter:'Setting', journal_change:'Before → target',
+    journal_result:'Check after 6 minutes', journal_none:'No commands yet', journal_top:'Most frequent in 24 h · {id} · {n} attempts',
+    journal_soc:'SOC target', journal_flag:'Grid charge', reason_bms:'BMS calibration', reason_charging:'Before grid charging',
+    reason_plan:'Battery plan', reason_reserve:'Outage reserve', check_pending:'Awaiting recheck', check_failed:'Unconfirmed',
+    check_verified:'Matched on recheck', check_changed:'Value changed', check_superseded:'Replaced by a new command',
+    conflict:'Value changed repeatedly after commands. Check other automations for {id}.',
+    application_held:'Write rules held some changes', zone_held:'{v}% · not written yet',
+    saved_title:'24-hour import savings', saved_note:'Estimated in tariff units against the same home without a battery. Only complete windows with grid power. Replay uses measured solar and demand. The remainder includes replanning and inverter operation. The change in battery charge over the window is not priced.',
+    saved_empty:'Waiting for 24 complete hours with grid power.', saved_plan:'Plan', saved_actual:'Metered', saved_impact:'Forecast adjustment',
+    saved_rest:'Remainder', saved_from:'Start', saved_replay:'Replay', saved_soc:'Battery charge, pp',
+    weather_title:'Solar weather sources', weather_on:'The blend improved validation error by {gain}%.',
+    weather_off:'No proven gain from blending. Using Auto.', weather_collecting:'Collecting 7 days and 24 daylight hours.',
+    weather_unavailable:'Fresh data unavailable. Comparison skipped.', weather_weight:'Weight', weather_model:'Model',
+    weather_error:'Mean error, kW', weather_samples:'{h} comparable hours over {d} days.',
+    horizons_title:'Mean hourly error', horizons_note:'Last 14 days · kW and measured hours',
+    band_next4:'Next 4 hours', band_today:'Until midnight', band_tomorrow:'Tomorrow', band_night:'Before cheap rate',
+    band_label:'Forecast', band_pv:'Solar', band_load:'Home',
     shadow_plan_title:'Battery shadow plan',
     tab_now:'Now', tab_history:'History', tab_settings:'Settings',
     overview_battery:'Battery', autonomy_unknown:'Not enough data to estimate',
@@ -121,7 +156,7 @@ const PANEL_I18N = {
     empty_now:'No plan yet. Check the sensors in Settings, then run a calculation.',
     grid_on:'Grid available', grid_off:'Grid outage', grid_unknown:'Grid state unknown',
     mode_unknown:'Loading mode', report_time:'Calculated: {v}', report_missing:'No calculation yet',
-    application_verified:'Last writes confirmed', application_unchanged:'No changes needed in the last calculation', application_paused:'No grid — nothing is written to the inverter',
+    application_verified:'Home Assistant accepted commands', application_unchanged:'No changes needed in the last calculation', application_paused:'No grid — nothing is written to the inverter',
     application_error:'Some changes are unconfirmed', application_pending:'Waiting for a calculation in control mode',
     application_unknown:'Application confirmation unavailable', application_shadow:'Advisory plan only',
     plan_stale:'Plan is overdue for recalculation. Showing the last available snapshot.',
@@ -145,7 +180,7 @@ const PANEL_I18N = {
     battery_spend:'≈{v} kWh can be used', battery_floor_hint:'Lower limit {f}% (the orange mark): the battery is not discharged below it; the usable energy is counted down to it.',
     battery_note:'"Lasts without the grid": if the grid goes down right now, counted for the essential appliances ({kw} kW) without any solar top-up.',
     solar_range_hint:'Overcast and clear are the bounds of the forecast: in 8 cases out of 10 the production falls between them.', range_low:'overcast', range_mid:'expected', range_high:'clear',
-    application_deferred:'Changes waiting to be written: {n}', writes_count:'Inverter writes: today {d}, last 7 days {w}',
+    application_deferred:'Changes waiting to be written: {n}', writes_count:'HA commands: today {d}, last 7 days {w}',
     q_outage:'If the grid goes down', q_solar:'Solar, next 24 hours', q_solar_today:'Solar today',
     when_today:'Today, {d}', when_24h:'{a} → {b}', when_calc:'As of the calculation at {t}', when_night:'Night {a} → {b}',
     battery_today:'Today, {d}: charge from {min}% to {max}% (measured and planned)',
@@ -264,6 +299,8 @@ function renderOverview() {
   }
   document.getElementById('health').innerHTML = items.join('');
   const alerts = [];
+  for (const id of PanelState.journalSummary(lastStatus.write_journal || []).conflicts)
+    alerts.push(t('conflict',{id}));
   if (!panelOnline) alerts.push(t('connection_lost'));
   if (panelError) alerts.push(t('panel_error',{v:panelError}));
   if (setupError) alerts.push(t('settings_load_error'));
@@ -444,6 +481,7 @@ function renderPlan(s) {
   else if (s.hasWriteErrors) applied = t('head_errors',{v:a.apply_errors.join('; ')});
   else if (s.application === 'paused') applied = t('head_paused');
   else if (Array.isArray(a.applied) && a.applied.length) applied = t('head_written',{v:a.applied.join(', ')});
+  else if (s.application === 'held') applied = t('application_held');
   else applied = s.deferredCount > 0 ? '' : t('head_unchanged');
   if (s.deferredCount > 0 && r.apply_mode === true) {
     applied += (applied ? ' ' : '') + t('head_deferred_plain',{n:s.deferredCount});
@@ -459,6 +497,7 @@ function renderPlan(s) {
   document.getElementById('zones').innerHTML = p.zones.map(z => {
     const now = z.current == null ? '—' : Math.round(z.current)+'%';
     const planCell = z.target == null ? t('zone_unknown')
+      : z.change === 'held' ? esc(t('zone_held',{v:z.target}))
       : z.change === 'raise' ? `<span class='zone-up'>↑ ${z.target}%</span>`
       : z.change === 'lower' ? `<span class='zone-down'>↓ ${z.target}%</span>`
       : esc(t('zone_same',{v:z.target}));
@@ -686,4 +725,47 @@ function initPanelNavigation() {
     event.preventDefault(); event.returnValue='';
   });
   renderOverview();
+}
+
+// Every cell is plain text, including entity names and states supplied by HA.
+function renderReview(data, days, journal) {
+  const row = cells => '<tr>' + cells.map(v => '<td>' + esc(String(v)) + '</td>').join('') + '</tr>';
+  const table = (headers, rows) => '<table><thead><tr>' +
+    headers.map(k => '<th>' + esc(t(k)) + '</th>').join('') +
+    '</tr></thead><tbody>' + rows.map(row).join('') + '</tbody></table>';
+  const title = key => '<h3>' + esc(t(key)) + '</h3>';
+  const note = text => '<p class="sub">' + esc(text) + '</p>';
+  const info = PanelState.journalSummary(journal);
+  document.getElementById('journal-info').textContent = info.top
+    ? t('journal_top',{id:info.top,n:info.count}) : journal.length ? '' : t('journal_none');
+  document.getElementById('journal-rows').innerHTML = journal.slice().reverse().map(item => {
+    const soc = typeof item.expected === 'number';
+    const format = v => String(v) + (soc ? '%' : '');
+    const reason = soc ? t('reason_' + item.reason) : pick(item,'reason');
+    const label = [dispName(item.inverter), t('zone_n',{n:item.n}), t(soc?'journal_soc':'journal_flag')].join(' · ');
+    const change = format(item.before) + ' → ' + format(item.expected) + (item.attempts > 1 ? ' ×' + item.attempts : '');
+    const result = t('check_' + item.status) + (item.status === 'changed' ? ' · ' + format(item.observed) : '');
+    return row([reportTime(item.time), label, change, reason, result]);
+  }).join('');
+
+  const savings = days.filter(d => d.savings).reverse();
+  document.getElementById('savings').innerHTML = savings.length
+    ? table(['saved_from','saved_plan','saved_replay','saved_actual','saved_impact','saved_rest','saved_soc'],
+      savings.map(d => [reportTime(d.issue_utc), ...['planned','hindsight','actual','forecast_delta','execution_delta','soc_change_pct']
+        .map(k => displayNumber(d.savings[k],2))])) : note(t('saved_empty'));
+
+  const w = data.weather_comparison, weather = document.getElementById('weather-comparison');
+  weather.hidden = !w;
+  if (w) {
+    weather.innerHTML = title('weather_title') + note(t('weather_' + w.status,{gain:displayNumber(100*w.gain)}))
+      + (w.hours == null ? '' : note(t('weather_samples',{h:w.hours,d:w.days})))
+      + table(['weather_model','weather_error','weather_weight'], ['auto','ecmwf','icon','gfs'].map(m =>
+          [m.toUpperCase(), displayNumber(w.mae_kw?.[m],3), displayNumber(100*(w.weights[m] || 0))+'%']));
+  }
+  const score = v => v ? displayNumber(v.mae_kw,3) + ' (' + v.hours + ')' : '—';
+  document.getElementById('horizons').innerHTML = title('horizons_title') + note(t('horizons_note'))
+    + table(['band_label','band_pv','band_load'], ['next4','today','tomorrow','night'].map(k => {
+      const group = data.forecast_horizons?.[k];
+      return [t('band_' + k), score(group?.pv), score(group?.load)];
+    }));
 }

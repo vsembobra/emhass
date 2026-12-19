@@ -39,11 +39,19 @@ its advice makes sense, the “Apply plan to inverter” switch enables control.
 ## How a planning run works
 
 In the dashboard settings → “Weather and forecasts”, you can choose the **Open-Meteo
-weather model** (`open_meteo_model`): `auto` (Open-Meteo selection, the default),
+weather model** (`open_meteo_model`): `auto` (model comparison, the default),
 `ecmwf` (IFS HRES), `icon` (ICON Seamless), or `gfs` (GFS Seamless).
 The selection takes effect on the next run with the same LightGBM algorithm.
 The live forecast and the historical forecasts used for training use the same
 weather model. No other weather services or API keys are needed for this setting.
+
+With `auto`, each run also computes the solar forecast from ECMWF, ICON and GFS
+and logs all four. The plan uses Open-Meteo's own selection until a blend proves
+itself on measured hours: at least 7 days and 24 daylight hours of the last 14
+days, weights fitted on the earlier half, and at least 2 % less error on the
+later half, better on most of its days. If any of the sources is missing or
+stale, the run uses Open-Meteo's own selection. The History tab shows each
+source's error and weight.
 
 **Solcast (optional).** With a Solcast API key (`solcast_api_key`, the
 free Hobbyist plan is enough) and one or more rooftop site IDs
@@ -109,7 +117,16 @@ scheduled run, to spare its memory:
 - a run that an event started (the grid went down or came back, SOC left the
   plan, an outage in progress) writes only the outage reserve; the rest waits
   for the scheduled replan. The daily run and "Replan now" are scheduled runs;
-- a value the inverter did not take is sent at most twice a day.
+- a value the inverter did not take is sent at most twice a day, also when
+  the zone is lowered for a grid-charge flag; the flag then stays off. A call
+  that Home Assistant itself did not take (a restart) does not count.
+
+Every command is in **Inverter commands** on the Now tab: time, setting, old
+and new value, reason. Home Assistant shows a written value at once, before the
+inverter is read again (ha-solarman reads these settings every 5 minutes), so
+each command is checked a second time after 6 minutes. A value that changed
+back counts as not taken. When one setting changes back twice within 24 hours,
+the panel warns that another automation may be writing it.
 
 Always written at once: a zone below the outage reserve, the BMS calibration
 charge, and a zone lowered because its grid-charge flag goes on (a stale higher
@@ -838,7 +855,10 @@ Select **Solar Reserve** in the Home Assistant sidebar.
   expandable **Plan details** section. The section starts with the full
   **Battery shadow plan** text, including recommendations and explanations.
 - **History**: daily data for 14 days (with **Solar plan**, the forecast
-  issued the evening before, next to **Solar actual**), forecast accuracy, self-learning,
+  issued the evening before, next to **Solar actual**), import savings over
+  24 hours (planned, recomputed with the measured sun and load, and by the
+  meter; only windows with the grid up all the time), the weather source
+  comparison, mean forecast errors by horizon, forecast accuracy, self-learning,
   recommendation history, and buttons for loading history, retraining, and
   downloading a diagnostics archive (it holds the site's coordinates; API keys are removed).
   Losses from solar curtailment are labelled as estimates.

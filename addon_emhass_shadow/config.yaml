@@ -9,7 +9,7 @@ description: >-
   хуже, определяет ёмкость батареи и ориентацию панелей. По умолчанию
   только советует; с «Применять план к инвертору» пишет цели в инвертор.
 
-version: "0.42.0"
+version: "0.43.0"
 slug: emhass_shadow
 init: false
 arch:
@@ -134,7 +134,7 @@ translations:
     configuration:
       open_meteo_model:
         name: Погодная модель Open-Meteo
-        description: Auto — автоматический подбор; ECMWF — IFS HRES; ICON и GFS — Seamless. История и обучение каждой модели хранятся отдельно.
+        description: Auto — прогноз Open-Meteo, к которому подмешиваются ECMWF, ICON и GFS, если на измеренных часах смесь точнее; ECMWF — IFS HRES; ICON и GFS — Seamless. История и обучение каждой модели хранятся отдельно.
       solcast_api_key:
         name: Ключ API Solcast (необязательно)
         description: Необязательно. Ключ с solcast.com (бесплатный тариф Hobbyist). Прогноз Solcast записывается рядом с нашим и смешивается с ним в плане, только когда смесь на измеренных часах точнее нашего прогноза; без ключа всё работает как раньше.
@@ -331,7 +331,7 @@ translations:
     configuration:
       open_meteo_model:
         name: Open-Meteo weather model
-        description: Auto uses automatic selection; ECMWF uses IFS HRES; ICON and GFS use Seamless. Each selection has separate history and training.
+        description: Auto uses the Open-Meteo forecast and blends in ECMWF, ICON and GFS once the blend is more accurate on measured hours; ECMWF uses IFS HRES; ICON and GFS use Seamless. Each selection has separate history and training.
       solcast_api_key:
         name: Solcast API key (optional)
         description: Optional. A key from solcast.com (free Hobbyist plan). The Solcast forecast is logged next to ours and blended into the plan only once the blend is more accurate than our forecast on measured hours; without a key everything works as before.

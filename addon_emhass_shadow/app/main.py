@@ -438,6 +438,9 @@ def scheduler() -> None:
                     break
                 opts = fresh
                 publish_current_hour()
+                with LOCK:
+                    if not STATE["running"]:
+                        pipeline.recheck_writes(datetime.now(UTC), tz)
                 if not STATE["running"]:
                     reason = _trigger_reason(opts)
                     if reason:
@@ -562,6 +565,8 @@ class Handler(BaseHTTPRequestHandler):
                 {
                     "days": days[-14:],
                     "avg7": {
+                        "load_total_error_kwh": avg("load", "total_error_kwh"),
+                        "pv_total_error_kwh": avg("pv", "total_error_kwh"),
                         "load_mae_kwh": avg("load", "mae_kwh"),
                         "load_coverage_pct": avg("load", "coverage_pct"),
                         "pv_mae_kwh": avg("pv", "mae_kwh"),
@@ -637,6 +642,7 @@ class Handler(BaseHTTPRequestHandler):
                     "grid_state": STATE.get("grid_state"),
                     "grid_observed_utc": STATE.get("grid_observed_utc"),
                     "apply_mode": bool(current_options.get("apply_mode", False)),
+                    "write_journal": pipeline._write_state().get("journal", []),
                     "replan_minutes": current_options.get("replan_minutes", 120),
                 },
             )
