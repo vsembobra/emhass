@@ -136,7 +136,8 @@ def test_live_pv_sums_inverters_and_none_if_one_missing(monkeypatch):
     opts = multi_options()
     readings = {"sensor.inverter_pv_power": 2000, "sensor.i2_pv": 1000, "sensor.inverter_battery": 55}
 
-    def fake_get(path, timeout=10):
+    def fake_get(path, timeout=10, *, fresh):
+        assert fresh
         entity = path.rsplit("/", 1)[-1]
         if entity not in readings:
             raise RuntimeError("unavailable")
