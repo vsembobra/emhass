@@ -151,7 +151,7 @@ def _live(opts: dict) -> tuple[float | None, float | None]:
         if not entity:
             return None
         try:
-            return round(float(pipeline.ha_get(f"/api/states/{entity}", timeout=10)["state"]) * scale, 3)
+            return round(float(pipeline.ha_get(f"/api/states/{entity}", timeout=10, fresh=True)["state"]) * scale, 3)
         except Exception:
             return None
 
@@ -246,6 +246,25 @@ def _min_day(entries: list[dict], today: pd.Timestamp, tz: ZoneInfo) -> int:
     return min(0, (first - today.date()).days + 1)
 
 
+def _with_recent_hours(audit, current, opts):
+    """Fill the display gap since the last run without touching the planner's audit."""
+    if audit.empty:
+        return audit
+    start = max(audit.index.max() + pd.Timedelta(hours=1), current - pd.Timedelta(hours=24))
+    if start >= current:
+        return audit
+    hours = pd.date_range(start, current, freq="h", inclusive="left").to_pydatetime().tolist()
+    try:
+        rows = pipeline._rows_for_hours(opts, pipeline.resolve_entities(opts), hours)
+    except (OSError, KeyError, TypeError, ValueError):
+        return audit  # Recorder may be offline. Never substitute a forecast for a measurement.
+    if not rows:
+        return audit
+    recent = pd.DataFrame(rows)
+    recent["start_utc"] = pd.to_datetime(recent["start_utc"], utc=True)
+    return pd.concat([audit, recent.set_index("start_utc")])
+
+
 def day_charts(
     report: dict | None, now: datetime | None = None, live: bool = True, day: int = 0
 ) -> dict:
@@ -263,6 +282,8 @@ def day_charts(
         audit = pipeline._read_audit()
     except (OSError, ValueError):
         audit = pd.DataFrame()
+    if live and day in (0, -1):
+        audit = _with_recent_hours(audit, current, opts)
     throttled = (
         (audit["pv_filter"] == "possible_curtailment") | pipeline.pv_sink_limited_mask(audit)
         if "pv_filter" in audit

@@ -394,7 +394,8 @@ function refreshPower() {
   powerStream = null;
   powerRequest?.abort();
   powerRequest = null;
-  if (document.hidden || document.getElementById('view-now').hidden || !lastReport) {
+  if (document.hidden || !lastReport || (document.getElementById('view-now').hidden &&
+      (document.getElementById('view-forecast').hidden || chartDay !== 0))) {
     renderPower({});
     return;
   }
@@ -454,6 +455,18 @@ function renderPower(power, live = false) {
     if (previousSoc !== power.soc) renderBatteryLevel();
     if ((previousPv !== power.solar || previousSoc !== power.soc) && !document.getElementById('view-now').hidden)
       renderEnergy(lastToday, power);
+  }
+
+  if (!document.getElementById('view-forecast').hidden && chartDay === 0 && displayedDay) {
+    const h = displayedDay.hours.find(x=>x.current);
+    const redrawSun = h && (h.live_kw !== power.solar || h.load_actual_kw !== power.home);
+    if (h && updateCurrentReadings(displayedDay,power)) {
+      if (redrawSun) renderSunStory(displayedDay);
+      const el = document.getElementById('daychart0');
+      const opt = dayOption(displayedDay, (Date.now()-Date.parse(h.start_utc))/3600000,
+        el.offsetWidth<520, !!el.closest('#chart-dialog'), el.clientHeight);
+      chartOf('daychart0').setOption({series:opt.series,animationDurationUpdate:0});
+    }
   }
 
   let available = 0;
@@ -886,6 +899,8 @@ function stepDay(delta) {
   const day = PanelState.clampDay(chartDay, delta, chartDayRange);
   if (day === chartDay) return;
   chartDay = day;
+  displayedDay = null;
+  refreshPower();
   loadDayChart();
 }
 function captureEdits(selector) {
@@ -1104,6 +1119,19 @@ const figure = (label,value,color='var(--text)') =>
 const chartFade = color => new echarts.graphic.LinearGradient(0,0,0,1,
   [{offset:0,color:color+'66'},{offset:1,color:color+'04'}]);
 
+let displayedDay;
+function updateCurrentReadings(day,power) {
+  const h = day.hours.find(x=>x.current);
+  if (!h || !power) return false;
+  let changed = false;
+  for (const [port,key] of [['solar','live_kw'],['home','load_actual_kw'],['grid','grid_actual_kw'],['soc','soc_pct']]) {
+    if (!(port in power)) continue;
+    const value = power[port];
+    if (value !== h[key]) { h[key]=value; changed=true; }
+  }
+  return changed;
+}
+
 function renderSunStory(day) {
   const hours = day.hours, past = chartDay < 0;
   const estimate = !past && PanelState.todaySun(day);
@@ -1134,8 +1162,12 @@ function renderSunStory(day) {
     lineStyle:{opacity:0},areaStyle:{color:'#ffca64',opacity:upper ? .12 : 0},
     data:forecasts.map(f=>f?.p10==null || f.p90==null ? null : upper ? f.p90-f.p10 : f.p10),
   });
-  const actual = hours.map(h=>h.past ? h.actual_kw : null);
+  const actual = hours.map(h=>h.current ? h.live_kw ?? null : h.past ? h.actual_kw : null);
   const forecast = curve('ser_forecast','#ffca64',predicted,true);
+  const observed = curve('ser_actual','#52d9aa',actual,false);
+  if (now >= 0 && actual[now] != null) {
+    observed.markPoint = {symbol:'circle',symbolSize:8,label:{show:false},data:[{coord:[now,actual[now]]}]};
+  }
   if (now >= 0) forecast.markLine = {silent:true,symbol:'none',lineStyle:{color:EC.ink,type:'dotted'},
     label:{show:false},data:[{xAxis:now}]};
   // Each category and its weather cell share the same width, including 23/25-hour days.
@@ -1152,7 +1184,7 @@ function renderSunStory(day) {
     xAxis:{...axisX(hours.map(h=>h.label+':00')),axisLabel:{show:false},
       axisTick:{show:true,alignWithLabel:true,interval:0,length:4,lineStyle:{color:EC.ink}}},
     yAxis:{...axisY(0,undefined,''),axisLabel:{show:false}},
-    series:[band(false),band(true),forecast,curve('ser_actual','#52d9aa',actual,false)],
+    series:[band(false),band(true),forecast,observed],
   },true);
 
   drawHourAxis(chart);
@@ -1162,7 +1194,8 @@ function renderSunStory(day) {
   block.innerHTML = (win ? '<b>'+clockAt(win.start)+'–'+clockAt(win.end)+'</b>'
     +'<span>'+copyFor('Сверх нагрузки дома','Above home demand')+' ≈ '+v(win.energy)+' '+unit+'</span>' : '')
     +'<small><span style="color:#ffca64">'+copyFor('Солнце','Solar')+'</span> · <span style="color:#73ceff">'+copyFor('Дом','Home')+'</span> · '+t('unit_kw')+'</small>';
-  const values = hours.map((h,i)=>[h.past ? actual[i] : predicted[i],h.past ? h.load_actual_kw : h.load_forecast_kw]);
+  const values = hours.map((h,i)=>h.current ? [h.live_kw,h.load_actual_kw] :
+    h.past ? [actual[i],h.load_actual_kw] : [predicted[i],h.load_forecast_kw]);
   const max = Math.max(.01,...values.flat().filter(Number.isFinite));
   const weatherAt = h=>h.weather ?? (h.current && Date.parse(h.start_utc) === Date.parse(lastReport?.issue_utc)
     ? lastReport?.weather_hour : null);

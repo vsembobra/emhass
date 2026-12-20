@@ -1402,7 +1402,8 @@ async function load() {
   lastToday = todayData && todayData.day === 0 && Array.isArray(todayData.days) ? todayOf(todayData) : null;
   try {
     renderOverview();
-    loadDayChart();
+    if (chartDay === 0 && todayData) renderDayCharts(todayData, ++dayRequest);
+    else loadDayChart();
     renderStatus(status);
     renderMetrics(metrics);
     renderReview(latest?.data || {}, metrics.days || [], status.write_journal || []);
@@ -2299,6 +2300,8 @@ function hourHint(h, next) {
   if (h.actual_kw != null)
     txt += " · " + t("hh_actual") + " " + (h.current ? t("hh_so_far", {v: fx(h.actual_kw, 2)}) + (h.live_kw != null ? t("hh_now", {v: kw(h.live_kw)}) : "") : kw(h.actual_kw)) +
       (h.throttled ? t("hh_throttled") : "");
+  if (h.current && h.actual_kw == null && h.live_kw != null) txt += " · " + t("energy_live") + " " + kw(h.live_kw);
+  if (h.load_actual_kw != null) txt += " · " + t("ser_load_actual") + " " + kw(h.load_actual_kw);
   if (h.grid_actual_kw != null) txt += " · " + t("hh_grid") + " " + kw(h.grid_actual_kw);
   if (h.grid_plan_kw != null) txt += " · " + t("hh_grid_plan") + " " + kw(h.grid_plan_kw);
   if (h.soc_pct != null) txt += " · " + t("hh_soc") + " " + Math.round(h.soc_pct) + "%";
@@ -2414,7 +2417,10 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
   const now = day.hours.findIndex(h => h.current);
   const f = day.hours.map((h, i) => h.day_forecast ? [i, h.day_forecast.p10, h.day_forecast.p90, h.day_forecast.p50] : null)
     .filter(Boolean);
-  const actual = day.hours.map((h, i) => h.actual_kw != null ? [i, 0, h.actual_kw, h.throttled ? 1 : 0, h.current ? 1 : 0] : null)
+  const actual = day.hours.map((h, i) => {
+    const value = h.current ? h.live_kw : h.actual_kw;
+    return value == null ? null : [i, 0, value, h.throttled ? 1 : 0, h.current ? 1 : 0];
+  })
     .filter(Boolean);
   const cheapBands = hourBands(day.hours, "cheap");
   const outageBands = hourBands(day.hours, "outage");
@@ -2442,7 +2448,8 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
     tooltip: Object.assign({trigger: "axis", axisPointer: {type: "shadow",
       shadowStyle: {color: "rgba(230,232,238,.05)"}}}, TOOLTIP, {
       formatter: params => {
-        const h = day.hours[labels.indexOf(params[0].axisValue)];
+        const first = params[0];
+        const h = day.hours[Array.isArray(first.value) ? first.value[0] : first.dataIndex];
         if (!h) return "";
         const next = String((parseInt(h.label, 10) + 1) % 24).padStart(2, "0");
         return esc(hourHint(h, next)).replace(/ · /g, "<br>");
@@ -2539,6 +2546,8 @@ function renderDayCharts(data, id) {
   const day = PanelState.chartForecast(todayOf(data));
   if (chartDay === 0) { lastToday = todayOf(data); renderOverview(); }  // one answer for the tile and the chart
   dayArrows();
+  displayedDay = day;
+  updateCurrentReadings(day, livePower);
   renderSunStory(day);
   const weekday = new Intl.DateTimeFormat(locale(), {weekday: "short", timeZone: "UTC"})
     .format(new Date(day.date_iso + "T00:00:00Z"));
@@ -2703,7 +2712,11 @@ load();
 loadSetup();
 loadAddonInfo();
 loadPrefs();
-setInterval(load, 60000);
+// Refresh just after each UTC minute, including the first minute of a new hour.
+setTimeout(function refreshPanel() {
+  load();
+  setTimeout(refreshPanel, 61000 - Date.now() % 60000);
+}, 61000 - Date.now() % 60000);
 </script>
 </body>
 </html>

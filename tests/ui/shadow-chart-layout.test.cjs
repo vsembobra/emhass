@@ -90,3 +90,24 @@ test('battery schedule groups contiguous changes from the initial reading', () =
   const runs=scope.batteryRuns([.8,.7,.6,.6,.75]);
   assert.deepEqual(Array.from(runs,r=>[r.start,r.end,r.kind]),[[0,2,-1],[2,3,0],[3,4,1]]);
 });
+
+test('live readings update only the current hour, leaving energy and forecasts intact', () => {
+  const scope = {};
+  vm.runInNewContext(ui.slice(ui.indexOf('function updateCurrentReadings('), ui.indexOf('function renderSunStory(')), scope);
+  const current = {current:true,actual_kw:.3,forecast:{p50:2}};
+  const day = {hours:[{past:true,actual_kw:1},current,{forecast:{p50:3}}]};
+  const power = {solar:1.2,home:.4,grid:0,soc:58};
+  assert.equal(scope.updateCurrentReadings(day,power),true);
+  assert.equal(scope.updateCurrentReadings(day,power),false);
+  assert.equal(current.actual_kw,.3);
+  assert.equal(current.live_kw,1.2);
+  assert.equal(current.load_actual_kw,.4);
+  assert.equal(current.grid_actual_kw,0);
+  assert.equal(current.soc_pct,58);
+  assert.equal(current.forecast.p50,2);
+  assert.equal(day.hours[0].live_kw,undefined);
+  assert.equal(day.hours[2].live_kw,undefined);
+  const option=context.dayOption(day,0.5,false);
+  const actual=option.series.find(s=>s.name==='ser_actual');
+  assert.equal(actual.data[1][2],1.2);
+});

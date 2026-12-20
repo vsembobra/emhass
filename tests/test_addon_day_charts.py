@@ -368,7 +368,7 @@ def test_current_hour_shows_energy_produced_so_far_not_the_power_right_now(site,
     whatever the inverter reads at this moment (4 kW)."""
     entity = "sensor.pv"
     monkeypatch.setattr(pipeline, "_role_pairs", lambda ent, field: [(entity, 1.0)])
-    monkeypatch.setattr(pipeline, "ha_get", lambda path, timeout=10: {"state": "4.0"})
+    monkeypatch.setattr(pipeline, "ha_get", lambda path, timeout=10, fresh=False: {"state": "4.0"})
     monkeypatch.setattr(
         pipeline,
         "fetch_history",
@@ -389,7 +389,7 @@ def test_an_unavailable_stretch_of_the_current_hour_produces_nothing(site, monke
     """5 kW for 10 minutes, then the sensor offline: the last reading was held
     to the end and added energy that was never produced."""
     monkeypatch.setattr(pipeline, "_role_pairs", lambda ent, field: [("sensor.pv", 1.0), ("2", 1.0)])
-    monkeypatch.setattr(pipeline, "ha_get", lambda path, timeout=10: {"state": "unavailable"})
+    monkeypatch.setattr(pipeline, "ha_get", lambda path, timeout=10, fresh=False: {"state": "unavailable"})
     asked = []
 
     def history(start, end, entities):
@@ -431,3 +431,36 @@ def test_weather_uses_stored_snapshot_only_for_upcoming_hours(site, monkeypatch)
     assert hours[11]["weather"] is None
     assert hours[12]["weather"]["temperature_c"] == 5
     assert hours[12]["weather"]["cloud_cover_pct"] == 60
+
+
+def test_chart_reads_only_completed_hours_missing_since_plan(site, monkeypatch):
+    before = pipeline._read_audit()
+    calls = []
+
+    def recent(opts, ent, hours):
+        calls.append(hours)
+        return [
+            {"start_utc": h.isoformat(), "load_kw": 0.67, "pv_measured_kw": 1.7, "soc_mean": 0.56}
+            for h in hours
+        ]
+
+    monkeypatch.setattr(pipeline, "_rows_for_hours", recent)
+    monkeypatch.setattr(pipeline, "resolve_entities", lambda opts: {})
+    monkeypatch.setattr(charts, "_live", lambda opts: (1.2, 55))
+    monkeypatch.setattr(charts, "_produced_this_hour", lambda opts, now: 0.3)
+    hours = charts.day_charts(site, now=NOW + timedelta(hours=2))["days"][0]["hours"]
+    assert calls == [[NOW.replace(minute=0), NOW.replace(minute=0) + timedelta(hours=1)]]
+    assert hours[13]["actual_kw"] == 1.7 and hours[13]["load_actual_kw"] == 0.67
+    assert hours[13]["soc_pct"] == 56
+    assert hours[14]["actual_kw"] == 0.3 and hours[14]["live_kw"] == 1.2
+    pd.testing.assert_frame_equal(pipeline._read_audit(), before)
+
+
+def test_display_gap_stays_missing_if_recorder_unavailable(site, monkeypatch):
+    def unavailable(*args):
+        raise TimeoutError
+
+    monkeypatch.setattr(pipeline, "_rows_for_hours", unavailable)
+    monkeypatch.setattr(pipeline, "resolve_entities", lambda opts: {})
+    audit = pipeline._read_audit()
+    assert charts._with_recent_hours(audit, pd.Timestamp(NOW) + pd.Timedelta(hours=1), {}) is audit
