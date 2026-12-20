@@ -30,7 +30,7 @@ const PANEL_I18N = {
     power_charge:'Заряд', power_discharge:'Разряд', power_idle:'Нет потока', power_unknown:'Нет данных',
     power_partial:'Часть данных · {v}', power_missing:'Нет текущих показаний',
     loading_now:'Загружаем расчёт…', reserve_line:'Резерв', ready:'Резерв обеспечен', insufficient:'Недостаточно резерва',
-    energy_today:'Энергия сегодня', chart_more:'Подробный график →', dashed:'Пунктир — прогноз и план',
+    energy_today:'Энергия сегодня', chart_more:'Подробный график →', energy_hours:'Солнце за завершённые часы · {n} ч', energy_actual:'Факт', energy_expected:'Прогноз', energy_live:'Солнце сейчас',
     flow_title:'Солнечная энергия', flow_today:'По плану до конца дня', flow_next:'Ближайшие 24 часа',
     flow_home:'В дом', flow_battery:'В батарею', flow_lost:'Излишки', quantiles:'Прогноз выработки',
     risk_title:'Риск по истории отключений', risk_none:'Нет выделенных часов',
@@ -155,7 +155,7 @@ const PANEL_I18N = {
     power_charge:'Charging', power_discharge:'Discharging', power_idle:'Idle', power_unknown:'Unavailable',
     power_partial:'Partial readings · {v}', power_missing:'No current readings',
     loading_now:'Loading plan…', reserve_line:'Reserve', ready:'Reserve covered', insufficient:'Reserve shortfall',
-    energy_today:'Energy today', chart_more:'Detailed chart →', dashed:'Dashed lines show forecasts and plans',
+    energy_today:'Energy today', chart_more:'Detailed chart →', energy_hours:'Solar over completed hours · {n} h', energy_actual:'Actual', energy_expected:'Forecast', energy_live:'Solar now',
     flow_title:'Solar allocation', flow_today:'Remaining plan hours today', flow_next:'Next 24 hours',
     flow_home:'Home', flow_battery:'Battery', flow_lost:'Surplus', quantiles:'Solar forecast',
     risk_title:'Historical outage risk', risk_none:'No hours flagged',
@@ -356,7 +356,7 @@ function renderOverview() {
     range ? t('battery_today',{d:lastToday.date, min:Math.round(range.minPct), max:Math.round(range.maxPct)}) : '',
     s.hasReport ? t('snapshot_at',{v:reportTime(lastReport.issue_utc)}) : '']);
   renderPlan(s);
-  if (!document.getElementById('view-now').hidden && s.hasReport) renderEnergy(lastToday);
+  if (!document.getElementById('view-now').hidden && s.hasReport) renderEnergy(lastToday, livePower);
 }
 const kwhText = v => displayNumber(v);
 function localTime(value) {
@@ -447,10 +447,14 @@ async function pollPower() {
 }
 
 function renderPower(power, live = false) {
-  const previousGrid = livePower?.grid_state, previousSoc = livePower?.soc;
+  const previousGrid = livePower?.grid_state, previousSoc = livePower?.soc, previousPv = livePower?.solar;
   livePower = power;
   if (power.grid_state !== previousGrid) renderOverview();
-  else if (previousSoc !== power.soc) renderBatteryLevel();
+  else {
+    if (previousSoc !== power.soc) renderBatteryLevel();
+    if ((previousPv !== power.solar || previousSoc !== power.soc) && !document.getElementById('view-now').hidden)
+      renderEnergy(lastToday, power);
+  }
 
   let available = 0;
   for (const node of document.querySelectorAll('.power-node')) {
@@ -510,7 +514,7 @@ function renderRisk(risk, reason) {
   })+' '+reason;
 }
 
-function renderEnergy(day) {
+function renderEnergy(day, power) {
   const card = document.getElementById('energy-card');
   card.hidden = !day?.hours?.length;
   if (card.hidden) return;
@@ -521,7 +525,22 @@ function renderEnergy(day) {
     itemStyle:{color}, lineStyle:{width:2,type:planned ? 'dashed' : 'solid'},
     data:hours.map(h=>value(h) ?? null),
   });
+  // Compare like-for-like hours. The unfinished hour's actual_kw is energy so far, not power.
+  const baseline = h=>h.day_forecast?.p50 ?? h.forecast?.p50;
+  const completed = hours.filter(h=>h.past && Number.isFinite(h.actual_kw) && Number.isFinite(baseline(h)));
+  const summary = document.getElementById('energy-comparison');
+  summary.hidden = !completed.length;
+  if (completed.length) {
+    const total = read=>displayNumber(completed.reduce((sum,h)=>sum+read(h),0),2)+' '+t('unit_kwh');
+    summary.innerHTML = '<small>'+t('energy_hours',{n:completed.length})+'</small><div><strong>'
+      +t('energy_actual')+' '+total(h=>h.actual_kw)+'</strong><b>'+t('energy_expected')+' '+total(baseline)+'</b></div>';
+  }
   const forecast = (h,key)=>h.past ? null : h.forecast?.[key];
+  const measured = h=>h.current ? power?.solar ?? h.live_kw : h.past ? h.actual_kw : null;
+  const actual = (key,axis,color,read)=>({
+    ...line(key,axis,color,false,read),markLine:marker,showSymbol:true,showAllSymbol:true,
+    symbol:'circle',symbolSize:5,lineStyle:{width:2.5,color},areaStyle:{opacity:.10},z:5,
+  });
   const band = (value,opacity)=>({
     type:'line',stack:'range',silent:true,symbol:'none',lineStyle:{opacity:0},
     areaStyle:{color:'#eab83d',opacity},tooltip:{show:false},data:hours.map(value),
@@ -534,19 +553,19 @@ function renderEnergy(day) {
     tooltip:{...TOOLTIP,trigger:'axis',formatter:items=>{
       const h = hours[items[0].dataIndex];
       return [esc(labels[items[0].dataIndex]), ...items.filter(i=>Number.isFinite(i.value))
-        .map(i=>i.marker+esc(i.seriesName)+' '+displayNumber(i.value,2)+(i.axisIndex === 1 ? '%' : ' '+t('unit_kw'))),
+        .map(i=>i.marker+esc(h.current && i.seriesName===t('ser_actual') ? t('energy_live') : i.seriesName)+' '+displayNumber(i.value,2)+(i.axisIndex === 1 ? '%' : ' '+t('unit_kw'))),
         h.forecast && !h.past ? 'P10–P90 · '+displayNumber(h.forecast.p10,2)+'–'+displayNumber(h.forecast.p90,2)+' '+t('unit_kw') : ''].filter(Boolean).join('<br>');
     }},
-    grid:[{left:36,right:16,top:24,height:102},{left:36,right:16,top:160,height:60}],
+    grid:[{left:36,right:16,top:24,height:112},{left:36,right:16,top:170,height:60}],
     xAxis:[0,1].map(i=>({...axisX(labels),gridIndex:i,boundaryGap:false,axisLabel:{show:!!i,color:EC.ink,hideOverlap:true}})),
     yAxis:[axisY(0,undefined,t('unit_kw')),{...axisY(0,100,'%'),gridIndex:1,interval:50}],
     series:[
       band(h=>forecast(h,'p10') ?? null,0),
       band(h=>forecast(h,'p90') == null || forecast(h,'p10') == null ? null : h.forecast.p90-h.forecast.p10,.16),
-      {...line('ser_actual',0,'#eab83d',false,h=>h.actual_kw),markLine:marker,areaStyle:{opacity:.09}},
-      line('ser_forecast',0,'#eab83d',true,h=>forecast(h,'p50')),
-      {...line('ser_soc_actual',1,'#36b5d9',false,h=>h.soc_pct),markLine:marker,areaStyle:{opacity:.09}},
-      line('ser_soc_plan',1,'#36b5d9',true,h=>h.soc_plan_pct),
+      actual('ser_actual',0,'#56dba5',measured),
+      line('ser_forecast',0,'#eab83d',true,h=>h.past ? baseline(h) : h.forecast?.p50),
+      actual('ser_soc_actual',1,'#58cbff',h=>h.current ? power?.soc ?? h.soc_pct : h.past ? h.soc_pct : null),
+      line('ser_soc_plan',1,'#b8adff',true,h=>h.soc_plan_pct),
       {...line('ser_floor_plan',1,EC.ink,true,h=>h.floor_plan_pct),step:'middle'},
     ],
   },true);
@@ -860,7 +879,7 @@ function selectTab(name, focus=false) {
   if (window.matchMedia('(max-width:640px)').matches) window.scrollTo(0,0);
   refreshPower();
   if (name === 'forecast') positionHours();
-  if (name === 'now' && lastReport) renderEnergy(lastToday);
+  if (name === 'now' && lastReport) renderEnergy(lastToday, livePower);
   resizeCharts();
 }
 function stepDay(delta) {

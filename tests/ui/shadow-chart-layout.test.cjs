@@ -29,24 +29,32 @@ test('hiding the uncertainty corridor keeps the forecast inside the power axis',
 });
 
 test('overview separates measured power, forecast range and planned SOC across a repeated hour', () => {
-  const card = {};
+  const card = {}, comparison = {};
   let option;
-  const scope = {document:{getElementById:()=>card}, chartOf:()=>({setOption:value=>{option=value;}}),
+  const scope = {displayNumber:String,document:{getElementById:id=>id==='energy-card'?card:comparison}, chartOf:()=>({setOption:value=>{option=value;}}),
     axisX:context.axisX, axisY:context.axisY, t:key=>key, EC:{}, TOOLTIP:{}};
   vm.runInNewContext(ui.slice(ui.indexOf('function renderEnergy('), ui.indexOf('function setAnswer(')), scope);
   scope.renderEnergy(null);
   assert.equal(card.hidden, true);
   scope.renderEnergy({hours:[
-    {label:'02',past:true,actual_kw:0.5,soc_pct:70},
-    {label:'02',current:true,forecast:{p10:1,p50:3,p90:5},soc_plan_pct:65,floor_plan_pct:30},
+    {label:'02',past:true,actual_kw:0.5,soc_pct:70,day_forecast:{p50:1.2},forecast:{p50:1.8}},
+    {label:'02',current:true,actual_kw:0.25,live_kw:2,forecast:{p10:1,p50:3,p90:5},soc_plan_pct:65,floor_plan_pct:30},
   ]});
   assert.equal(card.hidden, false);
-  assert.deepEqual([...option.series[2].data], [0.5,null]);
-  assert.deepEqual([...option.series[3].data], [null,3]);
+  assert.deepEqual([...option.series[2].data], [0.5,2]);
+  assert.match(comparison.innerHTML,/energy_actual 0.5 unit_kwh/);
+  assert.match(comparison.innerHTML,/energy_expected 1.2 unit_kwh/);
+  assert.deepEqual([...option.series[3].data], [1.2,3]);
   assert.equal(option.series[0].data[1]+option.series[1].data[1],5);
   assert.equal(option.series[5].yAxisIndex,1);
   assert.equal(option.series[5].data[1],65);
   assert.equal(option.series[6].data[1],30);
+  scope.renderEnergy({hours:[{current:true,actual_kw:0.25}]});
+  assert.equal(option.series[2].data[0],null);
+  assert.equal(comparison.hidden,true);
+  scope.renderEnergy({hours:[{current:true,actual_kw:0.25}]},{solar:0,soc:83});
+  assert.equal(option.series[2].data[0],0);
+  assert.equal(option.series[4].data[0],83);
 });
 
 test('phone chart keeps power, SOC and time labels apart after rotation or opening layers', () => {

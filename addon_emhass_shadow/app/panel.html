@@ -188,7 +188,18 @@
   .key, .flow-row { font-size:13px; font-variant-numeric:tabular-nums; }
   .key { display:flex; flex-wrap:wrap; gap:6px 16px; color:var(--muted); margin:6px 0; }
   .key span::before, .flow-row span::before, .health strong::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--dot,currentColor); margin-right:6px; }
-  #energy-chart { height:250px; }
+  #energy-chart { height:260px; }
+  #energy-comparison { margin:8px 0 14px; font-variant-numeric:tabular-nums; }
+  #energy-comparison div { display:flex; flex-wrap:wrap; gap:4px 18px; align-items:baseline; }
+  #energy-comparison strong { color:#56dba5; font-size:23px; font-weight:600; }
+  #energy-comparison b { color:var(--sun); font-size:16px; font-weight:500; }
+  #energy-comparison small { color:var(--muted); }
+  .energy-key span::before { width:15px; height:0; border-radius:0; border-top:2px solid var(--dot,currentColor); vertical-align:middle; }
+  .energy-key .planned::before { border-top-style:dashed; }
+  @media(max-width:640px) {
+    .energy-key { display:grid; grid-template-columns:1fr 1fr; gap:5px; font-size:12px; }
+    #energy-comparison div { gap:2px 10px; }
+  }
   .flow-row { margin:9px 0; }
   .flow-row b { font-weight:500; }
   .flow-bar, #risk-hours { display:flex; gap:3px; height:10px; border-radius:6px; overflow:hidden; margin:14px 0; }
@@ -610,7 +621,14 @@
   <div class="energy">
     <div class="card" id="energy-card" hidden>
       <div class="energy-head"><h3 data-i18n="energy_today"></h3><button onclick="selectTab('forecast',true)" data-i18n="chart_more"></button></div>
-      <div class="key"><span style="--dot:var(--sun)" data-i18n="band_pv"></span><span style="--dot:var(--accent)" data-i18n="overview_battery"></span><span data-i18n="reserve_line"></span><small data-i18n="dashed"></small></div>
+      <div id="energy-comparison" hidden></div>
+      <div class="key energy-key">
+        <span style="--dot:#56dba5" data-i18n="ser_actual"></span>
+        <span class="planned" style="--dot:var(--sun)" data-i18n="ser_forecast"></span>
+        <span style="--dot:#58cbff" data-i18n="ser_soc_actual"></span>
+        <span class="planned" style="--dot:#b8adff" data-i18n="ser_soc_plan"></span>
+        <span class="planned" data-i18n="reserve_line"></span>
+      </div>
       <div class="echart" id="energy-chart"></div>
     </div>
     <div class="card">
