@@ -298,6 +298,8 @@ def day_charts(
     live_pv, live_soc = _live(opts) if live and day == 0 else (None, None)
     produced = _produced_this_hour(opts, now) if live and day == 0 else None
 
+    weather = pipeline.archived_weather() if not past_day else None
+
     def number(row, column) -> float | None:
         if row is None or column not in row or pd.isna(row[column]):
             return None
@@ -336,6 +338,7 @@ def day_charts(
                 "label": stamp.tz_convert(tz).strftime("%H"),
                 # The run the plan uses now, and the day's own forecast.
                 "forecast": _forecast(entries, stamp, before=before),
+                "weather": pipeline.weather_hour(weather, stamp) if stamp >= current else None,
                 "day_forecast": fixed["hours"].get(stamp) if fixed else None,
                 "actual_kw": None if actual is None else round(actual, 3),
                 "live_kw": live_pv if is_current else None,

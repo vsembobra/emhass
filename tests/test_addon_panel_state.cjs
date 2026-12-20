@@ -394,3 +394,14 @@ test('a value another automation put back after the check counts as a reversion'
   // A reversion the recheck saw is counted once, not again by the next command.
   assert.deepEqual(journalSummary([sent(240,30,50,{status:'changed'}), sent(120,30,50)],now).conflicts,[]);
 });
+
+test('live power paths follow inverter signs, with zero distinct from missing readings', () => {
+  const {powerPort} = require('../addon_emhass_shadow/app/panel_state.js');
+  for (const [port,value,direction,reverse] of [
+    ['grid',1,'import',false], ['grid',-1,'export',true],
+    ['battery',1,'discharge',false], ['battery',-1,'charge',true],
+    ['solar',1,'source',false], ['home',1,'load',true], ['grid',0,'idle',false],
+  ]) assert.deepEqual(powerPort(port,value), {kw:Math.abs(value),direction,reverse});
+  for (const value of [null,undefined,NaN,Infinity,'unknown',-1])
+    assert.deepEqual(powerPort('solar',value), {kw:null,direction:null,reverse:false});
+});

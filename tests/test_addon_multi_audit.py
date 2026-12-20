@@ -12,6 +12,7 @@ sys.path.insert(0, str(ADDON / "app"))
 
 import charts  # noqa: E402
 import pipeline  # noqa: E402
+import power_flow  # noqa: E402
 
 from tests.test_addon_multi_entities import multi_options  # noqa: E402
 from tests.test_addon_pipeline_run import default_options  # noqa: E402
@@ -436,3 +437,57 @@ def test_cold_start_load_skips_rows_of_an_older_inverter_set():
         float(pd.Series([0.2, 1.0, 1.0]).quantile(0.9))
     )
     assert pipeline.cold_start_kw(audit.iloc[:1]) == 0.5
+
+
+def test_power_flow_preserves_signs_and_never_shows_partial_inverter_sums(monkeypatch):
+    readings = {
+        "sensor.inverter_battery": "75",
+        "binary_sensor.inverter_grid": "on",
+        "sensor.inverter_pv_power": "2400",
+        "sensor.i2_pv": "1000",
+        "sensor.inverter_load_power": "800",
+        "sensor.i2_load": "700",
+        "sensor.inverter_grid_power": "-400",
+        "sensor.inverter_battery_power": "-900",
+        "sensor.i2_batt": "-600",
+    }
+
+    def get(path, timeout, fresh):
+        assert fresh and path != "/api/states/0"
+        return {"state": readings[path.rsplit("/", 1)[1]]}
+
+    monkeypatch.setattr(pipeline, "ha_get", get)
+    assert power_flow.Sensors(multi_options()).snapshot() == {
+        "soc": 75, "grid_state": "on",
+        "solar": 3.4, "home": 1.5, "grid": -0.4, "battery": -1.5,
+    }
+    readings["sensor.i2_batt"] = "unavailable"
+    readings["sensor.i2_pv"] = "nan"
+    readings["sensor.inverter_grid_power"] = "0"
+    assert power_flow.Sensors(multi_options()).snapshot() == {
+        "soc": 75, "grid_state": "on",
+        "solar": None, "home": 1.5, "grid": 0, "battery": None,
+    }
+
+
+def test_live_sensor_changes_keep_unmodified_values_and_drop_missing_inverters():
+    sensors = power_flow.Sensors(multi_options())
+    assert "0" not in sensors.ids
+    sensors.update({"a": {
+        "sensor.inverter_battery": {"s": "68.5"},
+        "sensor.inverter_pv_power": {"s": "1000"},
+        "sensor.i2_pv": {"s": "2000"},
+        "binary_sensor.inverter_grid": {"s": "on"},
+    }})
+    assert sensors.values()["solar"] == 3
+    sensors.update({"c": {
+        "sensor.inverter_battery": {"+": {"a": {"friendly_name": "Battery"}}},
+        "sensor.i2_pv": {"+": {"s": "550"}},
+        "binary_sensor.inverter_grid": {"+": {"s": "off"}},
+    }})
+    assert sensors.values()["solar"] == 1.55
+    assert sensors.values()["grid_state"] == "off"
+    assert sensors.values()["soc"] == 68.5
+    sensors.update({"r": ["sensor.i2_pv", "binary_sensor.inverter_grid"]})
+    assert sensors.values()["solar"] is None
+    assert sensors.values()["grid_state"] == "unknown"

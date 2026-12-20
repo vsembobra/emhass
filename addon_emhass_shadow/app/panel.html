@@ -2,16 +2,16 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Solar Reserve</title>
 <style>
   :root {
-    --bg: #111318; --card: #1c1f26; --border: #2c313c;
-    --text: #e6e8ee; --muted: #9aa3b2; --accent: #4fc3f7;
-    --good: #66bb6a; --warn: #ffa726; --bad: #ef5350;
+    --bg: #111318; --card: #1c2028; --border: #2c313c;
+    --text: #e8ebef; --muted: #9aa3b2; --accent: #36b5d9; --sun: #eab83d; --night: #bba0ef;
+    --good: #42bd8a; --warn: #ef9262; --bad: #ef5350;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: var(--bg); color: var(--text); font: 15px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; padding: 20px; max-width: 980px; margin: 0 auto; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; padding: 20px; max-width: 1220px; margin: 0 auto; }
   header { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
   header h1 { font-size: 22px; font-weight: 600; }
   .badge { font-size: 12px; padding: 3px 10px; border-radius: 12px; background: #25404d; color: var(--accent); border: 1px solid #35566b; }
@@ -29,7 +29,7 @@
   .period { color: var(--muted); font-size: 13px; margin: 0 2px 8px; }
   .daylegend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 6px; }
   .daylegend i { display: inline-block; width: 14px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
-  .daylegend i.hatch { background: repeating-linear-gradient(45deg, #199e70 0 3px, transparent 3px 6px); }
+  .daylegend i.hatch { background: repeating-linear-gradient(45deg, #42bd8a 0 3px, transparent 3px 6px); }
   .echart { width: 100%; }
   .chart-tools { display: flex; justify-content: flex-end; margin: 6px 0; }
   .chart-tools button { padding: 5px 10px; font-size: 13px; }
@@ -41,9 +41,8 @@
   .chart-dialog::backdrop { background: var(--bg); }
   .chart-dialog-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
   .chart-dialog-head h2 { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; }
-  .chart-dialog-head button { flex-shrink: 0; }
+  .chart-dialog-head button { flex-shrink: 0; min-height:44px; }
   .chart-dialog .echart { flex: 1; min-height: 0; height: 0 !important; }
-  .dayhead { font-size: 14px; margin: 12px 0 4px; }
   .dayhead b { font-weight: 600; }
   .period b { color: var(--text); font-weight: 600; }
   #tip { position: fixed; z-index: 10; max-width: 320px; background: #2a2f3a; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13px; line-height: 1.4; display: none; }
@@ -119,20 +118,105 @@
   .decision:empty { display: none; }
   .decision ul { list-style: none; margin: 0; padding: 0; } .decision li { margin: 2px 0; }
   .decision .applied { color: var(--muted); font-size: 13px; margin-top: 6px; }
-  .answer { --tint: var(--accent); border-top: 3px solid var(--tint); }
-  .tint-battery { --tint: #4fc3f7; } .tint-outage { --tint: #ff8a65; } .tint-solar { --tint: #ffd54f; } .tint-night { --tint: #b39ddb; }
-  .answer h3 { font-size: 16px; font-weight: 600; color: var(--text); margin-bottom: 8px; }
-  .answer .big { font-size: 22px; line-height: 1.25; color: var(--tint); }
-  .meter { position: relative; height: 8px; border-radius: 4px; background: var(--border); margin: 8px 0 4px; }
+  .tint-battery { --tint: var(--accent); } .tint-outage { --tint: var(--good); }
+  .tint-solar { --tint: var(--sun); } .tint-night { --tint: var(--night); }
+  .answer {
+    position:relative; isolation:isolate; overflow:hidden; padding:18px; border-radius:16px;
+    background:radial-gradient(ellipse at 96% 32%,color-mix(in srgb,var(--tint) 15%,transparent),transparent 68%),var(--card);
+  }
+  .answer .scene { position:absolute; z-index:-1; width:49%; max-width:165px; height:122px; top:0; right:0; pointer-events:none; color:var(--tint);
+    mask-image:linear-gradient(to bottom,#000 76%,transparent 100%),linear-gradient(to right,transparent,#000 40%);
+    mask-composite:intersect; }
+  .answer .big { letter-spacing:-1px; overflow-wrap:anywhere; }
+  .answer .big small { letter-spacing:0; }
+  #night-value { font-size:clamp(23px,2.25vw,29px); line-height:43px; }
+  .answer .big.long { font-size:21px; max-width:62%; line-height:1.2; }
+  .answer h3, header h1 { display:flex; align-items:center; gap:9px; }
+  .answer h3 { margin-bottom:11px; color:#d1d8e2; font-size:15px; }
+  header svg { width:32px; height:32px; stroke:var(--tint,var(--sun)); fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .answer .big { font-size:34px; font-weight:600; line-height:1.25; color:var(--tint); margin-bottom:17px; }
+  .big small { font-size:16px; font-weight:500; }
+  .answer.warn, .answer.bad { --tint:var(--warn); }
+  .answer.bad { --tint:var(--bad); }
+  .answer .verdict { color:var(--text); font-size:14px; }
+  .overview { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .power-card { background:radial-gradient(ellipse at center, #23313e 0%,transparent 62%),var(--card); }
+  .power-head { display:flex; align-items:center; flex-wrap:wrap; gap:6px 16px; }
+  .power-head h3 { font-size:17px; color:var(--text); font-weight:600; margin:0 auto 0 0; }
+  #power-time { color:var(--muted); font-size:12px; }
+  #power-time.active::before { content:""; display:inline-block; width:7px; height:7px; background:var(--good); border-radius:50%; margin-right:7px; }
+  .power-map { display:grid; grid-template-columns:1fr 44% 1fr; grid-template-rows:repeat(2,100px); align-items:center; max-width:1020px; margin:2px auto 0; }
+  .power-map [data-port=solar] { --port:var(--sun); }
+  .power-map [data-port=home] { --port:var(--good); }
+  .power-map [data-port=grid] { --port:var(--night); }
+  .power-map [data-port=battery] { --port:var(--accent); }
+  .power-node { display:flex; align-items:center; gap:16px; padding:0 16px; justify-self:end; }
+  .power-node.right { justify-self:start; flex-direction:row-reverse; text-align:right; }
+  .power-node svg { width:68px; height:68px; color:var(--port); fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+  .power-node div { min-width:132px; color:#b9c3d1; font-size:13px; }
+  .power-node b { display:block; font-size:24px; font-weight:600; font-variant-numeric:tabular-nums; line-height:1.25; color:var(--text); }
+  .power-node small { font-weight:500; font-size:14px; color:var(--muted); }
+  .power-node em { font-style:normal; color:var(--port); }
+  .power-links { grid-area:1/2/3/3; position:relative; height:100%; display:grid; place-items:center; }
+  .power-links > svg { width:100%; height:100%; position:absolute; inset:0; overflow:visible; }
+  .power-links g path { fill:none; stroke-width:2; stroke-linecap:round; stroke:#43505e; vector-effect:non-scaling-stroke; }
+  .power-links .moving path { stroke:var(--port); opacity:.42; }
+  .power-links path.signal { display:none; }
+  .power-links .moving .signal { display:block; opacity:1; stroke-width:5; stroke-dasharray:1 25; filter:drop-shadow(0 0 3px var(--port)); animation:transfer var(--duration) linear infinite; }
+  .power-links .reverse .signal { animation-direction:reverse; }
+  @keyframes transfer { to { stroke-dashoffset:-26; } }
+  .power-hub { position:relative; background:#1d2c39; border:1px solid #617d92; box-shadow:0 0 0 7px #233442,0 0 0 8px #395165,0 0 34px #36b5d933; width:80px; height:80px; border-radius:50%; display:grid; place-items:center; }
+  .power-hub svg { width:48%; fill:#e0f5ff; filter:drop-shadow(0 0 8px #79dfff77); }
+  @media(max-width:940px) {
+    .power-map { grid-template-columns:1fr 32% 1fr; }
+    .power-node { gap:8px; padding:0 8px; }
+    .power-node svg { width:48px; height:48px; }
+  }
+  @media(max-width:695px) {
+    .power-map { grid-template-columns:1fr 30% 1fr; grid-template-rows:repeat(2,132px); }
+    .power-node, .power-node.right { justify-self:center; flex-direction:column; text-align:center; padding:0; gap:2px; }
+    .power-node div { min-width:0; font-size:12px; }
+    .power-node b { font-size:18px; } .power-node small { font-size:12px; }
+    .power-hub { width:42px; height:42px; }
+    .power-links .moving .signal { stroke-width:3.5; }
+  }
+  .energy { display:grid; grid-template-columns:minmax(0, 2.2fr) minmax(295px,1fr); gap:14px; margin-bottom:14px; }
+  .energy:has([hidden]#energy-card) { grid-template-columns:1fr; }
+  .energy h3, .risk-title { font-size:17px; font-weight:600; color:var(--text); }
+  .energy-head, .risk-title, .flow-row { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+  .energy-head button { background:none; color:var(--accent); padding:4px; font-size:13px; }
+  .key, .flow-row { font-size:13px; font-variant-numeric:tabular-nums; }
+  .key { display:flex; flex-wrap:wrap; gap:6px 16px; color:var(--muted); margin:6px 0; }
+  .key span::before, .flow-row span::before, .health strong::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--dot,currentColor); margin-right:6px; }
+  #energy-chart { height:250px; }
+  .flow-row { margin:9px 0; }
+  .flow-row b { font-weight:500; }
+  .flow-bar, #risk-hours { display:flex; gap:3px; height:10px; border-radius:6px; overflow:hidden; margin:14px 0; }
+  #solar-range { border-top:1px solid var(--border); margin-top:18px; padding-top:14px; }
+  .quantiles { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); }
+  .quantiles b { display:block; font-size:17px; color:var(--text); }
+  .quantiles span:nth-child(2) { text-align:center; }
+  .quantiles span:nth-child(2) b { color:var(--sun); }
+  .quantiles span:last-child { text-align:right; }
+  #risk summary { list-style:none; }
+  #risk summary::-webkit-details-marker { display:none; }
+  .risk-title span:first-child::after { content:"⌄"; color:var(--muted); margin-left:9px; }
+  #risk[open] .risk-title span:first-child::after { content:"⌃"; }
+  .risk-title span:last-child { font-size:14px; color:var(--warn); font-weight:500; }
+  #risk-hours { height:16px; gap:4px; margin-bottom:4px; }
+  #risk-hours i { flex:1; background:#354c49; border-radius:4px; }
+  #risk-hours .high { background:var(--warn); }
+  .ticks { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); }
+  summary { cursor:pointer; }
+  .tabs { overflow:auto; }
+  .tabs button { white-space:nowrap; }
+  .tabs button:hover, button.secondary:hover { background:var(--border); color:var(--text); }
+  .health span:first-of-type { margin-right:auto; }
+  @media (max-width:1000px) { .overview { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  @media (max-width:790px) { .energy { grid-template-columns:1fr; } }
+  .meter { position: relative; height: 5px; border-radius: 4px; background: var(--border); margin: 8px 0 4px; }
   .meter i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--tint); }
   .meter b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--warn); }
-  .when { color: var(--muted); font-size: 12px; margin: -2px 0 4px; }
-  .range { display: grid; grid-template-columns: repeat(3,1fr); gap: 6px; margin: 8px 0 4px; font-size: 12px; color: var(--muted); }
-  .range b { display: block; font-size: 15px; font-variant-numeric: tabular-nums; }
-  .range .low b { color: #90a4ae; } .range .mid b { color: var(--tint); } .range .high b { color: var(--good); }
-  .answer .verdict { color: var(--text); font-size: 14.5px; }
-  .answer.good { border-left: 3px solid var(--good); } .answer.warn { border-left: 3px solid var(--warn); }
-  .answer.bad { border-left: 3px solid var(--bad); }
   .tiles { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
   .tiles:empty { display: none; }
   .tile { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; color: var(--muted); min-width: 120px; }
@@ -149,15 +233,38 @@
   .report-groups h4 { font-size: 13px; color: var(--accent); font-weight: 600; margin: 12px 0 4px; }
   .report-groups ul { margin: 0; padding-left: 18px; } .report-groups li { margin: 3px 0; }
   .decision h2 { font-size: 20px; font-weight: 600; margin-bottom: 5px; }
-  .overview .big { font-variant-numeric: tabular-nums; }
+  .overview .big { font-variant-numeric: tabular-nums; min-height:43px; }
   .overview .sub { line-height: 1.5; }
-  .info { float: right; color: var(--muted); font-weight: 400; font-size: 15px; text-decoration: none; padding: 0 2px; }
+  .info { background:none; color: var(--muted); font-weight: 400; font-size: 15px; text-decoration: none; padding: 0 2px; }
   .info:hover { color: var(--tint); }
   #tip { white-space: pre-line; }
   .maintenance, .chart-range { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
   .chart-range button { padding: 5px 10px; font-size: 12px; }
   .chart-range button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); }
-  .daynav { align-items: center; }
+  .day-toolbar h3::after { content:" ⓘ"; color:var(--muted); font-size:15px; }
+  .day-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+  .day-toolbar h3 { text-decoration:none; font-size:19px; font-weight:600; color:var(--text); margin:0 auto 0 0; }
+  .daynav { align-items:center; margin:0; gap:4px; }
+  .daynav button { font-size:22px; padding:0 11px 3px; }
+  #daychart0 { height:clamp(390px,49vh,580px); min-height:260px; }
+  #day-layers > div { display:flex; flex-wrap:wrap; gap:4px; }
+  #day-layers { display:flex; flex-wrap:wrap; gap:8px 20px; padding:12px 0; border-top:1px solid var(--border); margin-top:12px; }
+  #day-layers button { background:#252b36; color:var(--text); border:1px solid transparent; font-size:13px; font-weight:500; padding:6px 10px; border-radius:7px; }
+  #day-layers button::before { content:""; display:inline-block; vertical-align:middle; width:17px; margin-right:7px; border-top:3px var(--sample) var(--line); }
+  #day-layers button.bar-key::before { width:12px; border-width:10px; border-radius:2px; }
+  #day-layers button[aria-pressed=false] { color:var(--muted); background:none; text-decoration:line-through; }
+  #day-layers button:hover, #day-layers button:focus-visible { border-color:var(--line); }
+  .daylegend { border-top:1px solid var(--border); padding-top:12px; margin-top:8px; }
+  .dayhead { font-size:14px; margin-top:10px; color:var(--muted); }
+  .dayhead::first-letter { text-transform:uppercase; }
+  @media(max-width:640px) {
+    .day-toolbar h3 { width:100%; }
+    .day-toolbar { gap:8px; justify-content:space-between; }
+    .day-toolbar button[data-expand-chart] { padding:8px; font-size:12px; }
+    #day-layers { gap:7px; }
+    #day-layers button { font-size:12px; padding:6px; }
+    #day-layers button::before { width:12px; margin-right:5px; }
+  }
   .daynav b { min-width: 110px; text-align: center; font-weight: 600; }
   .plan-details > summary { cursor: pointer; padding: 12px 0; color: var(--accent); }
   .settings-tools { display: flex; gap: 16px; align-items: end; flex-wrap: wrap; margin-bottom: 12px; }
@@ -168,63 +275,443 @@
   .setting-help div { margin-top: 5px; }
   .savebar { position: sticky; bottom: 12px; z-index: 8; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; padding: 12px 16px; background: #27313c; border: 1px solid var(--warn); border-radius: 10px; box-shadow: 0 4px 24px #0006; }
   .savebar span { margin-right: auto; }
-  @media (max-width: 640px) { .overview { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; } .overview .card { padding: 12px; } .overview .big { font-size: 20px; } .tabs button { flex: 1; padding: 10px; } .health { gap: 4px 12px; } .decision h2 { font-size: 18px; } }
+  .tabs svg, .tab-short, #toggle-layers { display:none; }
+  @media (orientation:landscape) and (pointer:coarse) {
+    body { padding-left:max(12px,env(safe-area-inset-left)); padding-right:max(12px,env(safe-area-inset-right)); }
+  }
+  @media (max-width:640px), (max-height:500px) and (pointer:coarse) {
+    #toggle-layers { display:block; width:100%; text-align:left; font-weight:500; font-size:14px; margin-top:10px; min-height:42px; }
+    #toggle-layers::after { content:"⌄"; float:right; }
+    #toggle-layers[aria-expanded=true]::after { content:"⌃"; }
+    #toggle-layers[aria-expanded=false] + #day-layers { display:none; }
+    #day-layers { border:0; margin:0; max-height:32dvh; overflow:auto; }
+    #day-layers button { min-height:40px; }
+    .chart-dialog { padding:max(8px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left)); }
+    .chart-dialog-head { margin:0; }
+    .chart-dialog-head h2 { font-size:14px; }
+    .chart-dialog #daychart0 { min-height:200px; }
+    .chart-dialog #layer-controls { flex:none; }
+  }
+  @media (max-width:640px) {
+    :root { --nav-height:calc(62px + env(safe-area-inset-bottom)); }
+    body { padding: max(8px,env(safe-area-inset-top)) 10px calc(var(--nav-height) + 16px); }
+    header { gap:6px; margin-bottom:10px; }
+    header h1 { gap:5px; font-size:17px; }
+    header svg { width:25px; height:25px; }
+    header .badge { order:3; }
+    #refresh { font-size:13px; padding:0 9px; }
+    #langbtn { width:44px; padding:0; }
+    button { min-height:44px; touch-action:manipulation; }
+    .tabs {
+      position:fixed; inset:auto 0 0; z-index:9; display:grid; grid-template-columns:repeat(5,minmax(0,1fr));
+      height:var(--nav-height); gap:0; margin:0; padding-bottom:env(safe-area-inset-bottom);
+      background:var(--card); border:0; border-top:1px solid var(--border);
+    }
+    .tabs button { border-radius:0; display:grid; justify-items:center; align-content:center; gap:4px; padding:0; font-size:clamp(11px,3vw,13px); font-weight:500; border:0; outline-offset:-3px; }
+    .tabs button[aria-selected=true] { color:var(--accent); background:#20303b; box-shadow:inset 0 2px var(--accent); }
+    .tabs button[aria-selected=false]:hover { background:transparent; color:var(--muted); }
+    .tabs svg { display:block; width:22px; height:22px; stroke:currentColor; fill:none; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.75; }
+    .tabs .tab-short { display:inline; } .tabs .tab-long { display:none; }
+    .health { gap:2px 10px; font-size:12px; margin-bottom:10px; }
+    .health strong { order:-1; }
+    .health span:first-of-type { margin:0; }
+    .card { padding:12px; }
+    .overview, .energy { gap:8px; margin-bottom:8px; }
+    .overview .card { padding:10px; border-radius:13px; }
+    .answer h3 { font-size:13px; margin:0 0 5px; gap:3px; min-height:22px; }
+    .answer .scene { width:38%; top:27px; height:59px; }
+    .answer .info { position:static; margin-left:auto; min-height:0; cursor:pointer; padding:0; font-size:14px; }
+    .answer .info::after { position:absolute; content:""; inset:0; }
+    .answer .info:focus-visible::after { outline:2px solid var(--accent); outline-offset:-3px; border-radius:13px; }
+    .overview .big, #night-value { font-size:26px; min-height:34px; margin-bottom:11px; line-height:1.3; }
+    .overview .big small { font-size:12px; }
+    .overview .card:has(.big.long) .scene { width:32%; }
+    #night-value.long { font-size:16px; line-height:1.2; }
+    #night-why, #outage-load, #battery-limits { text-wrap:balance; }
+    #night-value, .overview .big.long { font-size:19px; line-height:1.7; }
+    .overview .big.long { font-size:16px; max-width:66%; line-height:1.15; }
+    .overview .sub { text-wrap:pretty; font-size:12px; line-height:1.32; margin-top:4px; }
+    .power-head { gap:6px; }
+    .power-head h3, .energy h3, .risk-title { font-size:16px; }
+    .power-map { grid-template-rows:repeat(2,116px); }
+    .power-node svg { height:40px; width:40px; }
+    .decision h2 { font-size:18px; }
+    .energy-head button { font-size:12px; }
+    #tip { max-width:calc(100vw - 24px); max-height:45dvh; overflow:auto; }
+    .daynav b { min-width:0; font-size:13px; }
+    .daynav button { min-width:42px; }
+    .day-toolbar button[data-expand-chart] { padding:6px; }
+    #entscard #discover, #entscard #inverter-add { width:100%; margin-bottom:8px; }
+    .settings-tools { align-items:center; gap:10px; }
+    .settings-search { min-width:100%; }
+    #view-settings input:not([type=checkbox],[type=radio]), #view-settings select { font-size:16px; min-height:44px; max-width:100%; }
+    #view-settings input:is([type=checkbox],[type=radio]) { width:20px; height:20px; vertical-align:middle; transform:none; }
+    .optrow { grid-template-columns:minmax(0,1fr); }
+    .optrow, #ents tr { overflow-wrap:anywhere; }
+    .optlabel, .setting-help summary { padding:8px 0; }
+    .savebar { bottom:calc(var(--nav-height) + 6px); padding:10px; gap:6px; font-size:13px; }
+    .savebar button { flex:1; }
+    html { scroll-padding-bottom:var(--nav-height); }
+    html:has(#savebar:not([hidden])) { scroll-padding-bottom:calc(var(--nav-height) + 110px); }
+    .card:has(#zones) table, #entscard table { display:block; min-width:0; }
+    :is(.card:has(#zones),#entscard) thead { display:none; }
+    :is(.card:has(#zones),#entscard) tbody { display:block; }
+    :is(#zones,#ents) tr { display:grid; grid-template-columns:minmax(0,1fr) auto; border-top:1px solid var(--border); padding:10px 0; gap:5px 8px; }
+    :is(#zones,#ents) :is(th,td) { padding:0; border:0; white-space:normal; }
+    #zones td:nth-child(-n+2) { font-size:15px; font-weight:600; }
+    #zones td[data-label] { grid-column:1/-1; display:flex; gap:10px; justify-content:space-between; text-align:right; }
+    #zones td[data-label]::before { content:attr(data-label); color:var(--muted); text-align:left; flex-shrink:0; font-weight:400; }
+    #ents th, #ents td:nth-child(-n+2) { grid-column:1/-1; }
+    #ents td:nth-child(3) { color:var(--muted); }
+    #entscard #discovery-values td { white-space:normal; overflow-wrap:anywhere; }
+    #view-history td { white-space:normal; min-width:96px; max-width:230px; overflow-wrap:anywhere; }
+    #view-history tr > :first-child:not([colspan]) { position:sticky; left:0; background:var(--card); }
+    .maintenance > * { flex:1 1 135px; }
+  }
+  @media (max-width:370px) {
+    .overview .card { padding:8px; }
+    .answer h3 { font-size:12px; }
+    .answer .scene { width:33%; top:25px; }
+    .overview .big { font-size:23px; }
+    #night-value { font-size:17px; }
+    .tabs button { font-size:10px; }
+    #refresh { font-size:12px; padding:0 6px; }
+    header h1 { font-size:16px; }
+  }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; } }
+  .story { font-variant-numeric:tabular-nums; }
+  #daycard { overflow:visible; }
+  #sun-story { margin:12px -4px 18px; }
+  .story-top { display:flex; align-items:center; justify-content:space-between; gap:18px;
+    background:radial-gradient(ellipse at 73% 100%,#e8972124,transparent 65%),#15191f; border-radius:14px; padding:18px; }
+  .story h2, #sun-review h2 { font-size:clamp(18px,2vw,23px); font-weight:600; line-height:1.25; }
+  .story h4,#sun-review h4 { font-size:15px; font-weight:550; margin:0 0 8px; }
+  .story small, #sun-review small { font-size:12px; color:var(--muted); display:block; }
+  #sun-summary strong { display:block; color:#ffca64; font-size:clamp(36px,4vw,52px); letter-spacing:-.04em; font-weight:550; line-height:1.25; }
+  #sun-summary strong span { font-size:16px; letter-spacing:0; }
+  .figures { display:flex; gap:clamp(14px,3vw,36px); margin-top:14px; }
+  .figures b { font-size:clamp(18px,2vw,25px); font-weight:550; }
+  #sun-summary { display:flex; align-items:center; flex:1; justify-content:space-between; gap:18px; }
+  #sun-summary .figures { margin:0; flex:1; justify-content:space-evenly; }
+  #sun-curve { height:182px; }
+  #hour-scroll { overflow-x:auto; scrollbar-width:thin; scrollbar-color:var(--border) transparent; }
+  #hour-scale { position:relative; min-width:calc(var(--plot-left) + var(--hours) * 44px); }
+  #hour-axis { position:sticky; left:0; z-index:1; width:var(--plot-left); height:0; pointer-events:none; }
+  #hour-axis > div { position:relative; background:var(--card); color:var(--muted); font-size:12px; }
+  #hour-axis span { position:absolute; right:7px; transform:translateY(-50%); }
+  #hour-track { display:grid; margin-left:var(--plot-left); grid-template-columns:repeat(var(--hours),minmax(0,1fr)); }
+  #sun-window { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline; margin:15px 4px 8px; font-size:14px; }
+  #sun-window b { color:#ffca64; }
+  #hour-track > div { text-align:center; padding:8px 0; border-radius:9px; font-size:13px; }
+  #hour-track .present { background:#ffffff0d; outline:1px solid #ffffff20; outline-offset:-1px; }
+  #hour-track b { display:block; color:#ffca64; font-weight:550; }
+  #hour-track i { display:inline-block; width:8px; margin:0 2px; border-radius:4px 4px 1px 1px; background:linear-gradient(#ffce68,#e9a63288); }
+  #hour-track i+i { background:linear-gradient(#67cfff,#419cd488); }
+  #hour-track .bars { height:46px; display:flex; align-items:flex-end; justify-content:center; margin:4px 0; }
+  #hour-track .weather { height:41px; }
+  #hour-track .weather small { font-size:11px; }
+  .review-list { display:grid; grid-template-columns:repeat(7,1fr); gap:8px; margin-top:14px; }
+  .review-list div { display:grid; gap:4px; text-align:center; font-size:13px; }
+  .review-list i { display:block; background:var(--sun); height:4px; border-radius:2px; }
+  .review-list i+i { background:var(--good); }
+  #strategy { background:radial-gradient(ellipse at 85% 0%,#42bd8a13,transparent 60%),var(--card); }
+  .strategy-top,#strategy-key { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; justify-content:space-between; }
+  #plan-range { display:flex; padding:3px; background:var(--bg); border-radius:12px; }
+  #plan-range button,#zone-track button { background:transparent; color:var(--muted); font-size:13px; padding:9px 14px; }
+  #plan-range [aria-pressed=true],#zone-track [aria-pressed=true] { background:#31443f; color:#80edbd; }
+  #strategy-chart { height:244px; }
+  #strategy-key { font-size:12px; justify-content:center; color:var(--muted); }
+  .strategy-bottom { display:grid; grid-template-columns:1.3fr 1fr; gap:24px; border-top:1px solid var(--border); padding-top:16px; margin-top:16px; }
+  .strategy-bottom:has(#plan-cost[hidden]) { grid-template-columns:1fr; }
+  #plan-cost p:last-of-type b { color:#76e2b4; }
+  #sun-window small { margin-left:auto; }
+  .schedule-line { display:grid; grid-template-columns:auto 1fr auto; align-items:baseline; gap:10px; font-size:14px; padding:7px 0; }
+  .schedule-line time { color:var(--muted); font-size:12px; }
+  .schedule-line b { font-weight:500; }
+  #plan-cost { background:#15191f; padding:16px; border-radius:12px; align-self:start; }
+  #plan-cost p { display:flex; justify-content:space-between; gap:12px; margin:8px 0; font-size:14px; }
+  #plan-cost p:last-of-type { border-top:1px solid var(--border); padding-top:9px; }
+  #zone-track { display:grid; grid-template-columns:repeat(6,1fr); gap:4px; }
+  #zone-track button { background:var(--bg); padding:9px 1px; min-width:0; font-size:12px; }
+  #zone-track b { display:block; font-size:16px; }
+  #zone-track [aria-current=time] { box-shadow:inset 0 -3px var(--accent); }
+  #zone-detail { padding:12px 0; font-size:14px; }
+  #zone-detail + details > summary,#schedule summary { color:var(--accent); cursor:pointer; padding:10px 0; font-size:14px; }
+  @media(max-width:1120px) { #hour-scale { min-width:calc(var(--plot-left) + var(--hours) * 62px); } }
+  @media(max-width:740px) {
+    .strategy-bottom { grid-template-columns:minmax(0,1fr); gap:12px; }
+    .story-top { padding:14px 12px; }
+    #sun-summary { display:block; }
+    #sun-summary .figures { justify-content:space-between; margin-top:10px; }
+    #sun-curve { height:148px; }
+    #sun-window small { width:100%; }
+    .figures { justify-content:space-between; gap:6px; margin-top:10px; }
+    .figures small { font-size:11px; }
+    #strategy-chart { height:192px; }
+    .schedule-line { font-size:13px; gap:6px; }
+    .schedule-line time { font-size:11px; }
+    .review-list { gap:4px; }
+    .review-list div,.review-list small { font-size:11px; }
+    #zone-track { gap:2px; }
+    #zone-track button { font-size:11px; }
+    #zone-track b { font-size:14px; }
+    #plan-range button { padding:10px 18px; }
+  }
+  #notice { padding:20px 22px 4px; overflow-wrap:anywhere; }
+  .why-heading { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:4px 12px; }
+  #why-title { font-size:21px; font-weight:600; line-height:1.25; }
+  #why-alert { margin-top:12px; color:var(--warn); font-size:14px; white-space:pre-line; }
+  #why-reasons { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:36px; margin-top:5px; }
+  #why-reasons article { display:grid; grid-template-columns:34px minmax(0,1fr); gap:12px; padding:17px 0; }
+  #why-reasons article:nth-child(n+3), #noticefull { border-top:1px solid var(--border); }
+  #why-reasons svg { width:34px; height:34px; padding:7px; border-radius:50%; color:var(--tone);
+    background:color-mix(in srgb,currentColor 10%,transparent); fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  #why-reasons h3 { font-size:16px; color:var(--text); font-weight:600; margin:2px 0 4px; line-height:1.35; }
+  #why-reasons p { font-size:14px; color:#bbc4d1; line-height:1.55; }
+  #why-reasons b { color:var(--text); font-weight:550; white-space:nowrap; }
+  #noticefull { font-size:14px; padding-bottom:6px; }
+  #noticefull summary { cursor:pointer; padding:13px 0; color:var(--accent); }
+  #noticetext { white-space:pre-line; }
+  @media(max-width:740px) {
+    #notice { padding:16px 13px 0; }
+    #why-title { font-size:18px; }
+    #why-reasons { grid-template-columns:1fr; }
+    #why-reasons article { gap:10px; padding:13px 0; }
+    #why-reasons article + article { border-top:1px solid var(--border); }
+    #why-reasons h3 { font-size:15px; }
+  }
 </style>
 </head>
 <body>
 <datalist id="entity-ids"></datalist>
 <header>
-  <h1>🔋 <span data-i18n="title">Solar Reserve</span></h1>
+  <h1><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 19h26M7 24h18m-13 5h8M8 19a8 8 0 0 1 16 0M16 3v4M5 8l3 3m19-3-3 3M2 14l2 1m26-1-2 1"/></svg> <span data-i18n="title">Solar Reserve</span></h1>
   <span class="badge" id="modebadge"></span>
   <button id="refresh" onclick="recalc()" data-i18n="btn_recalc">Пересчитать сейчас</button>
   <button id="langbtn" class="secondary" onclick="switchLang()">EN</button>
 </header>
 <nav class="tabs" role="tablist" aria-label="Navigation">
-  <button role="tab" id="tab-now" aria-controls="view-now" aria-selected="true" onclick="selectTab('now')" data-i18n="tab_now">Сейчас</button>
-  <button role="tab" id="tab-history" aria-controls="view-history" aria-selected="false" tabindex="-1" onclick="selectTab('history')" data-i18n="tab_history">История</button>
-  <button role="tab" id="tab-settings" aria-controls="view-settings" aria-selected="false" tabindex="-1" onclick="selectTab('settings')" data-i18n="tab_settings">Настройки</button>
+  <button role="tab" id="tab-now" aria-controls="view-now" aria-selected="true" onclick="selectTab('now')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg><span data-i18n="tab_now"></span></button>
+  <button role="tab" id="tab-forecast" aria-controls="view-forecast" aria-selected="false" tabindex="-1" onclick="selectTab('forecast')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v16h18M6 14l5-6 4 4 6-8"/></svg><span data-i18n="tab_forecast"></span></button>
+  <button role="tab" id="tab-optimization" aria-controls="view-optimization" aria-selected="false" tabindex="-1" onclick="selectTab('optimization')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5H4v16h16V5h-2M9 3h6v4H9zM8 12l3 3 5-5"/></svg><span class="tab-long" data-i18n="tab_optimization"></span><span class="tab-short" data-i18n="tab_plan"></span></button>
+  <button role="tab" id="tab-history" aria-controls="view-history" aria-selected="false" tabindex="-1" onclick="selectTab('history')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2"/></svg><span data-i18n="tab_history"></span></button>
+  <button role="tab" id="tab-settings" aria-controls="view-settings" aria-selected="false" tabindex="-1" onclick="selectTab('settings')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h10m4 0h4M3 12h3m4 0h11M3 18h11m4 0h3M17 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M10 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg><span data-i18n="tab_settings"></span></button>
 </nav>
 <div id="health" class="health" aria-live="polite"></div>
 <div id="alerts" aria-live="polite"></div>
 <main>
 <section id="view-now" role="tabpanel" aria-labelledby="tab-now">
-  <div id="decision" class="decision" aria-live="polite"></div>
+
+  <div class="notice" id="loading-now" data-i18n="loading_now"></div>
   <div id="empty-now" class="notice" hidden><p data-i18n="empty_now">Первого плана ещё нет. Проверьте сенсоры в настройках и запустите расчёт.</p><button class="secondary" onclick="selectTab('settings')" data-i18n="open_settings">Открыть настройки</button></div>
   <div id="content" style="display:none">
-  <div class="period" id="period"></div>
   <div class="grid overview">
-    <article class="card answer tint-solar" id="card-solar"><h3><span data-i18n="q_solar">Солнце на 24 часа</span> <span class="info" id="solar-info" hidden>ⓘ</span></h3><div class="when" id="solar-when"></div><div class="big" id="solar-value">—</div><div class="sub verdict" id="solar-now" hidden></div><div class="range" id="solar-range" hidden></div><div class="sub verdict" id="solar-split"></div></article>
-    <article class="card answer tint-battery"><h3><span data-i18n="overview_battery">Батарея сейчас</span> <span class="info" id="battery-info" hidden>ⓘ</span></h3><div class="when" id="battery-when"></div><div class="big" id="battery-value">—</div><div class="meter" id="battery-meter" hidden><i id="battery-fill"></i><b id="battery-floor"></b></div><div class="sub verdict" id="battery-energy"></div><div class="sub verdict" id="battery-autonomy"></div><div class="sub" id="battery-today"></div></article>
-    <article class="card answer tint-outage" id="card-outage"><h3><span data-i18n="q_outage">Если отключат свет</span> <span class="info" id="outage-info" hidden>ⓘ</span></h3><div class="when" id="outage-when"></div><div class="big" id="outage-value">—</div><div class="sub verdict" id="outage-status"></div><div class="sub" id="outage-today"></div></article>
-    <article class="card answer tint-night" id="card-night"><h3><span data-i18n="q_night">Ночной заряд из сети</span> <span class="info" id="night-info" hidden>ⓘ</span></h3><div class="when" id="night-when"></div><div class="big" id="night-value">—</div><div class="sub verdict" id="night-why"></div></article>
+    <article class="card answer tint-solar" id="card-solar">
+      <svg class="scene" viewBox="0 0 150 125" preserveAspectRatio="xMaxYMid meet" aria-hidden="true">
+        <defs>
+          <radialGradient id="dawn"><stop stop-color="#ffbc32" stop-opacity=".8"/><stop offset="1" stop-color="#f79427" stop-opacity="0"/></radialGradient>
+          <linearGradient id="disc" x2="0" y2="1"><stop stop-color="#fff7b4"/><stop offset="1" stop-color="#ffab24"/></linearGradient>
+        </defs>
+        <circle cx="88" cy="64" r="65" fill="url(#dawn)"/>
+        <circle cx="88" cy="64" r="25" fill="url(#disc)"/>
+        <path d="M32 56h28m-16-5h12m57 10h31m-25-5h10M52 29h10" stroke="#ffdc93" stroke-linecap="round" opacity=".6"/>
+        <path fill="currentColor" opacity=".23" d="M0 97 28 82 37 84 66 66 89 80 105 72 117 77 150 51V125H0Z"/>
+        <path fill="currentColor" opacity=".35" d="M0 112 51 87 62 92 88 78 95 81 128 64 150 76V125H0Z"/>
+        <path fill="#191e26" d="M0 123 72 94 94 99 150 74V125H0Z"/>
+      </svg>
+      <h3><span data-i18n="q_solar"></span><button type="button" class="info" id="solar-info" hidden>ⓘ</button></h3>
+      <div class="big" id="solar-value">—</div><div class="sub verdict" id="solar-now"></div><div class="sub" id="solar-band"></div>
+    </article>
+    <article class="card answer tint-battery" id="card-battery">
+      <svg class="scene" viewBox="0 0 150 125" preserveAspectRatio="xMaxYMid meet" aria-hidden="true">
+        <defs>
+          <linearGradient id="cell"><stop stop-color="#0c879f"/><stop offset=".55" stop-color="#47d4f0"/><stop offset="1" stop-color="#119ebd"/></linearGradient>
+        </defs>
+        <g transform="translate(87 64) skewY(-10)">
+          <rect x="-9" y="-40" width="18" height="7" rx="3" fill="#7addee"/>
+          <rect x="-24" y="-35" width="48" height="71" rx="9" fill="#193e4b" stroke="#7addee" stroke-width="2"/>
+          <svg x="-19" y="-30" width="38" height="61">
+            <rect id="cell-level" width="38" height="100%" y="100%" rx="5" fill="url(#cell)"/>
+          </svg>
+          <path d="M4-18-11 4h10l-3 14L12-5H2Z" fill="#e9fcff"/>
+        </g>
+      </svg>
+      <h3><span data-i18n="overview_battery"></span><button type="button" class="info" id="battery-info" hidden>ⓘ</button></h3>
+      <div class="big" id="battery-value">—</div><div class="sub verdict" id="battery-energy"></div><div class="meter" id="battery-meter" hidden><i id="battery-fill"></i><b id="battery-floor"></b><b id="battery-plan" style="background:var(--text)"></b></div><div class="sub" id="battery-limits"></div>
+    </article>
+    <article class="card answer tint-outage" id="card-outage">
+      <svg class="scene" viewBox="0 0 150 125" preserveAspectRatio="xMaxYMid meet" aria-hidden="true">
+        <g transform="translate(87 63)" stroke="currentColor" fill="none">
+          <circle r="47" opacity=".15"/><circle r="39" stroke-width="3" stroke-dasharray="1 5.126" opacity=".6"/>
+          <path d="M0-29Q11-21 24-20V-4Q24 17 0 29Q-24 17-24-4V-20Q-11-21 0-29Z" fill="currentColor" fill-opacity=".25" stroke-width="2"/>
+          <path id="shield-mark" d="M-10 0-3 7 11-8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+        </g>
+      </svg>
+      <h3><span data-i18n="q_outage"></span><button type="button" class="info" id="outage-info" hidden>ⓘ</button></h3>
+      <div class="big" id="outage-value">—</div><div class="sub verdict" id="outage-status"></div><div class="sub" id="outage-load"></div>
+    </article>
+    <article class="card answer tint-night" id="card-night">
+      <svg class="scene" viewBox="0 0 150 125" preserveAspectRatio="xMaxYMid meet" aria-hidden="true">
+        <path fill="#dfd1ff" d="M100 41a22 22 0 1 1-25-14 22 22 0 0 0 25 14"/>
+        <path fill="#f1eaff" d="m108 26 1.5 5 5 1.5-5 1.5-1.5 5-1.5-5-5-1.5 5-1.5zm-52 8 1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/>
+        <g fill="#d9c9ff"><circle cx="66" cy="16" r="1"/><circle cx="123" cy="47" r="1.5"/><circle cx="42" cy="55" r="1"/><circle cx="94" cy="20" r="1"/><circle cx="103" cy="62" r="1"/></g>
+        <path fill="currentColor" opacity=".23" d="M0 97 28 82 37 84 66 66 89 80 105 72 117 77 150 51V125H0Z"/>
+        <path fill="currentColor" opacity=".35" d="M0 112 51 87 62 92 88 78 95 81 128 64 150 76V125H0Z"/>
+        <path fill="#191e26" d="M0 123 72 94 94 99 150 74V125H0Z"/>
+      </svg>
+      <h3><span data-i18n="q_night"></span><button type="button" class="info" id="night-info" hidden>ⓘ</button></h3>
+      <div class="big" id="night-value">—</div><div class="sub verdict" id="night-why"></div><div class="sub" id="night-when"></div>
+    </article>
   </div>
-  <div class="card full" id="daycard" style="display:none">
-    <h3 data-i18n="day_title" data-hint="hint_day">Солнце и батарея по часам</h3>
-    <div class="chart-range daynav" role="group" aria-label="Day">
-      <button type="button" class="secondary" id="day-prev" onclick="stepDay(-1)">◀</button>
-      <b id="day-label" aria-live="polite"></b>
-      <button type="button" class="secondary" id="day-next" onclick="stepDay(1)">▶</button>
+  <div class="card full power-card">
+    <div class="power-head"><h3 data-i18n="power_title"></h3><span id="power-time"></span></div>
+    <div class="power-map">
+      <div class="power-node" data-port="solar">
+        <svg viewBox="0 0 64 64" aria-hidden="true">
+          <circle cx="41" cy="18" r="10" fill="currentColor" fill-opacity=".2"/>
+          <path d="M41 2v3m16 13h-3M25 18h3m2-11 2 2m20-2-2 2m3 20-2-2"/>
+          <path d="M11 24h38l9 24H2Z" fill="#443924"/><path d="M8 32h43M5 40h49M24 24l-3 24m16-24 3 24M27 48v8m7-8v8m-15 0h23"/>
+        </svg>
+        <div><span data-i18n="power_solar"></span><b>—</b><em></em></div>
+      </div>
+      <div class="power-links" aria-hidden="true">
+        <svg viewBox="0 0 400 200" preserveAspectRatio="none">
+          <g data-port="solar"><path pathLength="104" d="M0 50H105C150 50 125 100 180 100H200"/><path class="signal" pathLength="104" d="M0 50H105C150 50 125 100 180 100H200"/></g>
+          <g data-port="home"><path pathLength="104" d="M400 50H295C250 50 275 100 220 100H200"/><path class="signal" pathLength="104" d="M400 50H295C250 50 275 100 220 100H200"/></g>
+          <g data-port="grid"><path pathLength="104" d="M0 150H105C150 150 125 100 180 100H200"/><path class="signal" pathLength="104" d="M0 150H105C150 150 125 100 180 100H200"/></g>
+          <g data-port="battery"><path pathLength="104" d="M400 150H295C250 150 275 100 220 100H200"/><path class="signal" pathLength="104" d="M400 150H295C250 150 275 100 220 100H200"/></g>
+        </svg>
+        <div class="power-hub"><svg viewBox="0 0 32 40"><path d="M19 1 3 23h11l-2 16 17-23H18Z"/></svg></div>
+      </div>
+      <div class="power-node right" data-port="home">
+        <svg viewBox="0 0 64 64" aria-hidden="true">
+          <path d="M10 28v27h44V28L32 9Z" fill="currentColor" fill-opacity=".1"/>
+          <path d="M3 30 32 5l29 25M45 15V8h7v13M17 55V35h12v20m7-25h11v12H36Z"/>
+          <path d="M38 32h7v8h-7z" fill="currentColor" stroke="none"/>
+        </svg>
+        <div><span data-i18n="power_home"></span><b>—</b><em></em></div>
+      </div>
+      <div class="power-node" data-port="grid">
+        <svg viewBox="0 0 64 64" aria-hidden="true">
+          <path d="M15 59 29 8h6l14 51M17 52l24-20-14-13m20 33L23 32l14-13M13 59h38M25 18h14M21 30h22"/>
+          <path d="M29 10 9 21h46L35 10M24 24 4 35h56L40 24M10 21v6m44-6v6M5 35v6m54-6v6"/>
+        </svg>
+        <div><span data-i18n="power_grid"></span><b>—</b><em></em></div>
+      </div>
+      <div class="power-node right" data-port="battery">
+        <svg viewBox="0 0 64 64" aria-hidden="true">
+          <rect x="13" y="9" width="38" height="49" rx="6" fill="currentColor" fill-opacity=".12"/>
+          <path d="M25 8V4h14v4M20 49h24M20 53h24"/><path d="m35 15-12 16h8l-2 11 12-17h-8Z" fill="currentColor"/>
+        </svg>
+        <div><span data-i18n="power_battery"></span><b>—</b><em></em></div>
+      </div>
     </div>
+  </div>
+  <div class="energy">
+    <div class="card" id="energy-card" hidden>
+      <div class="energy-head"><h3 data-i18n="energy_today"></h3><button onclick="selectTab('forecast',true)" data-i18n="chart_more"></button></div>
+      <div class="key"><span style="--dot:var(--sun)" data-i18n="band_pv"></span><span style="--dot:var(--accent)" data-i18n="overview_battery"></span><span data-i18n="reserve_line"></span><small data-i18n="dashed"></small></div>
+      <div class="echart" id="energy-chart"></div>
+    </div>
+    <div class="card">
+      <h3 data-i18n="flow_title"></h3><div id="solar-split"></div>
+      <div id="solar-range" hidden></div>
+    </div>
+  </div>
+  <details class="card full" id="risk" hidden>
+    <summary>
+      <div class="risk-title"><span data-i18n="risk_title"></span><span id="risk-windows"></span></div>
+      <div id="risk-hours" aria-hidden="true"></div>
+      <div class="ticks" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+    </summary>
+    <div class="sub" id="risk-detail"></div>
+  </details>
+  <div id="decision" class="decision" aria-live="polite"></div>
+  </div>
+</section>
+<section id="view-forecast" role="tabpanel" aria-labelledby="tab-forecast" hidden>
+  <div class="notice" id="forecast-empty" data-i18n="no_data"></div>
+  <div class="card full" id="daycard" style="display:none">
+    <div class="day-toolbar">
+      <h3 data-i18n="day_title" data-hint="hint_day"></h3>
+      <div class="chart-range daynav" role="group" aria-label="Day">
+        <button type="button" class="secondary" id="day-prev" onclick="stepDay(-1)">‹</button>
+        <b id="day-label" aria-live="polite"></b>
+        <button type="button" class="secondary" id="day-next" onclick="stepDay(1)">›</button>
+      </div>
+      <button type="button" class="secondary" data-expand-chart="daychart0" aria-haspopup="dialog" data-i18n="chart_expand"></button>
+    </div>
+    <div id="sun-story" class="story">
+      <div class="story-top">
+        <div id="sun-summary"></div>
+      </div>
+      <div id="sun-window"></div>
+      <div id="hour-scroll" tabindex="0" role="region" aria-labelledby="day-label">
+        <div id="hour-scale">
+          <div id="hour-axis" aria-hidden="true"></div>
+          <div id="sun-curve" class="echart"></div>
+          <div id="hour-track"></div>
+        </div>
+      </div>
+    </div>
+    <div class="dayhead" id="dayhead0"></div>
+    <div id="layer-controls">
+      <button id="toggle-layers" class="secondary" aria-controls="day-layers" aria-expanded="false" data-i18n="chart_layers"></button>
+      <div id="day-layers"></div>
+    </div>
+    <div class="echart" id="daychart0"></div>
     <div class="sub daylegend">
-      <span><i class="hatch"></i><span data-i18n="day_hatch_legend">штриховка — урезано: батарея была полной, панели могли больше</span></span>
+      <span id="legendhatch"><i class="hatch"></i><span data-i18n="day_hatch_legend">штриховка — урезано: батарея была полной, панели могли больше</span></span>
       <span id="legendcheap" style="display:none"><i style="background:rgba(79,195,247,.25)"></i><span data-i18n="day_cheap_legend">голубой фон — дешёвый тариф</span></span>
       <span id="legendoutage" style="display:none"><i style="background:rgba(239,83,80,.35)"></i><span data-i18n="day_outage_legend">красный фон — отключение сети</span></span>
-      <span class="muted" data-i18n="day_legend_note">легенда графика кликабельна · масштаб: Ctrl+колесо или щипок</span>
+      <span class="muted" data-i18n="day_legend_note">Нажмите на слой, чтобы скрыть его. Для масштаба используйте Ctrl и колесо или жест двумя пальцами.</span>
     </div>
     <div class="sub" id="daynote"></div>
-    <div class="dayhead" id="dayhead0"></div>
-    <div class="chart-tools"><button type="button" class="secondary" data-expand-chart="daychart0" aria-haspopup="dialog" data-i18n="chart_expand">Развернуть</button></div>
-    <div class="echart" id="daychart0" style="height:385px"></div>
   </div>
 
+  <div id="sun-review" class="card full" hidden></div>
+</section>
+<section id="view-optimization" role="tabpanel" aria-labelledby="tab-optimization" hidden>
+  <div class="notice" id="optimization-empty" data-i18n="no_data"></div>
+  <div id="optimization-content" hidden>
+  <div class="card full story" id="strategy" hidden>
+    <div class="strategy-top">
+      <div><h2 id="strategy-title"></h2><div class="sub" id="strategy-why"></div></div>
+      <div id="plan-range"><button type="button" data-span="24">24</button><button type="button" data-span="48">48</button></div>
+    </div>
+    <div id="strategy-values" class="figures"></div>
+    <div id="strategy-chart" class="echart"></div>
+    <div id="strategy-key"></div>
+    <div class="strategy-bottom">
+      <div id="schedule"></div>
+      <div id="plan-cost"></div>
+    </div>
+  </div>
+  <section class="card full" id="notice" aria-labelledby="why-title">
+    <div class="why-heading">
+      <h2 id="why-title" data-i18n="why_title"></h2>
+      <span id="why-when" class="muted"></span>
+    </div>
+    <div id="why-alert" hidden></div>
+    <div id="why-reasons"></div>
+    <details id="noticefull">
+      <summary data-i18n="plan_full">Полный отчёт</summary>
+      <div id="noticetext"></div>
+      <div id="noticefulltext" class="report-groups"></div>
+    </details>
+  </section>
+  <div class="period" id="period"></div>
   <div class="card full">
     <h3 data-i18n="zones_title" data-hint="hint_zones">Зоны TOU инвертора</h3>
     <div class="sub" id="zones-note" style="margin-bottom:8px"></div>
+    <div id="zone-track"></div>
+    <div id="zone-detail" aria-live="polite"></div>
+    <details><summary data-i18n="all_zones"></summary>
     <table>
       <thead><tr><th data-i18n="th_zone">Зона</th><th data-i18n="th_start">Старт</th><th data-i18n="th_cur_soc" data-hint="hint_cur_soc">Сейчас в инверторе</th><th data-i18n="th_zone_plan" data-hint="hint_zone_plan">По плану</th><th data-i18n="th_zone_charge" data-hint="hint_zone_charge">Заряд из сети</th><th data-i18n="th_why">Почему</th></tr></thead>
       <tbody id="zones"></tbody>
     </table>
+    </details>
   </div>
 
   <details class="card full" id="journal-card">
@@ -237,12 +724,6 @@
     </table></div>
   </details>
   <details class="plan-details" id="plan-details"><summary data-i18n="plan_details">Подробности плана</summary>
-  <section class="notice" id="notice" style="display:none;white-space:normal;margin-top:14px">
-    <h3 data-i18n="shadow_plan_title">Теневой план батареи</h3>
-    <div id="noticetext" style="white-space:pre-line;margin-top:8px"></div>
-    <details id="noticefull" class="setting-help" style="margin-top:8px" hidden><summary data-i18n="plan_full">Полный отчёт</summary>
-      <div id="noticefulltext" class="report-groups"></div></details>
-  </section>
   <div class="grid" style="margin-top:14px">
     <div class="card"><h3 data-i18n="card_rec">Рекомендуемый пол SOC</h3><div class="big"><span id="rec">—</span><span class="chip" id="delta"></span></div><div class="sub" id="curfloor"></div></div>
     <div class="card"><h3 data-i18n="card_load">Нагрузка, 24 ч</h3><div class="big" id="load">—</div><div class="sub" id="loadband"></div></div>
@@ -405,7 +886,7 @@ const I18N = {
     btn_diag: "Скачать данные для диагностики",
     diag_note: "Архив для разбора прогноза: замеры, прогнозы, отчёты, модели и настройки. В нём координаты установки — передавайте его лично, не в общий чат.",
     btn_retrain: "Переобучить модели", btn_retraining: "Обучаю…",
-    btn_recalc: "Пересчитать сейчас", btn_recalcing: "Считаю…",
+    btn_recalc: "Пересчитать", btn_recalcing: "Считаю…",
     btn_save: "Сохранить", btn_saving: "Сохраняю…",
     ents_title: "Проверка и настройка сущностей",
     ents_problems: "— проблем: {n}", ents_ok: "— все на месте",
@@ -427,9 +908,9 @@ const I18N = {
     entities_other: "Другие сущности",
     save_failed: "Не сохранилось: ", saved_rejected: "Сохранено, но эти ключи отклонены: ",
     card_rec: "Рекомендуемый пол SOC", card_load: "Нагрузка, 24 ч", card_load_today: "Нагрузка, сегодня",
-    day_title: "Солнце и батарея по часам",
+    day_title: "Энергия по часам",
     day_hatch_legend: "штриховка — урезано: батарея была полной, панели могли больше",
-    day_legend_note: "легенда графика кликабельна · масштаб: Ctrl+колесо или щипок",
+    day_legend_note: "Нажмите на слой, чтобы скрыть его. Для масштаба используйте Ctrl и колесо или жест двумя пальцами.",
     floor_title: "Пол SOC по часам (плавающий)",
     opt_title: "Оптимальный план (MILP-оптимизатор)",
     zones_title: "Зоны TOU инвертора",
@@ -491,10 +972,10 @@ const I18N = {
     hh_forecast: "прогноз", hh_forecast_now: "уточнённый прогноз", hh_none: "нет", hh_actual: "факт", hh_so_far: "с начала часа {v} кВт·ч", hh_now: ", сейчас {v}",
     hh_throttled: " — урезано: батарея была полной, панели могли больше",
     hh_soc: "SOC", hh_soc_plan: "план SOC", hh_solcast: "Solcast",
-    ser_forecast: "Прогноз", ser_forecast_now: "Прогноз, уточнённый", ser_band: "Коридор P10–P90", ser_actual: "Факт",
+    ser_forecast: "Солнце, прогноз", ser_forecast_now: "Уточнённый прогноз", ser_band: "P10–P90", ser_actual: "Солнце, факт",
     ser_soc_actual: "Заряд, факт", ser_soc_plan: "Заряд, план",
     ser_charge_plan: "Заряд по плану", ser_floor: "Пол (резерв)", ser_floor_soc: "Пол SOC",
-    ser_grid_actual: "Сеть, факт", ser_grid_plan: "Сеть, план", ser_floor_plan: "Пол, план",
+    ser_grid_actual: "Сеть, факт", ser_grid_plan: "Сеть, план", ser_floor_plan: "Резерв, план",
     mark_now: "сейчас",
     day_forecast: "прогноз {v} кВт·ч", day_produced: " · выработано {v} кВт·ч",
     day_expected: " · с учётом факта ожидаем за день ≈{v} кВт·ч",
@@ -606,7 +1087,7 @@ const I18N = {
     btn_diag: "Download diagnostics data",
     diag_note: "An archive for checking the forecast: measurements, forecasts, reports, models and settings. It holds the site's coordinates — share it privately, not in a group chat.",
     btn_retrain: "Retrain models", btn_retraining: "Training…",
-    btn_recalc: "Recalculate now", btn_recalcing: "Calculating…",
+    btn_recalc: "Recalculate", btn_recalcing: "Calculating…",
     btn_save: "Save", btn_saving: "Saving…",
     ents_title: "Entity check and setup",
     ents_problems: "— problems: {n}", ents_ok: "— all present",
@@ -628,7 +1109,7 @@ const I18N = {
     entities_other: "Other entities",
     save_failed: "Save failed: ", saved_rejected: "Saved, but these keys were rejected: ",
     card_rec: "Recommended SOC floor", card_load: "Load, 24 h", card_load_today: "Load, today",
-    day_title: "Solar and battery by hour",
+    day_title: "Hourly energy",
     day_hatch_legend: "hatching — clipped: the battery was full, the panels could give more",
     day_legend_note: "the chart legend is clickable · zoom: Ctrl+wheel or pinch",
     floor_title: "SOC floor by hour (floating)",
@@ -692,10 +1173,10 @@ const I18N = {
     hh_forecast: "forecast", hh_forecast_now: "updated forecast", hh_none: "none", hh_actual: "actual", hh_so_far: "{v} kWh so far this hour", hh_now: ", now {v}",
     hh_throttled: " — clipped: the battery was full, the panels could give more",
     hh_soc: "SOC", hh_soc_plan: "plan SOC", hh_solcast: "Solcast",
-    ser_forecast: "Forecast", ser_forecast_now: "Forecast, updated", ser_band: "P10–P90 corridor", ser_actual: "Actual",
+    ser_forecast: "Solar forecast", ser_forecast_now: "Forecast, updated", ser_band: "P10–P90 range", ser_actual: "Solar actual",
     ser_soc_actual: "Charge, actual", ser_soc_plan: "Charge, plan",
     ser_charge_plan: "Planned charge", ser_floor: "Floor (reserve)", ser_floor_soc: "SOC floor",
-    ser_grid_actual: "Grid, actual", ser_grid_plan: "Grid, plan", ser_floor_plan: "Floor, plan",
+    ser_grid_actual: "Grid, actual", ser_grid_plan: "Grid, plan", ser_floor_plan: "Reserve plan",
     mark_now: "now",
     day_forecast: "forecast {v} kWh", day_produced: " · produced {v} kWh",
     day_expected: " · with that, ≈{v} kWh expected for the day",
@@ -779,7 +1260,7 @@ const I18N = {
     choice_auto: "Auto — model comparison", choice_ecmwf: "ECMWF — IFS HRES",
     choice_icon: "ICON — Seamless", choice_gfs: "GFS — Seamless",
     time_placeholder: "HH:MM",
-    hint_day: "Yellow — forecast panel output by hour, the pale halo around it is the P10–P90 corridor. Green — what the panels actually produced (hourly average; instantaneous power in the current hour). Hatching — an hour when the battery was full and the inverter clipped the panels: green below yellow there is not a forecast error. Red — grid exchange: solid line actual, dashed plan. Blue background — cheap tariff, red background — grid outage. Below — battery charge: solid line is actual, dashed is the optimizer plan, the grey step line is the reserve floor. Hover an hour for details.",
+    hint_day: "Yellow — forecast panel output by hour, the pale halo around it is the P10–P90 range. Green — what the panels actually produced (hourly average; instantaneous power in the current hour). Hatching — an hour when the battery was full and the inverter clipped the panels: green below yellow there is not a forecast error. Red — grid exchange: solid line actual, dashed plan. Blue background — cheap tariff, red background — grid outage. Below — battery charge: solid line is actual, dashed is the optimizer plan, the grey step line is the reserve floor. Hover an hour for details.",
     hint_floor: "Outage reserve by hour: the height is the charge level not to discharge below this hour. Hover a bar to see the hour and value.",
     hint_opt: "Battery charge by hour in the optimal 48-hour plan: when to charge from the grid at the cheap price and when to spend. Hover a bar — hour and SOC.",
     hint_zones: "Inverter time-of-use programs. A zone's Batt% is both the lower discharge threshold and the grid-charge target when grid charging is enabled in the zone.",
@@ -796,7 +1277,7 @@ const I18N = {
     hint_curt_loss: "Solar the panels could have produced but the inverter clipped: the battery was full and there is no grid export.",
     hint_min_soc: "The lowest battery charge of the day.",
     hint_grid_down: "How many hours of the day had no grid.",
-    hint_metrics: "How far the median forecast missed by day and whether the actual value fell inside the P10–P90 corridor.",
+    hint_metrics: "How far the median forecast missed by day and whether the actual value fell inside the P10–P90 range.",
     hint_history: "Which floor the add-on recommended on past days and which one was set on the inverter then.",
   },
 };
@@ -863,6 +1344,7 @@ function switchLang() { setLang(LANG === "ru" ? "en" : "ru"); }
 function setLang(value, save = true) {
   LANG = value;
   langWrite(LANG);
+  refreshPower();
   if (save) savePrefs({lang: LANG});
   applyStatic();
   renderOverview();
@@ -891,11 +1373,14 @@ async function load() {
       // Today for the sun tile; a failure only takes the tile back to 24 hours.
       fetch("api/day_charts?day=0").then(r => r.ok ? r.json() : null).catch(() => null),
     ]);
-  } catch (e) { console.error(e); panelOnline = false; renderOverview(); return; }
+  } catch (e) { console.error(e); panelOnline = false; panelLoaded = true; renderOverview(); return; }
   // The add-on answered. A failure below is the page's own (an old script in
   // the browser cache, data it did not expect): say that, not "no connection".
   const [latest, history, status, metrics, dailyData, todayData] = data;
+  panelLoaded = true;
+  const hadReport = !!lastReport;
   lastReport = latest; lastStatus = status; panelOnline = true; panelError = "";
+  if (hadReport !== !!latest) refreshPower();
   lastToday = todayData && todayData.day === 0 && Array.isArray(todayData.days) ? todayOf(todayData) : null;
   try {
     renderOverview();
@@ -903,6 +1388,7 @@ async function load() {
     renderStatus(status);
     renderMetrics(metrics);
     renderReview(latest?.data || {}, metrics.days || [], status.write_journal || []);
+    renderSolarReview(dailyData.days || []);
     renderDaily(dailyData.days || []);
     renderHistory(history);
     if (latest) render(latest);
@@ -1536,11 +2022,9 @@ function render(r) {
   document.getElementById("content").style.display = "block";
   lastReport = r;
   renderOverview();
-  const n = document.getElementById("notice");
-  n.style.display = "block";
   // Older reports have no short summary: show their full text as before.
   document.getElementById("noticetext").textContent = r.summary || r.notification;
-  document.getElementById("noticefull").hidden = !r.summary;
+  document.getElementById("noticefull").hidden = !(r.summary || r.notification);
   renderReportGroups(r.summary ? r.notification : "");
   const a = r.advisory;
   document.getElementById("period").innerHTML = periodLine(r);
@@ -1808,13 +2292,12 @@ function hourHint(h, next) {
   return txt;
 }
 
-// Charts: Apache ECharts (bundled under vendor/, Apache-2.0). Colors are the
-// validated dark-surface slots: forecast #c98500, actual #199e70, SOC #3987e5.
-const EC = {ink: "#9aa3b2", grid: "#2c313c", text: "#e6e8ee", surface: "#1c1f26",
-  forecast: "#c98500", band: "rgba(201,133,0,.25)", actual: "#199e70", soc: "#3987e5",
-  gridLine: "#ef5350"};
+// Charts: Apache ECharts (bundled under vendor/, Apache-2.0).
+const EC = {ink: "#9aa3b2", grid: "#2c313c", text: "#e8ebef", surface: "#1c2028",
+  forecast: "#eab83d", band: "rgba(234,184,61,.19)", actual: "#42bd8a", soc: "#36b5d9",
+  gridLine: "#ff8275"};
 const TOOLTIP = {backgroundColor: "#2a2f3a", borderColor: "#3a404c", confine: true,
-  textStyle: {color: EC.text, fontSize: 13}, extraCssText: "border-radius:8px;max-width:320px;white-space:normal"};
+  textStyle: {color: EC.text, fontSize: 13}, extraCssText: "border-radius:8px;max-width:min(320px,calc(100vw - 75px));white-space:normal"};
 
 function chartOf(id) {
   const el = document.getElementById(id);
@@ -1836,6 +2319,10 @@ function seriesKey(name) {
 function legendChanged(id, event) {
   const kind = chartKind(id), key = seriesKey(event.name);
   if (!key) return;
+  if (kind === "day") {
+    for (const button of document.querySelectorAll("#day-layers button"))
+      button.setAttribute("aria-pressed", String(event.selected[button.textContent] !== false));
+  }
   const hidden = new Set(HIDDEN[kind] || []);
   if (event.selected[event.name]) hidden.delete(key); else hidden.add(key);
   HIDDEN[kind] = [...hidden];
@@ -1924,9 +2411,8 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
   const xAxis = (grid, show) => Object.assign(axisX(labels), {gridIndex: grid,
     axisLabel: {show, color: EC.ink, interval: narrow ? 5 : 2}});
   const legend = [t("ser_forecast"), t("ser_band"), t("ser_actual"),
-    t("ser_grid_actual"), t("ser_grid_plan"),
-    t("ser_soc_actual"), t("ser_soc_plan"), t("ser_floor_plan"),
-    t("ser_load_actual"), t("ser_load_forecast")];
+    t("ser_load_actual"), t("ser_load_forecast"), t("ser_grid_actual"), t("ser_grid_plan"),
+    t("ser_soc_actual"), t("ser_soc_plan"), t("ser_floor_plan")];
   const solcast = day.hours.some(h => h.solcast_kw != null);
   if (solcast) legend.splice(3, 0, t("ser_solcast"));
   const updated = day.hours.some(h => h.updated_kw != null);
@@ -1934,7 +2420,7 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
   return {
     animationDurationUpdate: expanded ? 0 : 600,
     axisPointer: {link: [{xAxisIndex: "all"}], lineStyle: {color: "rgba(230,232,238,.35)"}},
-    legend: legendStyle(legend, "day"),
+    legend: {...legendStyle(legend, "day"), show:false},
     tooltip: Object.assign({trigger: "axis", axisPointer: {type: "shadow",
       shadowStyle: {color: "rgba(230,232,238,.05)"}}}, TOOLTIP, {
       formatter: params => {
@@ -1966,14 +2452,14 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
        showSymbol: false, connectNulls: false, lineStyle: {width: 2, type: "dashed", color: EC.forecast},
        itemStyle: {color: EC.forecast}, data: day.hours.map(h => h.updated_kw)}] : []),
       ...(solcast ? [{name: t("ser_solcast"), type: "line", xAxisIndex: 0, yAxisIndex: 0, z: 4,
-       showSymbol: false, connectNulls: false, lineStyle: {width: 2, type: "dashed", color: "#b39ddb"},
-       itemStyle: {color: "#b39ddb"}, data: day.hours.map(h => h.solcast_kw ?? null)}] : []),
+       showSymbol: false, connectNulls: false, lineStyle: {width: 2, type: "dashed", color: "#f6a15a"},
+       itemStyle: {color: "#f6a15a"}, data: day.hours.map(h => h.solcast_kw ?? null)}] : []),
       {name: t("ser_load_actual"), type: "line", xAxisIndex: 0, yAxisIndex: 0,
-       showSymbol: false, connectNulls: false, lineStyle: {width: 2, color: "#e6ac63"},
-       itemStyle: {color: "#e6ac63"}, data: day.hours.map(h => h.load_actual_kw ?? null)},
+       showSymbol: false, connectNulls: false, lineStyle: {width: 2, color: "#bba0ef"},
+       itemStyle: {color: "#bba0ef"}, data: day.hours.map(h => h.load_actual_kw ?? null)},
       {name: t("ser_load_forecast"), type: "line", xAxisIndex: 0, yAxisIndex: 0,
-       showSymbol: false, connectNulls: false, lineStyle: {width: 2, type: "dashed", color: "#e6ac63"},
-       itemStyle: {color: "#e6ac63"}, data: day.hours.map(h => h.load_forecast_kw ?? null)},
+       showSymbol: false, connectNulls: false, lineStyle: {width: 2, type: "dashed", color: "#bba0ef"},
+       itemStyle: {color: "#bba0ef"}, data: day.hours.map(h => h.load_forecast_kw ?? null)},
       {name: t("ser_grid_actual"), type: "line", xAxisIndex: 0, yAxisIndex: 0, smooth: 0.3,
        showSymbol: false, connectNulls: false, lineStyle: {width: 2, color: EC.gridLine},
        itemStyle: {color: EC.gridLine}, data: day.hours.map(h => h.grid_actual_kw)},
@@ -2028,17 +2514,20 @@ function renderDayCharts(data, id) {
     }
     return;
   }
+  document.getElementById("forecast-empty").hidden = true;
   card.style.display = "block";
   chartDay = data.day ?? chartDay;  // the server may have clamped the offset
   chartDayRange = [data.min_day ?? 0, data.max_day ?? 1];
   const day = PanelState.chartForecast(todayOf(data));
   if (chartDay === 0) { lastToday = todayOf(data); renderOverview(); }  // one answer for the tile and the chart
   dayArrows();
+  renderSunStory(day);
   const weekday = new Intl.DateTimeFormat(locale(), {weekday: "short", timeZone: "UTC"})
     .format(new Date(day.date_iso + "T00:00:00Z"));
   document.getElementById("day-label").textContent = (pick(day, "label") || weekday) + ", " + day.date;
   document.getElementById("daynote").textContent = pick(data, "plan_note") || "";
   const anyHour = flag => day.hours.some(h => h[flag]);
+  document.getElementById("legendhatch").hidden = !anyHour("throttled");
   document.getElementById("legendcheap").style.display = anyHour("cheap") ? "" : "none";
   document.getElementById("legendoutage").style.display = anyHour("outage") ? "" : "none";
   const v = x => displayNumber(x);
@@ -2057,8 +2546,31 @@ function renderDayCharts(data, id) {
   if (day.forecast_from) head += " · " + t("forecast_from", {h: day.forecast_from});
   document.getElementById("dayhead0").innerHTML = head;
   const el = document.getElementById("daychart0");
-  chartOf("daychart0").setOption(dayOption(day, data.now_fraction || 0,
-    el.offsetWidth < 520, !!el.closest('#chart-dialog'), el.clientHeight));
+  const chart = chartOf("daychart0");
+  const option = dayOption(day, data.now_fraction || 0, el.offsetWidth < 520,
+    !!el.closest('#chart-dialog'), el.clientHeight);
+  chart.setOption(option, {replaceMerge:["series"]});
+  // Keep ECharts in charge of toggling and saved visibility. Native buttons wrap on small screens.
+  const layers = document.getElementById("day-layers");
+  const focused = layers.contains(document.activeElement) ? document.activeElement.textContent : null;
+  layers.replaceChildren();
+  let group;
+  for (const name of option.legend.data) {
+    if (!group || [t("ser_load_actual"), t("ser_grid_actual"), t("ser_soc_actual")].includes(name)) {
+      group = document.createElement("div");
+      layers.append(group);
+    }
+    const series = option.series.find(item => item.name === name);
+    const button = document.createElement("button");
+    button.textContent = name;
+    button.classList.toggle("bar-key", series.type === "custom");
+    button.style.setProperty("--sample", series.lineStyle?.type || "solid");
+    button.style.setProperty("--line", series.itemStyle.color);
+    button.setAttribute("aria-pressed", String(option.legend.selected[name]));
+    button.onclick = () => chart.dispatchAction({type:"legendToggleSelect",name});
+    group.append(button);
+    if (focused === name) button.focus({preventScroll:true});
+  }
 }
 
 // Own tooltip, not the title attribute: the Home Assistant apps embed the
@@ -2082,13 +2594,15 @@ function applyHints() {
     current = el;
     tip.textContent = el.dataset.hintText;
     tip.style.display = "block";
-    const box = el.getBoundingClientRect();
+    const box = (el.closest(".answer") || el).getBoundingClientRect();
     let top = box.bottom + 6;
     if (top + tip.offsetHeight > window.innerHeight - 8) top = Math.max(8, box.top - tip.offsetHeight - 6);
     tip.style.left = Math.max(8, Math.min(box.left, window.innerWidth - tip.offsetWidth - 8)) + "px";
     tip.style.top = top + "px";
   };
   const hide = () => { clearTimeout(timer); tip.style.display = "none"; current = null; };
+  document.addEventListener("focusout", e => { if (e.target === current) hide(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") hide(); });
   document.addEventListener("mouseover", e => {
     const el = e.target.closest(".hint");
     if (el === current) return;
@@ -2099,7 +2613,7 @@ function applyHints() {
   document.addEventListener("click", e => {
     const el = e.target.closest(".hint");
     if (!el) { hide(); return; }
-    if (current === el) hide();
+    if (current === el && e.detail !== 0) hide();
     else { clearTimeout(timer); show(el); }
   });
   window.addEventListener("scroll", hide, {passive: true});

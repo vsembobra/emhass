@@ -421,3 +421,13 @@ def test_produced_counts_the_current_hour_so_far(site, monkeypatch):
 def test_hours_say_whether_the_audit_observed_them(site):
     hours = charts.day_charts(site, now=NOW, live=False)["days"][0]["hours"]
     assert hours[10]["observed"] and not hours[13]["observed"]
+
+
+def test_weather_uses_stored_snapshot_only_for_upcoming_hours(site, monkeypatch):
+    times = pd.date_range(NOW.replace(minute=0), periods=2, freq="h")
+    weather = pd.DataFrame({"temperature_2m": [4, 6], "cloud_cover": [50, 70]}, index=times)
+    monkeypatch.setattr(pipeline, "archived_weather", lambda: weather)
+    hours = charts.day_charts(site, now=NOW, live=False)["days"][0]["hours"]
+    assert hours[11]["weather"] is None
+    assert hours[12]["weather"]["temperature_c"] == 5
+    assert hours[12]["weather"]["cloud_cover_pct"] == 60

@@ -349,8 +349,8 @@ def drop_states() -> None:
     _STATES = None
 
 
-def ha_get(path: str, timeout: float = 180):
-    states = _STATES
+def ha_get(path: str, timeout: float = 180, *, fresh: bool = False):
+    states = None if fresh else _STATES
     if (
         states is not None
         and path.startswith("/api/states/")

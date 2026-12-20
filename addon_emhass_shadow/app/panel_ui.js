@@ -23,10 +23,23 @@ const PANEL_I18N = {
     band_next4:'Ближайшие 4 часа', band_today:'До полуночи', band_tomorrow:'Завтра', band_night:'Перед дешёвым тарифом',
     band_label:'Прогноз', band_pv:'Солнце', band_load:'Дом',
     shadow_plan_title:'Теневой план батареи',
-    tab_now:'Сейчас', tab_history:'История', tab_settings:'Настройки',
+    tab_now:'Обзор', tab_plan:'План', chart_layers:'Слои графика', tab_forecast:'Прогноз', tab_optimization:'Оптимизация',
+    battery_at_plan:'При расчёте ≈{v} кВт·ч', power_live:'Онлайн · {v}', power_poll:'Опрос · {v}', battery_snapshot:'Батарея · отчёт',
+    power_title:'Потоки энергии', power_solar:'Панели', power_home:'Дом', power_grid:'Сеть', power_battery:'Батарея',
+    power_source:'Генерация', power_load:'Потребление', power_import:'Импорт', power_export:'Экспорт',
+    power_charge:'Заряд', power_discharge:'Разряд', power_idle:'Нет потока', power_unknown:'Нет данных',
+    power_partial:'Часть данных · {v}', power_missing:'Нет текущих показаний',
+    loading_now:'Загружаем расчёт…', reserve_line:'Резерв', ready:'Резерв обеспечен', insufficient:'Недостаточно резерва',
+    energy_today:'Энергия сегодня', chart_more:'Подробный график →', dashed:'Пунктир — прогноз и план',
+    flow_title:'Солнечная энергия', flow_today:'По плану до конца дня', flow_next:'Ближайшие 24 часа',
+    flow_home:'В дом', flow_battery:'В батарею', flow_lost:'Излишки', quantiles:'Прогноз выработки',
+    risk_title:'Риск по истории отключений', risk_none:'Нет выделенных часов',
+    risk_stats:'Отключений — {n} за {d} дн. Средняя длительность — {h} ч. Выделены часы, когда сеть пропадала чаще.',
+    limits:'Инвертор {f}% · Рекомендация {p}%', required:'Нужно {h} ч · {v} кВт·ч', critical:'При нагрузке {kw} кВт без солнца',
+    bought:'Из сети {v} кВт·ч', zone_goal:'Цель зоны {p}%', produced:'Выработано ≈{v} кВт·ч', hours_unit:'ч', tab_history:'История', tab_settings:'Настройки',
     overview_battery:'Батарея', autonomy_unknown:'Недостаточно данных для оценки',
     snapshot_at:'Снимок при расчёте: {v}',
-    plan_details:'Подробности плана', plan_full:'Полный отчёт', opt_effective:'Сейчас используется {v} — выучено автонастройкой',
+    why_title:'Почему именно такой план?', plan_details:'Подробности плана', plan_full:'Полный отчёт', opt_effective:'Сейчас используется {v} — выучено автонастройкой',
     chart_expand:'Развернуть', chart_close:'Закрыть ✕',
     settings_search:'Поиск настроек', settings_advanced:'Расширенные',
     settings_shared:'Изменения сохраняются в общую конфигурацию аддона.',
@@ -58,15 +71,12 @@ const PANEL_I18N = {
     decision_title:'Что запланировано', ser_load_actual:'Потребление — факт', ser_load_forecast:'Потребление — прогноз',
     ser_solcast:'Солнце — Solcast',
     th_curtailment_loss:'Ограничение солнца, оценка',
-    overview_battery:'Батарея сейчас', battery_autonomy:'Без сети хватит на ≈{h} ч',
-    battery_spend:'Можно потратить ≈{v} кВт·ч', battery_floor_hint:'Нижний предел {f}% (оранжевая метка): ниже него батарея не разряжается, «можно потратить» считается до него.',
-    battery_note:'«Без сети хватит» — если сеть пропадёт прямо сейчас: расчёт для важных приборов ({kw} кВт), без подзарядки от солнца.',
-    solar_range_hint:'Пасмурно и ясно — границы прогноза: в 8 случаях из 10 выработка окажется между ними.', range_low:'пасмурно', range_mid:'ожидаем', range_high:'ясно',
+    battery_spend:'Доступно ≈{v} кВт·ч', battery_floor_hint:'Нижний предел {f}% (оранжевая метка): автономность рассчитана до минимального SOC из настроек.',
     application_deferred:'Изменений ждут записи: {n}', writes_count:'Команд HA: сегодня {d}, за 7 дней {w}',
-    q_outage:'Если отключат свет', q_solar:'Солнце на 24 часа', q_solar_today:'Солнце сегодня',
+    q_outage:'Автономность', q_solar:'Солнце на 24 часа', q_solar_today:'Солнце сегодня',
     when_today:'Сегодня, {d}', when_24h:'{a} → {b}', when_calc:'По расчёту {t}', when_night:'Ночь {a} → {b}',
     battery_today:'Сегодня, {d}: заряд от {min}% до {max}% (факт и план)',
-    outage_today_none:'Сегодня, {d}: сеть не пропадала', outage_today_hours:'Сегодня, {d}: без сети ≈{h} ч', q_night:'Ночной заряд из сети',
+    outage_today_none:'Сегодня, {d}: сеть не пропадала', outage_today_hours:'Сегодня, {d}: без сети ≈{h} ч', q_night:'Ночной заряд',
     outage_reserve:'Резерв {v} кВт·ч', outage_none:'Резерв не держим',
     outage_covered:'В батарее он есть: доступно ≈{v} кВт·ч, хватит на ≈{h} ч',
     outage_short:'Сейчас в батарее меньше: доступно ≈{v} кВт·ч, хватит на ≈{h} ч',
@@ -78,13 +88,10 @@ const PANEL_I18N = {
     outage_now_enough:'Отключение идёт: батареи хватит ещё на ≈{h} ч, этого достаточно',
     outage_now_short:'Отключение идёт: батареи хватит на ≈{h} ч, не хватает {v} кВт·ч — снизьте нагрузку на {kw} кВт',
     outage_not_fit:'Резерв не помещается в батарею: не хватает {v} кВт·ч',
-    solar_value:'≈{v} кВт·ч', solar_unknown:'Прогноза нет', solar_forecast:'Прогноз {v} кВт·ч',
-    solar_now:'Выработано {done} · с учётом факта ожидаем за день ≈{pv} кВт·ч',
-    solar_split:'В дом ≈{home}, в батарею ≈{batt}, некуда деть ≈{lost} кВт·ч',
+    solar_value:'≈{v} кВт·ч', solar_unknown:'Прогноза нет', solar_forecast:'Исходный прогноз {v} кВт·ч',
     solar_vs_load:'Потребление за то же время ≈{v} кВт·ч', solar_vs_load_today:'Потребление за сегодня ≈{v} кВт·ч',
-    solar_split_today:'До конца дня: в дом ≈{home}, в батарею ≈{batt}, некуда деть ≈{lost} кВт·ч',
     solar_today_done:'С полуночи выработано ≈{done} кВт·ч, до конца дня ожидается ≈{ahead} кВт·ч',
-    solar_range_hint_today:'Пасмурно и ясно — уже выработанное плюс границы прогноза на остаток дня: в 8 случаях из 10 итог дня окажется между ними.', solar_room:'Батарея опустится до {v}% к {t} — это место под солнце',
+    solar_room:'Батарея опустится до {v}% к {t} — это место под солнце',
     solar_tomorrow_short:'Завтра: солнце ≈{pv}, потребление ≈{load} кВт·ч — не хватит ≈{gap} кВт·ч',
     solar_tomorrow_ok:'Завтра: солнце ≈{pv}, потребление ≈{load} кВт·ч — солнца хватит',
     night_charge:'≈{v} кВт·ч', night_charge_to:'≈{v} кВт·ч, до {pct}%', night_none:'Не нужен', night_no_tariff:'Тариф не задан', night_no_plan:'Плана нет',
@@ -95,7 +102,7 @@ const PANEL_I18N = {
     night_why_no_plan:'Оптимизатор не рассчитал план — действуют только резервные пороги',
     night_margin:'из них запас на пасмурный день ≈{v} кВт·ч',
     night_cost:'Сутки обойдутся в {cost}, без батареи было бы {base} — экономия {save} (в единицах тарифа)',
-    night_scenario_p10:'Расчёт на пасмурный день', night_scenario_p50:'Расчёт на средний день', night_scenario_p90:'Расчёт на солнечный день',
+    night_scenario_p10:'Прогноз P10', night_scenario_p50:'Прогноз P50', night_scenario_p90:'Прогноз P90',
     night_calibration:'Калибровка батареи: заряд до 100% в {v}',
     head_outage_now:'Сеть отключена — батарея питает дом.',
     head_night_charge:'Ночью докупим из сети ≈{v} кВт·ч по дешёвому тарифу.', head_night_charge_to:'Ночью зарядим батарею из сети до {pct}% (≈{v} кВт·ч по дешёвому тарифу).',
@@ -112,7 +119,7 @@ const PANEL_I18N = {
     head_written:'Записано в инвертор: {v}', head_shadow:'В инвертор ничего не пишется: это совет. Включить запись — в настройках.',
     head_deferred_plain:'Изменений ждут следующей записи: {n}.',
     head_errors:'Не записано: {v}', head_unchanged:'В инверторе уже стоят значения плана.', head_paused:'Сети нет: в инвертор не пишем — без сети он не смотрит на зоны. Запишем, когда сеть вернётся.',
-    zones_title:'Зоны инвертора по времени', th_cur_soc:'Сейчас в инверторе', th_zone_plan:'По плану', th_zone_charge:'Заряд из сети',
+    all_zones:'Все зоны и параметры', zones_title:'Зоны инвертора по времени', th_cur_soc:'Сейчас в инверторе', th_zone_plan:'По плану', th_zone_charge:'Заряд из сети',
     hint_zone_plan:'Значение, которое аддон запишет в зону (в теневом режиме — записал бы). Это и нижний порог разряда, и цель заряда из сети, если заряд из сети в зоне включён.',
     hint_zone_charge:'Будет ли в этой зоне включён заряд батареи из сети.',
     zones_note_apply:'Одно значение на зону — то, что аддон записывает в инвертор.', zones_note_shadow:'Одно значение на зону — то, что аддон записал бы в инвертор.',
@@ -141,10 +148,23 @@ const PANEL_I18N = {
     band_next4:'Next 4 hours', band_today:'Until midnight', band_tomorrow:'Tomorrow', band_night:'Before cheap rate',
     band_label:'Forecast', band_pv:'Solar', band_load:'Home',
     shadow_plan_title:'Battery shadow plan',
-    tab_now:'Now', tab_history:'History', tab_settings:'Settings',
+    tab_now:'Overview', tab_plan:'Plan', chart_layers:'Chart layers', tab_forecast:'Forecast', tab_optimization:'Optimization',
+    battery_at_plan:'At plan time ≈{v} kWh', power_live:'Live · {v}', power_poll:'Polling · {v}', battery_snapshot:'Battery · report',
+    power_title:'Power flow', power_solar:'Panels', power_home:'Home', power_grid:'Grid', power_battery:'Battery',
+    power_source:'Generating', power_load:'Consumption', power_import:'Importing', power_export:'Exporting',
+    power_charge:'Charging', power_discharge:'Discharging', power_idle:'Idle', power_unknown:'Unavailable',
+    power_partial:'Partial readings · {v}', power_missing:'No current readings',
+    loading_now:'Loading plan…', reserve_line:'Reserve', ready:'Reserve covered', insufficient:'Reserve shortfall',
+    energy_today:'Energy today', chart_more:'Detailed chart →', dashed:'Dashed lines show forecasts and plans',
+    flow_title:'Solar allocation', flow_today:'Remaining plan hours today', flow_next:'Next 24 hours',
+    flow_home:'Home', flow_battery:'Battery', flow_lost:'Surplus', quantiles:'Solar forecast',
+    risk_title:'Historical outage risk', risk_none:'No hours flagged',
+    risk_stats:'{n} outages in {d} days, averaging {h} h. Highlighted hours had more frequent outages.',
+    limits:'Inverter {f}% · Suggested {p}%', required:'Required {h} h · {v} kWh', critical:'At {kw} kW without solar',
+    bought:'Grid purchase {v} kWh', zone_goal:'Zone target {p}%', produced:'Generated ≈{v} kWh', hours_unit:'h', tab_history:'History', tab_settings:'Settings',
     overview_battery:'Battery', autonomy_unknown:'Not enough data to estimate',
     snapshot_at:'Snapshot at calculation: {v}',
-    plan_details:'Plan details', plan_full:'Full report', opt_effective:'In use now: {v} — learned by autotune',
+    why_title:'Why this plan?', plan_details:'Plan details', plan_full:'Full report', opt_effective:'In use now: {v} — learned by autotune',
     chart_expand:'Expand', chart_close:'Close ✕',
     settings_search:'Search settings', settings_advanced:'Advanced',
     addon_title:'Add-on in Home Assistant', sidebar_link:'Link in the Home Assistant sidebar',
@@ -176,15 +196,12 @@ const PANEL_I18N = {
     decision_title:'The plan', ser_load_actual:'Consumption — actual', ser_load_forecast:'Consumption — forecast',
     ser_solcast:'Solar — Solcast',
     th_curtailment_loss:'Solar clipping, estimate',
-    overview_battery:'Battery now', battery_autonomy:'Lasts ≈{h} h without the grid',
-    battery_spend:'≈{v} kWh can be used', battery_floor_hint:'Lower limit {f}% (the orange mark): the battery is not discharged below it; the usable energy is counted down to it.',
-    battery_note:'"Lasts without the grid": if the grid goes down right now, counted for the essential appliances ({kw} kW) without any solar top-up.',
-    solar_range_hint:'Overcast and clear are the bounds of the forecast: in 8 cases out of 10 the production falls between them.', range_low:'overcast', range_mid:'expected', range_high:'clear',
+    battery_spend:'≈{v} kWh can be used', battery_floor_hint:'Lower limit {f}% (the orange mark): backup time uses the configured minimum SOC.',
     application_deferred:'Changes waiting to be written: {n}', writes_count:'HA commands: today {d}, last 7 days {w}',
-    q_outage:'If the grid goes down', q_solar:'Solar, next 24 hours', q_solar_today:'Solar today',
+    q_outage:'Backup time', q_solar:'Solar, next 24 hours', q_solar_today:'Solar today',
     when_today:'Today, {d}', when_24h:'{a} → {b}', when_calc:'As of the calculation at {t}', when_night:'Night {a} → {b}',
     battery_today:'Today, {d}: charge from {min}% to {max}% (measured and planned)',
-    outage_today_none:'Today, {d}: the grid stayed up', outage_today_hours:'Today, {d}: ≈{h} h without the grid', q_night:'Night charge from the grid',
+    outage_today_none:'Today, {d}: the grid stayed up', outage_today_hours:'Today, {d}: ≈{h} h without the grid', q_night:'Night charge',
     outage_reserve:'Reserve {v} kWh', outage_none:'No reserve held',
     outage_covered:'The battery has it: ≈{v} kWh available, enough for ≈{h} h',
     outage_short:'The battery holds less now: ≈{v} kWh available, enough for ≈{h} h',
@@ -196,13 +213,10 @@ const PANEL_I18N = {
     outage_now_enough:'Outage in progress: the battery lasts ≈{h} h more, which is enough',
     outage_now_short:'Outage in progress: the battery lasts ≈{h} h, {v} kWh short — shed {kw} kW of load',
     outage_not_fit:'The reserve does not fit in the battery: {v} kWh short',
-    solar_value:'≈{v} kWh', solar_unknown:'No forecast', solar_forecast:'Forecast {v} kWh',
-    solar_now:'Produced {done} · with that, ≈{pv} kWh expected for the day',
-    solar_split:'To the house ≈{home}, to the battery ≈{batt}, nowhere to go ≈{lost} kWh',
+    solar_value:'≈{v} kWh', solar_unknown:'No forecast', solar_forecast:'Initial forecast {v} kWh',
     solar_vs_load:'Consumption over the same time ≈{v} kWh', solar_vs_load_today:'Consumption today ≈{v} kWh',
-    solar_split_today:'Rest of the day: to the house ≈{home}, to the battery ≈{batt}, nowhere to go ≈{lost} kWh',
     solar_today_done:'Produced since midnight ≈{done} kWh, ≈{ahead} kWh still expected today',
-    solar_range_hint_today:'Overcast and clear are what was produced plus the bounds of the forecast for the rest of the day: in 8 cases out of 10 the day ends between them.', solar_room:'The battery goes down to {v}% by {t} — that is room for the sun',
+    solar_room:'The battery goes down to {v}% by {t} — that is room for the sun',
     solar_tomorrow_short:'Tomorrow: solar ≈{pv}, consumption ≈{load} kWh — ≈{gap} kWh short',
     solar_tomorrow_ok:'Tomorrow: solar ≈{pv}, consumption ≈{load} kWh — the sun covers it',
     night_charge:'≈{v} kWh', night_charge_to:'≈{v} kWh, up to {pct}%', night_none:'Not needed', night_no_tariff:'No tariff set', night_no_plan:'No plan',
@@ -213,7 +227,7 @@ const PANEL_I18N = {
     night_why_no_plan:'The optimizer made no plan — only the reserve floors apply',
     night_margin:'of which a dull-day margin ≈{v} kWh',
     night_cost:'The day costs {cost}, without the battery it would be {base} — saving {save} (tariff units)',
-    night_scenario_p10:'Sized for a dull day', night_scenario_p50:'Sized for an average day', night_scenario_p90:'Sized for a sunny day',
+    night_scenario_p10:'P10 forecast', night_scenario_p50:'P50 forecast', night_scenario_p90:'P90 forecast',
     night_calibration:'Battery calibration: charge to 100% in {v}',
     head_outage_now:'The grid is down — the battery powers the house.',
     head_night_charge:'Tonight ≈{v} kWh are bought from the grid at the cheap rate.', head_night_charge_to:'Tonight the battery is charged from the grid to {pct}% (≈{v} kWh at the cheap rate).',
@@ -230,7 +244,7 @@ const PANEL_I18N = {
     head_written:'Written to the inverter: {v}', head_shadow:'Nothing is written to the inverter: this is advice. Turn writing on in Settings.',
     head_deferred_plain:'Changes waiting for the next write: {n}.',
     head_errors:'Not written: {v}', head_unchanged:'The inverter already holds the plan’s values.', head_paused:'No grid: nothing is written — without the grid the inverter ignores the zones. We write once the grid is back.',
-    zones_title:'Inverter time-of-use zones', th_cur_soc:'In the inverter now', th_zone_plan:'Plan', th_zone_charge:'Grid charge',
+    all_zones:'All zones and settings', zones_title:'Inverter time-of-use zones', th_cur_soc:'In the inverter now', th_zone_plan:'Plan', th_zone_charge:'Grid charge',
     hint_zone_plan:'The value the add-on writes to the zone (would write, in shadow mode). It is both the lower discharge threshold and the grid-charge target when grid charging is on in the zone.',
     hint_zone_charge:'Whether charging the battery from the grid is on in this zone.',
     zones_note_apply:'One value per zone: what the add-on writes to the inverter.', zones_note_shadow:'One value per zone: what the add-on would write to the inverter.',
@@ -241,6 +255,7 @@ const PANEL_I18N = {
     group_plan:'Plan and inverter writes', group_learning:'Learning and accuracy', group_other:'Other',
   }
 };
+let panelLoaded = false;
 let lastReport = null, lastStatus = {}, lastToday = null, panelOnline = true, panelError = '';
 // Last resort when even the overview cannot be drawn.
 function showPanelError() {
@@ -274,13 +289,13 @@ function siteHour(ms) {
   return Number(new Date(ms).toLocaleString('en-GB', {
     timeZone: lastReport?.site?.time_zone || undefined, hour:'2-digit', hourCycle:'h23'}));
 }
-const todayLabel = () => lastToday ? t('when_today',{d:lastToday.date}) : '';
 function renderOverview() {
   const s = PanelState.summary(lastReport, lastStatus);
   const badge = document.getElementById('modebadge');
   badge.textContent = t(s.mode === 'apply' ? 'badge_apply' : s.mode === 'shadow' ? 'badge_shadow' : 'mode_unknown');
   badge.style.cssText = s.mode === 'apply' ? 'color:var(--warn);border-color:var(--warn)' : '';
-  const grid = panelOnline ? s.grid : 'unknown';
+  if (livePower?.grid_state) s.grid = livePower.grid_state;
+  const grid = livePower?.grid_state || (panelOnline ? s.grid : 'unknown');
   const items = [
     `<strong class='${grid === 'on' ? 'ok' : grid === 'off' ? 'warning' : ''}'>${esc(t('grid_'+grid))}</strong>`,
     `<span>${esc(s.application === 'deferred'
@@ -322,28 +337,26 @@ function renderOverview() {
     + (snowState.best_kw != null ? t('snow_best',{v:displayNumber(snowState.best_kw,2)}) : ''));
   else if (snowState.unmeasured) alerts.push(t('snow_unmeasured'));
   document.getElementById('alerts').innerHTML = alerts.map(text=>`<div class='notice error'>${esc(text)}</div>`).join('');
-  document.getElementById('empty-now').hidden = s.hasReport;
+  document.getElementById('loading-now').hidden = panelLoaded;
+  document.getElementById('empty-now').hidden = !panelLoaded || !panelOnline || s.hasReport;
   document.getElementById('content').style.display = s.hasReport ? 'block' : 'none';
-  document.getElementById('battery-value').textContent = s.batteryPct == null ? '—' : displayNumber(s.batteryPct,0)+'%';
+  document.getElementById('optimization-content').hidden = !s.hasReport;
+  document.getElementById('optimization-empty').hidden = s.hasReport;
+  renderBatteryLevel(s);
   const floorPct = Number((lastReport?.advisory || {}).current_floor_soc) * 100;
-  const hasFloor = Number.isFinite(floorPct) && floorPct > 0 && floorPct < 100;
-  document.getElementById('battery-energy').textContent = s.energyKwh == null ? t('autonomy_unknown')
-    : t('battery_spend',{v:displayNumber(s.energyKwh)});
-  document.getElementById('battery-meter').hidden = s.batteryPct == null;
-  document.getElementById('battery-fill').style.width = (s.batteryPct || 0)+'%';
+  const hasFloor = lastReport?.advisory?.current_floor_soc != null && floorPct >= 0 && floorPct <= 100;
   document.getElementById('battery-floor').style.cssText = hasFloor ? 'left:'+floorPct+'%' : 'display:none';
+  const recommended = lastReport?.advisory?.recommended_floor_soc;
+  const planPct = Number.isFinite(recommended) ? Math.round(recommended * 100) : null;
+  document.getElementById('battery-plan').style.cssText = planPct == null ? 'display:none' : 'background:var(--text);left:'+planPct+'%';
+  document.getElementById('battery-limits').textContent = t('limits',{f:hasFloor ? Math.round(floorPct) : '—',p:planPct ?? '—'});
+  const range = PanelState.todayBattery(lastToday);
   setInfo('battery', [
     hasFloor ? t('battery_floor_hint',{f:Math.round(floorPct)}) : '',
-    s.autonomyHours == null ? '' : t('battery_note',{kw:displayNumber(s.criticalKw,2)}),
+    range ? t('battery_today',{d:lastToday.date, min:Math.round(range.minPct), max:Math.round(range.maxPct)}) : '',
     s.hasReport ? t('snapshot_at',{v:reportTime(lastReport.issue_utc)}) : '']);
-  document.getElementById('battery-autonomy').textContent = s.autonomyHours == null ? ''
-    : t('battery_autonomy',{h:displayNumber(s.autonomyHours)});
-  // The figures above are the last calculation's; the day's range is fact and plan.
-  document.getElementById('battery-when').textContent = s.hasReport ? t('when_calc',{t:reportTime(lastReport.issue_utc)}) : '';
-  const range = PanelState.todayBattery(lastToday);
-  document.getElementById('battery-today').textContent = range && lastToday
-    ? t('battery_today',{d:lastToday.date, min:Math.round(range.minPct), max:Math.round(range.maxPct)}) : '';
   renderPlan(s);
+  if (!document.getElementById('view-now').hidden && s.hasReport) renderEnergy(lastToday);
 }
 const kwhText = v => displayNumber(v);
 function localTime(value) {
@@ -359,13 +372,193 @@ function setInfo(id, lines) {
   el.hidden = !text;
   el.classList.toggle('hint', !!text);
   el.dataset.hintText = text;
+  el.setAttribute('aria-label',text);
 }
-function setAnswer(id, tone, value, lines) {
+function renderBatteryLevel(s = PanelState.summary(lastReport,lastStatus)) {
+  const measured = Number.isFinite(livePower?.soc);
+  const pct = measured ? livePower.soc : s.batteryPct;
+  document.querySelector('#card-battery h3 span').textContent = t(measured ? 'overview_battery' : 'battery_snapshot');
+  document.getElementById('battery-value').textContent = pct == null ? '—' : displayNumber(pct,0)+'%';
+  document.getElementById('cell-level').setAttribute('y',(100-(pct ?? 0))+'%');
+  document.querySelector('#card-battery .scene').style.visibility = pct == null ? 'hidden' : '';
+  document.getElementById('battery-meter').hidden = pct == null;
+  document.getElementById('battery-fill').style.width = (pct || 0)+'%';
+  document.getElementById('battery-energy').textContent = s.energyKwh == null ? t('autonomy_unknown')
+    : t(measured ? 'battery_at_plan' : 'battery_spend',{v:displayNumber(s.energyKwh)});
+}
+
+let powerStream, powerTimer, powerRequest, livePower;
+function refreshPower() {
+  clearTimeout(powerTimer);
+  powerStream?.close();
+  powerStream = null;
+  powerRequest?.abort();
+  powerRequest = null;
+  if (document.hidden || document.getElementById('view-now').hidden || !lastReport) {
+    renderPower({});
+    return;
+  }
+  if (!window.EventSource) {
+    pollPower();
+    return;
+  }
+  const stream = new EventSource('api/power_flow?stream=1');
+  powerStream = stream;
+  const fallback = () => {
+    if (powerStream !== stream) return;
+    stream.close();
+    powerStream = null;
+    clearTimeout(powerTimer);
+    renderPower({});
+    pollPower();
+  };
+  const heartbeat = () => {
+    if (powerStream !== stream) return;
+    clearTimeout(powerTimer);
+    powerTimer = setTimeout(fallback, 20000);
+  };
+  stream.onmessage = event => {
+    if (powerStream !== stream) return;
+    heartbeat();
+    renderPower(JSON.parse(event.data), true);
+  };
+  stream.addEventListener('ping', heartbeat);
+  stream.onerror = fallback;
+  powerTimer = setTimeout(fallback, 8000);
+}
+
+async function pollPower() {
+  const request = new AbortController();
+  powerRequest = request;
+  const timeout = setTimeout(()=>request.abort(), 12000);
+  let power = {};
+  try {
+    const response = await fetch('api/power_flow', {signal:request.signal, cache:'no-store'});
+    if (response.ok) power = await response.json();
+  } catch {
+    // Missing readings stop the animation, even when the plan is still visible.
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (powerRequest !== request) return;
+  powerRequest = null;
+  renderPower(power);
+  powerTimer = setTimeout(refreshPower, 15000);
+}
+
+function renderPower(power, live = false) {
+  const previousGrid = livePower?.grid_state, previousSoc = livePower?.soc;
+  livePower = power;
+  if (power.grid_state !== previousGrid) renderOverview();
+  else if (previousSoc !== power.soc) renderBatteryLevel();
+
+  let available = 0;
+  for (const node of document.querySelectorAll('.power-node')) {
+    const port = node.dataset.port;
+    const wire = document.querySelector(`.power-links [data-port="${port}"]`);
+    const {kw, direction, reverse} = PanelState.powerPort(port, power?.[port]);
+    const value = node.querySelector('b');
+    value.textContent = '—';
+    if (kw != null) {
+      available++;
+      const unit = document.createElement('small');
+      unit.textContent = ' '+t('unit_kw');
+      value.textContent = displayNumber(kw, kw < .01 ? 3 : 2);
+      value.append(unit);
+    }
+    node.querySelector('em').textContent = direction ? t('power_'+direction) : t('power_unknown');
+    wire.classList.toggle('moving',kw > 0);
+    wire.classList.toggle('reverse',reverse);
+    wire.style.setProperty('--duration', kw >= 4 ? '.6s' : kw >= 2 ? '.75s' : kw >= 1 ? '1s' : '1.5s');
+  }
+  const time = document.getElementById('power-time');
+  time.classList.toggle('active',available === 4);
+  const stamp = new Date().toLocaleTimeString(locale(), {
+    timeZone:lastReport?.site?.time_zone || undefined, hour:'2-digit',minute:'2-digit',second:'2-digit'
+  });
+  time.textContent = available ? t(available < 4 ? 'power_partial' : live ? 'power_live' : 'power_poll',{v:stamp}) : t('power_missing');
+}
+
+function renderFlow(sun) {
+  const el = document.getElementById('solar-split');
+  const rows = [
+    ['flow_home',sun.toHomeKwh,'var(--sun)'],
+    ['flow_battery',sun.toBatteryKwh,'var(--accent)'],
+    ['flow_lost',sun.curtailedKwh,'var(--warn)'],
+  ];
+  if (rows.some(([,v])=>v == null)) {
+    el.textContent = t('no_data');
+    return;
+  }
+  const total = rows.reduce((sum,[,v])=>sum+v,0);
+  const bars = rows.filter(([,v])=>v>0).map(([,v,color])=>`<i style="flex:${v};background:${color}"></i>`);
+  el.innerHTML = `<div class="sub">${t(sun.window === 'today' ? 'flow_today' : 'flow_next')}</div>`
+    + (total ? `<div class="flow-bar">${bars.join('')}</div>` : '')
+    + rows.map(([key,v,color])=>`<div class="flow-row"><span style="--dot:${color}">${t(key)}</span>
+      <b>${kwhText(v)} ${t('unit_kwh')}${total ? ' · '+displayNumber(100*v/total,0)+'%' : ''}</b></div>`).join('');
+}
+
+function renderRisk(risk, reason) {
+  const el = document.getElementById('risk');
+  el.hidden = !Array.isArray(risk?.risk_hours);
+  if (el.hidden) return;
+  document.getElementById('risk-windows').textContent = risk.risk_windows?.join(' · ') || risk.risk_hours.join(', ') || t('risk_none');
+  document.getElementById('risk-hours').innerHTML = Array.from({length:24},(_,h)=>
+    risk.risk_hours.includes(h) ? '<i class="high"></i>' : '<i></i>').join('');
+  document.getElementById('risk-detail').textContent = t('risk_stats',{
+    n:displayNumber(risk.outages_count), d:displayNumber(risk.days_observed), h:displayNumber(risk.mean_duration_hours)
+  })+' '+reason;
+}
+
+function renderEnergy(day) {
+  const card = document.getElementById('energy-card');
+  card.hidden = !day?.hours?.length;
+  if (card.hidden) return;
+  const hours = day.hours;
+  const labels = hours.map(h=>h.label+':00');
+  const line = (name,axis,color,planned,value) => ({
+    name:t(name), type:'line', xAxisIndex:axis, yAxisIndex:axis, showSymbol:false,
+    itemStyle:{color}, lineStyle:{width:2,type:planned ? 'dashed' : 'solid'},
+    data:hours.map(h=>value(h) ?? null),
+  });
+  const forecast = (h,key)=>h.past ? null : h.forecast?.[key];
+  const band = (value,opacity)=>({
+    type:'line',stack:'range',silent:true,symbol:'none',lineStyle:{opacity:0},
+    areaStyle:{color:'#eab83d',opacity},tooltip:{show:false},data:hours.map(value),
+  });
+  const now = hours.findIndex(h=>h.current);
+  const marker = now < 0 ? undefined : {symbol:'none',silent:true,label:{show:false},
+    lineStyle:{type:'dotted',color:EC.ink},data:[{xAxis:now}]};
+  chartOf('energy-chart').setOption({
+    animation:false, axisPointer:{link:[{xAxisIndex:'all'}]},
+    tooltip:{...TOOLTIP,trigger:'axis',formatter:items=>{
+      const h = hours[items[0].dataIndex];
+      return [esc(labels[items[0].dataIndex]), ...items.filter(i=>Number.isFinite(i.value))
+        .map(i=>i.marker+esc(i.seriesName)+' '+displayNumber(i.value,2)+(i.axisIndex === 1 ? '%' : ' '+t('unit_kw'))),
+        h.forecast && !h.past ? 'P10–P90 · '+displayNumber(h.forecast.p10,2)+'–'+displayNumber(h.forecast.p90,2)+' '+t('unit_kw') : ''].filter(Boolean).join('<br>');
+    }},
+    grid:[{left:36,right:16,top:24,height:102},{left:36,right:16,top:160,height:60}],
+    xAxis:[0,1].map(i=>({...axisX(labels),gridIndex:i,boundaryGap:false,axisLabel:{show:!!i,color:EC.ink,hideOverlap:true}})),
+    yAxis:[axisY(0,undefined,t('unit_kw')),{...axisY(0,100,'%'),gridIndex:1,interval:50}],
+    series:[
+      band(h=>forecast(h,'p10') ?? null,0),
+      band(h=>forecast(h,'p90') == null || forecast(h,'p10') == null ? null : h.forecast.p90-h.forecast.p10,.16),
+      {...line('ser_actual',0,'#eab83d',false,h=>h.actual_kw),markLine:marker,areaStyle:{opacity:.09}},
+      line('ser_forecast',0,'#eab83d',true,h=>forecast(h,'p50')),
+      {...line('ser_soc_actual',1,'#36b5d9',false,h=>h.soc_pct),markLine:marker,areaStyle:{opacity:.09}},
+      line('ser_soc_plan',1,'#36b5d9',true,h=>h.soc_plan_pct),
+      {...line('ser_floor_plan',1,EC.ink,true,h=>h.floor_plan_pct),step:'middle'},
+    ],
+  },true);
+}
+
+function setAnswer(id, tone, value) {
   const card = document.getElementById('card-'+id);
   card.classList.remove('good','warn','bad');
   if (tone) card.classList.add(tone);
-  document.getElementById(id+'-value').textContent = value;
-  return lines;
+  const output = document.getElementById(id+'-value');
+  output.textContent = value;
+  output.classList.toggle('long', value.length > 10 || (id === 'night' && value.length > 9 && /[0-9]/.test(value)));
 }
 // The Now tab's answers: what happens in an outage, what the sun brings and
 // whether the night buys from the grid, then one value per inverter zone.
@@ -383,6 +576,8 @@ function renderPlan(s) {
     status = o.now.enough ? t('outage_now_enough',{h:hoursOf(o.now.autonomy_h)})
       : t('outage_now_short',{h:hoursOf(o.now.autonomy_h), v:kwhText(o.now.shortfall_kwh), kw:displayNumber(o.now.cut_kw,2)});
     head.push(t('head_outage_now'));
+  } else if (o.reserveKwh == null) {
+    status = t('outage_unknown');
   } else if (!holds) {
     tone = 'good';
     status = o.autonomyHours == null ? t('outage_quiet') : t('outage_quiet_ok',{h:hoursOf(o.autonomyHours)});
@@ -400,13 +595,24 @@ function renderPlan(s) {
       + (o.active && o.holdUntil ? t('outage_until',{v:o.holdUntil}) : '');
   }
   if (o.shortfallKwh > 0) { tone = 'bad'; why = t('outage_not_fit',{v:kwhText(o.shortfallKwh)}); }
-  setAnswer('outage', tone, holds ? t('outage_reserve',{v:kwhText(o.reserveKwh)}) : t('outage_none'));
-  document.getElementById('outage-status').textContent = status;
-  document.getElementById('outage-when').textContent = t('when_calc',{t:reportTime(r.issue_utc)});
+  const autonomy = o.now ? o.now.autonomy_h : o.autonomyHours;
+  setAnswer('outage', tone, autonomy == null ? '—' : hoursOf(autonomy)+' '+t('hours_unit'));
+  const shield = document.getElementById('shield-mark');
+  shield.style.display = !panelOnline || s.stale || o.covered == null || !holds ? 'none' : '';
+  shield.setAttribute('d',tone === 'good' && !s.floorRelaxed && s.grid !== 'off' ? 'M-10 0-3 7 11-8' : 'M0-10V2M0 10v1');
+  const required = holds ? t('required',{h:hoursOf(o.reserveHours),v:kwhText(o.reserveKwh)}) : t('outage_none');
+  document.getElementById('outage-status').textContent = o.now || o.reserveKwh == null ? status
+    : o.shortfallKwh > 0 ? why : required;
+  if (holds && s.grid !== 'off' && !o.now && o.covered != null && !s.stale && panelOnline && !o.shortfallKwh && !s.floorRelaxed) {
+    const readiness = document.createElement('strong');
+    readiness.className = o.covered ? 'ok' : 'warning';
+    readiness.textContent = t(o.covered ? 'ready' : 'insufficient');
+    document.getElementById('health').append(readiness);
+  }
+  document.getElementById('outage-load').textContent = !o.now && o.criticalKw > 0 ? t('critical',{kw:displayNumber(o.criticalKw,2)}) : '';
   const down = PanelState.todayGridDown(lastToday);
-  document.getElementById('outage-today').textContent = down == null || !lastToday ? ''
-    : down ? t('outage_today_hours',{d:lastToday.date, h:down}) : t('outage_today_none',{d:lastToday.date});
-  setInfo('outage', [why]);
+  setInfo('outage', [status,why,down == null ? '' : down ? t('outage_today_hours',{d:lastToday.date,h:down}) : t('outage_today_none',{d:lastToday.date})]);
+  renderRisk(r.outage_risk, why);
 
   // 2. The sun: today from midnight, or the next 24 hours while today is unknown.
   const lost = sun.curtailedKwh;
@@ -415,26 +621,25 @@ function renderPlan(s) {
   title.dataset.i18n = today ? 'q_solar_today' : 'q_solar';
   title.textContent = t(title.dataset.i18n);
   const issue = Date.parse(r.issue_utc);
-  document.getElementById('solar-when').textContent = today ? todayLabel()
-    : Number.isFinite(issue) ? t('when_24h',{a:reportTime(r.issue_utc), b:reportTime(new Date(issue + 864e5).toISOString())}) : '';
-  setAnswer('solar', lost != null && lost >= 0.5 ? 'warn' : sun.pvKwh == null ? '' : 'good',
-    sun.forecastKwh != null ? t('solar_forecast',{v:kwhText(sun.forecastKwh)})
-      : sun.pvKwh == null ? t('solar_unknown') : t('solar_value',{v:kwhText(sun.pvKwh)}));
-  const soFar = document.getElementById('solar-now');
-  soFar.hidden = sun.forecastKwh == null;
-  soFar.textContent = soFar.hidden ? '' : t('solar_now',{done:kwhText(sun.producedKwh), pv:kwhText(sun.pvKwh)})
-    + (sun.forecastFrom ? ' · '+t('forecast_from',{h:sun.forecastFrom}) : '');
+  setAnswer('solar', '', sun.pvKwh == null ? t('solar_unknown') : kwhText(sun.pvKwh));
+  if (sun.pvKwh != null) {
+    const unit = document.createElement('small');
+    unit.textContent = ' '+t('unit_kwh');
+    document.getElementById('solar-value').append(unit);
+  }
+  document.getElementById('solar-now').textContent = today ? t('produced',{v:kwhText(sun.producedKwh)})
+    : sun.loadKwh == null ? '' : t('solar_vs_load',{v:kwhText(sun.loadKwh)});
   const range = document.getElementById('solar-range');
   range.hidden = sun.pvLowKwh == null || sun.pvHighKwh == null || sun.pvKwh == null;
-  if (!range.hidden) range.innerHTML = [['low',sun.pvLowKwh],['mid',sun.pvKwh],['high',sun.pvHighKwh]]
-    .map(([k,v])=>`<span class='${k}'>${esc(t('range_'+k))}<b>${esc(kwhText(v))} ${esc(t('unit_kwh'))}</b></span>`).join('');
-  document.getElementById('solar-split').textContent = sun.toHomeKwh == null
-    ? (sun.loadKwh == null ? '' : t(today ? 'solar_vs_load_today' : 'solar_vs_load',{v:kwhText(sun.loadKwh)}))
-    : t(today ? 'solar_split_today' : 'solar_split',{home:kwhText(sun.toHomeKwh), batt:kwhText(sun.toBatteryKwh), lost:kwhText(lost)});
+  document.getElementById('solar-band').textContent = range.hidden ? '' : 'P10–P90 · '+kwhText(sun.pvLowKwh)+'–'+kwhText(sun.pvHighKwh)+' '+t('unit_kwh');
+  if (!range.hidden) range.innerHTML = `<div class="sub">${t('quantiles')}, ${t('unit_kwh')}</div><div class="quantiles">`
+    + [sun.pvLowKwh,sun.pvKwh,sun.pvHighKwh].map((v,i)=>`<span>P${10+i*40}<b>${kwhText(v)}</b></span>`).join('')+'</div>';
+  renderFlow(sun);
   const gap = night.tomorrowGapKwh;
   setInfo('solar', [
     today ? t('solar_today_done',{done:kwhText(sun.producedKwh), ahead:kwhText(sun.aheadKwh)}) : '',
-    range.hidden ? '' : t(today ? 'solar_range_hint_today' : 'solar_range_hint'),
+    sun.forecastKwh == null ? '' : t('solar_forecast',{v:kwhText(sun.forecastKwh)}) + (sun.forecastFrom ? ' · '+t('forecast_from',{h:sun.forecastFrom}) : ''),
+    !today && Number.isFinite(issue) ? t('when_24h',{a:reportTime(r.issue_utc),b:reportTime(new Date(issue+864e5).toISOString())}) : '',
     sun.lowestSocPct == null ? '' : t('solar_room',{v:sun.lowestSocPct, t:localTime(sun.lowestSocUtc)}),
     gap == null ? '' : t(gap >= 0.5 ? 'solar_tomorrow_short' : 'solar_tomorrow_ok',
       {pv:kwhText(sun.tomorrowPvKwh), load:kwhText(sun.tomorrowLoadKwh), gap:kwhText(gap)})]);
@@ -447,7 +652,7 @@ function renderPlan(s) {
   let nightValue, nightWhy, nightTone = '';
   if (night.state === 'charge') {
     const vars = {v:kwhText(night.chargeKwh), pct:night.targetPct};
-    nightValue = t(night.targetPct == null ? 'night_charge' : 'night_charge_to', vars);
+    nightValue = t('night_charge', vars);
     nightWhy = gap != null && gap >= 0.5 ? t('night_why_gap',{v:kwhText(gap)}) : t('night_why_charge');
     if (night.marginKwh >= 0.3) nightWhy += ' ('+t('night_margin',{v:kwhText(night.marginKwh)})+')';
     head.push(t(night.targetPct == null ? 'head_night_charge' : 'head_night_charge_to', vars));
@@ -461,17 +666,20 @@ function renderPlan(s) {
     nightValue = t('night_no_plan'); nightWhy = t('night_why_no_plan'); nightTone = 'warn';
     head.push(t('head_no_plan'));
   }
-  if (s.calibrationWindow) nightWhy += ' '+t('night_calibration',{v:s.calibrationWindow})+'.';
+
   setAnswer('night', nightTone, nightValue);
   // The plan's night: tonight once past noon, the night just ending before it.
   const planIssue = Date.parse(r.issue_utc);
   const nightStart = Number.isFinite(planIssue) ? planIssue - (siteHour(planIssue) < 12 ? 864e5 : 0) : null;
   document.getElementById('night-when').textContent = nightStart == null ? ''
     : t('when_night',{a:siteDate(nightStart), b:siteDate(nightStart, 1)});
-  document.getElementById('night-why').textContent = nightWhy;
+  document.getElementById('night-why').textContent = night.state === 'no_plan' || night.state === 'no_tariff' ? nightWhy
+    : [night.state === 'none' ? t('bought',{v:kwhText(night.chargeKwh)}) : '',
+       night.targetPct == null ? '' : t('zone_goal',{p:night.targetPct})].filter(Boolean).join(' · ');
+  if (s.calibrationWindow) document.getElementById('night-when').textContent += ' · '+t('night_calibration',{v:s.calibrationWindow});
   const base = night.costDay != null && night.savingsDay != null ? night.costDay + night.savingsDay : null;
   const scenario = night.scenario && night.state !== 'no_plan' && night.state !== 'no_tariff' ? t('night_scenario_'+night.scenario)+'. ' : '';
-  setInfo('night', [scenario + (base == null ? ''
+  setInfo('night', [nightWhy,scenario + (base == null ? ''
     : t('night_cost',{cost:displayNumber(night.costDay), base:displayNumber(base), save:displayNumber(night.savingsDay)}))]);
 
   // The headline: the three answers in one breath, then what reached the inverter.
@@ -509,23 +717,90 @@ function renderPlan(s) {
     const reason = z.target == null ? '' : z.gridCharge ? t('zone_why_night')
       : !p.fromOptimizer || (reservePct != null && holds && z.target >= reservePct) ? t('zone_why_reserve')
       : z.target <= minPct ? t('zone_why_min') : t('zone_why_plan');
-    return `<tr><td>${esc(t('zone_n',{n:z.n}))}</td><td>${esc(z.from)}</td><td>${now}</td><td>${planCell}</td>`
-      + `<td>${esc(charge)}</td><td>${esc(reason)}</td></tr>`;
+    return `<tr><td>${esc(t('zone_n',{n:z.n}))}</td><td>${esc(z.from)}</td><td data-label="${t('th_cur_soc')}">${now}</td><td data-label="${t('th_zone_plan')}">${planCell}</td>`
+      + `<td data-label="${t('th_zone_charge')}">${esc(charge)}</td><td data-label="${t('th_why')}">${esc(reason)}</td></tr>`;
   }).join('');
+  renderZoneTrack(p.zones);
+  const strategyTitle = night.state === 'charge' ? t('head_night_charge',{v:kwhText(night.chargeKwh)})
+    : night.state === 'none' ? t('head_night_none') : nightValue;
+  renderStrategy(r,strategyTitle,nightWhy,s.batteryPct);
+  renderReasons(r,s,nightWhy,applied);
 }
-// The full report under "Plan details": its lines by subject, attention first.
+// Keep the reasoning tied to the report, even when the live meter has moved on.
+function renderReasons(r,s,nightWhy,applied) {
+  const {solar,outage,night,fromOptimizer} = PanelState.plan(r);
+  const tr = copyFor, v = displayNumber, unit = t('unit_kwh');
+  const rows = [];
+  const add = (tone,path,title,body)=>{
+    const text = esc(body).replace(/(≈?\d+(?:[.,]\d+)?(?:%| (?:кВт·ч|кВт|ч|kWh|kW|h)))/gu,'<b>$1</b>');
+    rows.push(`<article style="--tone:var(--${tone})"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>
+      <div><h3>${esc(title)}</h3><p>${text}</p></div></article>`);
+  };
+  const alerts = PanelState.reportGroups(r.summary).groups.find(g=>g.key==='attention')?.lines || [];
+  const warning = document.getElementById('why-alert');
+  warning.hidden = !alerts.length;
+  warning.textContent = alerts.join('\n');
+  document.getElementById('why-when').textContent = t('report_time',{v:reportTime(r.issue_utc)});
+
+  if (solar.pvKwh != null && solar.loadKwh != null) {
+    const gap = solar.loadKwh-solar.pvKwh;
+    const amount = v(Math.abs(gap))+' '+unit;
+    const title = Math.abs(gap)<.05 ? tr('Генерация близка к расходу','Solar matches demand')
+      : gap>0 ? tr('Дефицит солнечной энергии ','Solar shortfall of ')+amount : tr('Избыток ','Surplus of ')+amount;
+    add('sun','M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
+      title,t('head_solar',{pv:v(solar.pvKwh),load:v(solar.loadKwh)}));
+  }
+  if (outage.reserveKwh != null) {
+    const held = outage.reserveKwh>0;
+    let body = t('outage_none');
+    if (held) {
+      body = outage.active ? tr('Сейчас действует резерв на серию отключений.','A reserve for recurring outages is active.') : tr('На случай отключения сети.','For a grid outage.');
+      if (outage.reserveHours != null && outage.criticalKw != null)
+        body += tr(' При нагрузке ',' At ')+v(outage.criticalKw,2)+' '+t('unit_kw')
+          +tr(' запас рассчитан на ',' the target covers ')+v(outage.reserveHours)+' '+t('hours_unit')+'.';
+      if (outage.shortfallKwh > 0) body += ' '+t('outage_not_fit',{v:v(outage.shortfallKwh)});
+    }
+    add('good','M12 2 4 5v6q0 7 8 11 8-4 8-11V5Z M9 12l2 2 4-5',
+      held ? t('outage_reserve',{v:v(outage.reserveKwh)}) : tr('Резерв','Reserve'),body);
+  }
+  const charge = night.state==='charge';
+  const nightTitle = charge ? tr('Из сети ночью ≈','Overnight grid charge ≈')+v(night.chargeKwh)+' '+unit
+    : night.state==='none' ? tr('Без ночной зарядки','No overnight charge') : tr('Заряд батареи','Battery charging');
+  if (night.state==='none' && night.chargeKwh != null) {
+    nightWhy = tr('По расчёту, батареи и солнца хватит на часы дорогого тарифа.',
+      'The battery and solar generation should cover peak-rate hours.');
+  }
+  add('night','M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z',
+    fromOptimizer && night.chargeKwh != null ? nightTitle : tr('План зарядки','Charging plan'),
+    r.advisory.optimizer?.floor_relaxed ? t('opt_floor_relaxed')
+      : night.state==='none' && night.chargeKwh == null ? t('night_why_no_plan') : nightWhy);
+
+  let changes = applied;
+  if (s.application==='unchanged') changes = tr('В этом расчёте новых записей не было.','No writes during this run.');
+  if (s.application==='held' && Array.isArray(r.advisory.held_zones)) {
+    const zones = r.advisory.held_zones.join(', ');
+    changes = tr('По правилам записи пока не меняем настройки зон ','Write rules kept the settings for zones ')+zones+'.';
+  }
+  const floor = r.advisory.recommended_floor_soc;
+  const floorText = Number.isFinite(floor) ? tr('Рекомендуемый минимум заряда ','Recommended charge floor ')+v(floor*100,0)+'%. ' : '';
+  add(s.hasWriteErrors?'warn':'accent','M5 3h14v18H5Z M8 7h8v4H8Z M9 16h.1M12 16h.1M15 16h.1',
+    tr('Инвертор','Inverter'),floorText+(changes || t('application_'+s.application)));
+  document.getElementById('why-reasons').innerHTML = rows.join('');
+}
+
+// The full report groups its lines by subject, attention first.
 function renderReportGroups(text) {
   const {groups} = PanelState.reportGroups(text);
   document.getElementById('noticefulltext').innerHTML = groups.map(g =>
     `<h4>${esc(t('group_'+g.key))}</h4><ul>${g.lines.map(line=>`<li>${esc(line)}</li>`).join('')}</ul>`).join('');
 }
 function dayChartGrid(height, narrow, expanded) {
-  const top = narrow ? 100 : 72;
-  if (!expanded) return [{left:44, right:16, top, height:150},
-    {left:44, right:16, top:288, height:62}];
-  const available = Math.max(0, height - top - 35 - 36);
-  return [{left:44, right:16, top, height:available * .72},
-    {left:44, right:16, top:top + available * .72 + 36, height:available * .28}];
+  const top = 32;
+  const available = Math.max(0, (height || 390) - top - 35 - 36);
+  const power = Math.round(available * (expanded ? .72 : .68));
+  const left = narrow ? 34 : 44;
+  return [{left, right:16, top, height:power},
+    {left, right:16, top:top + power + 36, height:available - power}];
 }
 function resizeCharts() {
   document.querySelectorAll('.echart').forEach(el => {
@@ -537,11 +812,12 @@ function resizeCharts() {
       const grid = dayChartGrid(el.clientHeight, el.clientWidth < 520, expanded);
       const previous = chart.getOption().grid;
       // Do not re-render unchanged custom series immediately after a data refresh.
-      if (grid.some((area,i)=>area.top !== previous[i].top || area.height !== previous[i].height)) {
-        chart.setOption({grid, animationDurationUpdate:expanded ? 0 : 600}, {silent:true});
+      if (grid.some((area,i)=>area.left !== previous[i].left || area.top !== previous[i].top || area.height !== previous[i].height)) {
+        chart.setOption({grid, xAxis:[{}, {axisLabel:{interval:el.clientWidth < 520 ? 5 : 2}}], animationDurationUpdate:expanded ? 0 : 600}, {silent:true});
       }
     }
     chart.resize();
+    if (el.id === 'sun-curve') drawHourAxis(chart);
   });
 }
 let expandedChart = null;
@@ -556,6 +832,7 @@ function expandChart(button) {
   el.before(placeholder);
   expandedChart = {el, placeholder, button};
   // Move the existing canvas so zoom, legend selection and live updates survive.
+  if (el.id === 'daychart0') dialog.append(document.getElementById('layer-controls'));
   dialog.append(el);
   document.body.classList.add('chart-open');
   dialog.showModal();
@@ -564,20 +841,26 @@ function expandChart(button) {
 function restoreChart() {
   if (!expandedChart) return;
   const {el, placeholder, button} = expandedChart;
+  if (el.id === 'daychart0') placeholder.before(document.getElementById('layer-controls'));
   placeholder.replaceWith(el);
   expandedChart = null;
   document.body.classList.remove('chart-open');
   resizeCharts();
   button.focus({preventScroll:true});
 }
+const tabs = ['now','forecast','optimization','history','settings'];
 function selectTab(name, focus=false) {
-  for (const key of ['now','history','settings']) {
+  for (const key of tabs) {
     const selected = key === name;
     document.getElementById('view-'+key).hidden = !selected;
     const button = document.getElementById('tab-'+key);
     button.setAttribute('aria-selected',String(selected)); button.tabIndex = selected ? 0 : -1;
     if (selected && focus) button.focus();
   }
+  if (window.matchMedia('(max-width:640px)').matches) window.scrollTo(0,0);
+  refreshPower();
+  if (name === 'forecast') positionHours();
+  if (name === 'now' && lastReport) renderEnergy(lastToday);
   resizeCharts();
 }
 function stepDay(delta) {
@@ -705,6 +988,13 @@ async function saveSettings() {
   finally { savingSettings = false; button.disabled = cancel.disabled = false; button.textContent=t('btn_save'); onEntityInput(); onOptionInput(); }
 }
 function initPanelNavigation() {
+  document.addEventListener('visibilitychange', refreshPower);
+  window.addEventListener('online', refreshPower);
+  const layers = document.getElementById('toggle-layers');
+  layers.addEventListener('click',()=>{
+    layers.setAttribute('aria-expanded',String(layers.getAttribute('aria-expanded') !== 'true'));
+    resizeCharts();
+  });
   document.querySelectorAll('[data-expand-chart]').forEach(button=>{
     button.addEventListener('click',()=>expandChart(button));
   });
@@ -714,9 +1004,9 @@ function initPanelNavigation() {
   document.querySelector('.tabs').addEventListener('keydown',event=>{
     if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
     event.preventDefault();
-    const keys=['now','history','settings'];
+    const keys = tabs;
     const active = keys.findIndex(key=>document.getElementById('tab-'+key).getAttribute('aria-selected') === 'true');
-    const index = event.key === 'Home' ? 0 : event.key === 'End' ? 2 : (active+(event.key === 'ArrowRight' ? 1 : 2))%3;
+    const index = event.key === 'Home' ? 0 : event.key === 'End' ? keys.length-1 : (active+keys.length+(event.key === 'ArrowRight' ? 1 : -1))%keys.length;
     selectTab(keys[index],true);
   });
   document.getElementById('plan-details').addEventListener('toggle',resizeCharts);
@@ -768,4 +1058,256 @@ function renderReview(data, days, journal) {
       const group = data.forecast_horizons?.[k];
       return [t('band_' + k), score(group?.pv), score(group?.load)];
     }));
+}
+
+// Hourly samples are indexed by UTC instant. Labels can repeat on a clock change.
+function surplusWindow(hours) {
+  let best = null, run = null;
+  for (const h of hours) {
+    const pv = h.forecast?.p50, load = h.load_forecast_kw, start = Date.parse(h.start_utc);
+    if (h.past || h.current || h.outage || !Number.isFinite(start) ||
+        !Number.isFinite(pv) || !Number.isFinite(load) || pv <= load) {
+      run = null;
+      continue;
+    }
+    if (run?.end !== start) run = {start, end:start, energy:0};
+    run.end += 3600000;
+    run.energy += pv-load;
+    if (!best || run.energy > best.energy) best = {...run};
+  }
+  return best;
+}
+
+const copyFor = (ru,en) => LANG === 'ru' ? ru : en;
+const clockAt = ms => localTime(new Date(ms).toISOString());
+const figure = (label,value,color='var(--text)') =>
+  '<div><small>'+esc(label)+'</small><b style="color:'+color+'">'+esc(value)+'</b></div>';
+const chartFade = color => new echarts.graphic.LinearGradient(0,0,0,1,
+  [{offset:0,color:color+'66'},{offset:1,color:color+'04'}]);
+
+function renderSunStory(day) {
+  const hours = day.hours, past = chartDay < 0;
+  const estimate = !past && PanelState.todaySun(day);
+  const sum = key => hours.length && hours.every(h=>Number.isFinite(h[key]))
+    ? hours.reduce((a,h)=>a+h[key],0) : null;
+  const pv = past ? sum('actual_kw') : estimate?.pvKwh ?? day.forecast_kwh;
+  const load = past ? sum('load_actual_kw') : estimate?.loadKwh ?? sum('load_forecast_kw');
+  const unit = t('unit_kwh'), v = displayNumber;
+  const net = pv != null && load != null ? pv-load : null;
+  const gap = net == null || Math.abs(net)<.05 ? copyFor('Баланс','Balance') : net > 0 ? copyFor('Избыток','Surplus') : copyFor('Дефицит','Deficit');
+  const range = estimate && estimate.pvHighKwh > estimate.pvLowKwh
+    ? copyFor('Диапазон','Range')+' · '+v(estimate.pvLowKwh)+'–'+v(estimate.pvHighKwh)+' '+unit : '';
+  document.getElementById('sun-summary').innerHTML =
+    '<div><h4>'+t(past?'ser_actual':'ser_forecast')+'</h4><strong>'+v(pv)+' <span>'+unit+'</span></strong><small>'+range+'</small></div>'
+    +'<div class="figures">'+figure(copyFor('Дом','Home')+' · '+unit,v(load),'#73ceff')
+    +figure(gap+' · '+unit,v(net == null ? null : Math.abs(net)))
+    +figure(copyFor('Солнце / дом','Solar / home'),pv != null && load > 0 ? v(pv/load*100,0)+'%' : '—')+'</div>';
+
+  const now = hours.findIndex(h=>h.current);
+  const curve = (name,color,points,dashed) => ({
+    name:t(name),type:'line',smooth:.3,showSymbol:false,data:points,itemStyle:{color},
+    lineStyle:{color,width:2.5,type:dashed?'dashed':'solid'},areaStyle:{color:chartFade(color)},
+  });
+  const forecasts = hours.map(h=>past ? h.day_forecast : h.past ? null : h.forecast);
+  const predicted = forecasts.map(f=>f?.p50 ?? null);
+  const band = (upper)=>({
+    type:'line',silent:true,stack:'uncertainty',symbol:'none',smooth:.3,tooltip:{show:false},
+    lineStyle:{opacity:0},areaStyle:{color:'#ffca64',opacity:upper ? .12 : 0},
+    data:forecasts.map(f=>f?.p10==null || f.p90==null ? null : upper ? f.p90-f.p10 : f.p10),
+  });
+  const actual = hours.map(h=>h.past ? h.actual_kw : null);
+  const forecast = curve('ser_forecast','#ffca64',predicted,true);
+  if (now >= 0) forecast.markLine = {silent:true,symbol:'none',lineStyle:{color:EC.ink,type:'dotted'},
+    label:{show:false},data:[{xAxis:now}]};
+  // Each category and its weather cell share the same width, including 23/25-hour days.
+  const scale = document.getElementById('hour-scale');
+  const scroll = document.getElementById('hour-scroll');
+  const left = 34;
+  scale.style.setProperty('--plot-left',left+'px');
+  scale.style.setProperty('--hours',hours.length);
+  const chart = chartOf('sun-curve');
+  if (scale.clientWidth && chart.getWidth() !== scale.clientWidth) chart.resize();
+  chart.setOption({
+    animation:false,grid:{top:26,left,right:0,bottom:4},
+    tooltip:{...TOOLTIP,trigger:'axis',valueFormatter:x=>v(x,2)+' '+t('unit_kw')},
+    xAxis:{...axisX(hours.map(h=>h.label+':00')),axisLabel:{show:false},
+      axisTick:{show:true,alignWithLabel:true,interval:0,length:4,lineStyle:{color:EC.ink}}},
+    yAxis:{...axisY(0,undefined,''),axisLabel:{show:false}},
+    series:[band(false),band(true),forecast,curve('ser_actual','#52d9aa',actual,false)],
+  },true);
+
+  drawHourAxis(chart);
+  const win = past ? null : surplusWindow(hours);
+  const strip = document.getElementById('hour-track');
+  const block = document.getElementById('sun-window');
+  block.innerHTML = (win ? '<b>'+clockAt(win.start)+'–'+clockAt(win.end)+'</b>'
+    +'<span>'+copyFor('Сверх нагрузки дома','Above home demand')+' ≈ '+v(win.energy)+' '+unit+'</span>' : '')
+    +'<small><span style="color:#ffca64">'+copyFor('Солнце','Solar')+'</span> · <span style="color:#73ceff">'+copyFor('Дом','Home')+'</span> · '+t('unit_kw')+'</small>';
+  const values = hours.map((h,i)=>[h.past ? actual[i] : predicted[i],h.past ? h.load_actual_kw : h.load_forecast_kw]);
+  const max = Math.max(.01,...values.flat().filter(Number.isFinite));
+  const weatherAt = h=>h.weather ?? (h.current && Date.parse(h.start_utc) === Date.parse(lastReport?.issue_utc)
+    ? lastReport?.weather_hour : null);
+  const withWeather = hours.some(h=>weatherAt(h)?.temperature_c != null || weatherAt(h)?.cloud_cover_pct != null);
+  strip.innerHTML = hours.map((h,i)=>{
+    const [a,b] = values[i], w = weatherAt(h);
+    const bars = [a,b].map(x=>'<i style="height:'+Math.round(44*(x || 0)/max)+'px"></i>').join('');
+    const weather = withWeather ? '<div class="weather">'+(w?.temperature_c == null?'':v(w.temperature_c,0)+'°')
+      +'<small>'+(w?.cloud_cover_pct == null?'':'☁ '+v(w.cloud_cover_pct,0)+'%')+'</small></div>' : '';
+    return '<div class="'+(h.current?'present':'')+'"><small>'+esc(h.label)+':00</small>'+weather
+      +'<div class="bars">'+bars+'</div><b>'+v(a)+'</b><span style="color:#73ceff">'+v(b)+'</span></div>';
+  }).join('');
+  if (scroll.dataset.day !== day.date_iso) {
+    scroll.dataset.day = day.date_iso;
+    scroll.dataset.start = Math.max(0,now-1);
+  }
+  positionHours();
+}
+
+// Keep the power scale visible while the timeline moves underneath it.
+function drawHourAxis(chart) {
+  if (!chart.getHeight()) return;
+  const axis = chart.getModel().getComponent('yAxis').axis;
+  const label = (y,text)=>'<span style="top:'+y+'px">'+esc(text)+'</span>';
+  document.getElementById('hour-axis').innerHTML = '<div style="height:'+chart.getHeight()+'px">'
+    +label(10,t('unit_kw'))+axis.scale.getTicks().map(tick=>
+      label(chart.convertToPixel({yAxisIndex:0},tick.value),displayNumber(tick.value,3))).join('')+'</div>';
+}
+
+function positionHours() {
+  const scroll = document.getElementById('hour-scroll');
+  if (scroll.clientWidth && scroll.dataset.start != null) {
+    const cell = document.querySelector('#hour-track > div');
+    const start = Number(scroll.dataset.start);
+    scroll.scrollLeft = start && cell ? cell.offsetLeft + start*cell.getBoundingClientRect().width : 0;
+    delete scroll.dataset.start;
+  }
+}
+
+function renderSolarReview(days) {
+  const el = document.getElementById('sun-review');
+  const rows = days.filter(d=>!d.today && !d.pv_plan_from && !d.pv_curtailed_hours &&
+    Number.isFinite(d.pv_plan_kwh) && Number.isFinite(d.pv_measured_kwh)).slice(-7);
+  el.hidden = !rows.length;
+  if (el.hidden) return;
+  const peak = Math.max(.01,...rows.flatMap(d=>[d.pv_plan_kwh,d.pv_measured_kwh]));
+  const error = rows.reduce((n,d)=>n+Math.abs(d.pv_plan_kwh-d.pv_measured_kwh),0)/rows.length;
+  const sources = [['pv_plan_kwh','Solar Reserve'],['pv_solcast_kwh','Solcast']];
+  el.innerHTML = '<h4>'+copyFor('Точность прогноза солнца','Solar forecast accuracy')+'</h4>'
+    +'<small>'+copyFor('Средняя абсолютная ошибка','Mean absolute error')+' · '+displayNumber(error)+' '+t('unit_kwh')
+    +' · '+copyFor('Дни без ограничения генерации','Days without curtailment')+'</small>'
+    +'<div class="review-list">'+rows.map(d=>'<div><small>'+esc(d.date.slice(8)+'.'+d.date.slice(5,7))+'</small>'
+      +'<span style="color:var(--sun)">'+displayNumber(d.pv_plan_kwh)+'</span><i style="width:'+100*d.pv_plan_kwh/peak+'%"></i>'
+      +'<i style="width:'+100*d.pv_measured_kwh/peak+'%"></i><span style="color:var(--good)">'+displayNumber(d.pv_measured_kwh)+'</span></div>').join('')+'</div>'
+    +'<small><span style="color:var(--sun)">'+t('ser_forecast')+'</span> · <span style="color:var(--good)">'+t('ser_actual')+'</span> · '+t('unit_kwh')+'</small>';
+  const paired = rows.filter(d=>Number.isFinite(d.pv_solcast_kwh));
+  if (paired.length) el.innerHTML += '<div class="sub">'+copyFor('Ошибка за общие дни','Matched-day error')+' ('+paired.length+') · '
+    +sources.map(([key,name])=>name+' '+displayNumber(paired.reduce((n,d)=>n+Math.abs(d[key]-d.pv_measured_kwh),0)/paired.length)+' '+t('unit_kwh')).join(' · ')+'</div>';
+}
+
+function batteryRuns(soc) {
+  const runs = [];
+  for (let i=1;i<soc.length;i++) {
+    const delta = soc[i]-soc[i-1];
+    const kind = Math.abs(delta)<.0001 ? 0 : Math.sign(delta);
+    const prev = runs.at(-1);
+    if (prev && prev.kind === kind) prev.end = i;
+    else runs.push({start:i-1,end:i,kind});
+  }
+  return runs;
+}
+
+let planSpan = 24;
+function renderStrategy(report, headline, why, initialPct) {
+  const opt = report.advisory.optimizer;
+  const el = document.getElementById('strategy');
+  const start = Date.parse(report.issue_utc);
+  el.hidden = !opt?.soc_opt?.length || !Number.isFinite(start) || initialPct == null;
+  if (el.hidden) return;
+  const byId = id=>document.getElementById(id);
+  const range = byId('plan-range');
+  range.hidden = opt.soc_opt.length < 48;
+  const n = Math.min(range.hidden ? 24 : planSpan,opt.soc_opt.length);
+  for (const button of range.children) {
+    const span = Number(button.dataset.span);
+    button.textContent = span+' '+t('hours_unit');
+    button.setAttribute('aria-pressed',String(span===n));
+    button.onclick = ()=>{ planSpan=span; renderStrategy(report,headline,why,initialPct); };
+  }
+  byId('strategy-title').textContent = opt.floor_relaxed ? t('zones_note_fallback') : headline;
+  byId('strategy-why').textContent = (opt.floor_relaxed ? t('opt_floor_relaxed') : why)
+    +' · '+reportTime(report.issue_utc);
+  // SOC_opt records the END of each interval. The initial reading is time zero.
+  const soc = [initialPct/100,...opt.soc_opt.slice(0,n)];
+  const at = i=>start+i*3600000;
+  const time = i=>clockAt(at(i));
+  const pctAt = i=>displayNumber(soc[i]*100,0)+'%';
+  const low = soc.indexOf(Math.min(...soc)), high = soc.indexOf(Math.max(...soc));
+  byId('strategy-values').innerHTML = figure(copyFor('В начале','Start'),pctAt(0))
+    +figure(copyFor('Мин.','Min')+' · '+time(low),pctAt(low),'#ffca64')
+    +figure(copyFor('Макс.','Max')+' · '+time(high),pctAt(high),'#6dddb1')
+    +figure('+'+n+' '+t('hours_unit'),pctAt(n));
+  const floor = soc.map((_,i)=>report.advisory.floor_profile?.[Math.max(0,i-1)]?.floor_soc);
+  const labels = soc.map((_,i)=>reportTime(new Date(at(i)).toISOString()));
+  chartOf('strategy-chart').setOption({
+    animation:false,grid:{left:40,right:24,top:16,bottom:28},
+    tooltip:{...TOOLTIP,trigger:'axis',valueFormatter:x=>x==null?'—':displayNumber(x)+'%'},
+    xAxis:{...axisX(labels),boundaryGap:false,axisLabel:{color:EC.ink,interval:n===48?11:5,
+      hideOverlap:true,formatter:(_,i)=>time(i)}},
+    yAxis:{...axisY(0,100,''),interval:25,axisLabel:{color:EC.ink,formatter:'{value}%'}},
+    series:[{type:'line',name:t('ser_charge_plan'),showSymbol:false,data:soc.map(x=>x*100),
+      itemStyle:{color:'#62deb0'},lineStyle:{width:3},areaStyle:{color:chartFade('#42bd8a')},
+      markPoint:{symbol:'circle',symbolSize:8,label:{show:false},data:[{type:'min'},{type:'max'}]}},
+      {type:'line',name:t('ser_floor'),step:'start',showSymbol:false,data:floor.map(f=>f==null?null:f*100),
+       itemStyle:{color:'#ffca64'},lineStyle:{type:'dashed'},areaStyle:{opacity:.06}}],
+  },true);
+  byId('strategy-key').innerHTML = '<span style="color:#62deb0">━ '+t('ser_charge_plan')+'</span>'
+    +(floor.some(Number.isFinite)?'<span style="color:#ffca64">┄ '+copyFor('Порог заряда','Charge floor')+'</span>':'');
+  const timeline = byId('schedule');
+  const lines = batteryRuns(soc).map(({start:i,end:j,kind},idx,runs)=>{
+    const action = kind>0 ? copyFor('Заряд','Charging') : kind<0 ? copyFor('Разряд','Discharging') : copyFor('Ожидание','Idle');
+    const date = !idx || siteDate(at(i))!==siteDate(at(runs[idx-1].start)) ? siteDate(at(i)) : '';
+    return (date ? '<small>'+date+'</small>' : '')+'<div class="schedule-line"><time>'+time(i)+'–'+time(j)+'</time><b style="color:'
+      +(kind>0?'#62deb0':kind<0?'#80caff':'var(--muted)')+'">'+action+'</b><span>'+pctAt(i)
+      +(kind?' → '+pctAt(j):'')+'</span></div>';
+  });
+  const open = timeline.querySelector('details')?.open;
+  timeline.innerHTML = '<h4>'+copyFor('Этапы плана','Battery schedule')+' · '+n+' '+t('hours_unit')+'</h4>'+lines.slice(0,4).join('')
+    +(lines.length>4?'<details '+(open?'open':'')+'><summary>'+copyFor('Ещё','More')+' ('+(lines.length-4)+')</summary>'+lines.slice(4).join('')+'</details>':'');
+  const cost = byId('plan-cost');
+  const amounts = [opt.cost_baseline_day1,opt.cost_plan_day1,opt.savings_day1];
+  cost.hidden = !opt.tariff_enabled || !amounts.every(Number.isFinite);
+  if (!cost.hidden) {
+    const titles = [copyFor('Без батареи','Without battery'),copyFor('По плану','Planned'),amounts[2]>=0 ? copyFor('Экономия','Saving') : copyFor('Разница','Difference')];
+    cost.innerHTML = '<h4>'+copyFor('Прогноз затрат · 24 ч','Estimated cost · 24 h')+'</h4>'
+      +amounts.map((a,i)=>'<p>'+titles[i]+'<b>'+displayNumber(a,2)+'</b></p>').join('')
+      +'<small>'+copyFor('В единицах тарифа. Сравнение с работой без батареи.','Tariff units. Compared with running without a battery.')+'</small>';
+  }
+}
+
+function renderZoneTrack(zones) {
+  const track = document.getElementById('zone-track'), detail = document.getElementById('zone-detail');
+  const clock = clockAt(Date.now());
+  const current = zones.map(z=>z.from && z.from<=clock).lastIndexOf(true);
+  const active = current<0 ? zones.length-1 : current;
+  const rows = document.getElementById('zones').rows;
+  const focused = track.contains(document.activeElement);
+  const select = i=>{
+    for (const button of track.children) button.setAttribute('aria-pressed',String(button===track.children[i]));
+    const cells = Array.from(rows[i].cells);
+    detail.textContent = (i===active ? copyFor('Сейчас','Now')+' · ' : '')+cells[0].textContent+' · '+cells.slice(2).filter(c=>c.textContent)
+      .map(c=>c.dataset.label+' — '+c.textContent).join(' · ');
+  };
+  track.replaceChildren(...zones.map((z,i)=>{
+    const button = document.createElement('button');
+    button.type='button';
+    button.innerHTML=esc(z.from)+'<b>'+(z.target==null?'—':esc(z.target)+'%')+'</b>';
+    if (i===active) button.setAttribute('aria-current','time');
+    button.onclick=()=>{track.dataset.selected=i; select(i);};
+    return button;
+  }));
+  const index = Number(track.dataset.selected);
+  if (!zones.length) { detail.textContent=''; return; }
+  const selected = zones[index] ? index : active;
+  select(selected);
+  if (focused) track.children[selected].focus({preventScroll:true});
 }

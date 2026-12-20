@@ -320,7 +320,16 @@
     const [top, count] = [...attempts].sort((a,b) => b[1]-a[1])[0] || [];
     return {top, count, conflicts:[...changed].filter(([,n]) => n >= 2).map(([id]) => id)};
   }
-  const api = {journalSummary, summary, plan, chartForecast, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily};
+  // Wires run from each device to the inverter. Only grid and battery are bidirectional.
+  function powerPort(port, value) {
+    const power = number(value);
+    if (power == null || (power < 0 && (port === 'solar' || port === 'home')))
+      return {kw:null, direction:null, reverse:false};
+    const direction = power === 0 ? 'idle' : port === 'solar' ? 'source' : port === 'home' ? 'load'
+      : port === 'grid' ? (power > 0 ? 'import' : 'export') : (power > 0 ? 'discharge' : 'charge');
+    return {kw:Math.abs(power), direction, reverse:power < 0 || (port === 'home' && power > 0)};
+  }
+  const api = {powerPort, journalSummary, summary, plan, chartForecast, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -77,3 +77,73 @@ def test_panels_row_with_several_arrays_shows_no_undefined_figures():
     panel = (ADDON / "app" / "panel.html").read_text(encoding="utf-8")
     assert 'if (g && g.skipped) rows.push([t("learn_panels"), t("learn_panels_settings")' in panel
     assert "tilt: g.tilt_deg" not in panel and "az: g.azimuth_deg" not in panel
+
+
+def test_live_power_endpoint_reads_configured_sensors_without_the_plan_snapshot(monkeypatch):
+    from types import SimpleNamespace
+
+    from tests.test_addon_pipeline_run import default_options
+
+    monkeypatch.setattr(main.pipeline, "options", default_options)
+    monkeypatch.setattr(main.pipeline, "_STATES", {"sensor.inverter_load_power": {"state": "9999"}})
+    monkeypatch.setattr(main.pipeline, "_STATES_AT", main.pipeline.time.monotonic())
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "test")
+
+    def state(request, **kwargs):
+        from io import BytesIO
+
+        return BytesIO(b'{"state":"1200"}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", state)
+    replies = []
+    handler = SimpleNamespace(path="/api/power_flow", _json=lambda code, data: replies.append((code, data)))
+    main.Handler.do_GET(handler)
+    assert replies == [(200, {
+        "solar": 1.2, "home": 1.2, "grid": 1.2, "battery": 1.2, "soc": None, "grid_state": "unknown",
+    })]
+
+
+def test_live_power_subscription_and_stream_events(monkeypatch):
+    import json
+    from contextlib import nullcontext
+    from unittest.mock import AsyncMock, MagicMock
+
+    from tests.test_addon_pipeline_run import default_options
+
+    opts = default_options()
+    pv = opts["entity_pv_power"]
+    monkeypatch.setattr(main.pipeline, "options", lambda: opts)
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "test")
+    ws = MagicMock()
+    ws.send_json = AsyncMock()
+    ws.receive_json = AsyncMock(side_effect=[
+        {"type": "auth_required"}, {"type": "auth_ok"},
+        {"type": "result", "success": True},
+        {"type": "event", "event": {"a": {pv: {"s": "2100"}}}},
+        TimeoutError(),
+        {"type": "event", "event": {"c": {pv: {"+": {"s": "1700"}}}}},
+        OSError("connection closed"),
+    ])
+    session = MagicMock()
+    session.ws_connect.return_value = nullcontext(ws)
+    monkeypatch.setattr(main.power_flow.aiohttp, "ClientSession", lambda: nullcontext(session))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), main.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/api/power_flow?stream=1"
+        with urllib.request.urlopen(url, timeout=5) as response:
+            assert response.headers.get_content_type() == "text/event-stream"
+            first, ping, second = response.read().decode().strip().split("\n\n")
+        assert json.loads(first.removeprefix("data: "))["solar"] == 2.1
+        assert ping.startswith("event: ping")
+        assert json.loads(second.removeprefix("data: "))["solar"] == 1.7
+        command = ws.send_json.await_args.args[0]
+        assert command["type"] == "subscribe_entities"
+        assert set(command["entity_ids"]) == {
+            opts["entity_" + role] for role in (
+                "pv_power", "grid_power", "battery_power", "load_power", "battery_soc", "grid_status"
+            )
+        }
+    finally:
+        server.shutdown()
+        server.server_close()

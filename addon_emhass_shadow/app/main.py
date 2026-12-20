@@ -19,6 +19,7 @@ import diagnostics
 import discovery
 import options_meta
 import pipeline
+import power_flow
 import retrain
 import storage_migration
 import ui_prefs
@@ -479,6 +480,37 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, code: int, payload) -> None:
         self._send(code, json.dumps(payload, ensure_ascii=False).encode(), "application/json")
 
+    def _stream_power(self, sensors) -> None:
+        """One HA subscription per open overview. Flush each event through ingress."""
+        import asyncio
+
+        import aiohttp
+
+        self.protocol_version = "HTTP/1.1"
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Connection", "close")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+
+        def send(data):
+            event = "event: ping\ndata: {}" if data is None else "data: " + json.dumps(data)
+            body = (event + "\n\n").encode()
+            self.wfile.write(f"{len(body):x}\r\n".encode() + body + b"\r\n")
+            self.wfile.flush()
+
+        try:
+            asyncio.run(sensors.stream(send))
+        except (aiohttp.ClientError, OSError, KeyError, TypeError, ValueError):
+            pass  # browser left or HA disconnected; the browser falls back to snapshots
+        try:
+            self.wfile.write(b"0\r\n\r\n")
+        except OSError:
+            pass
+
     def do_GET(self) -> None:  # noqa: N802
         path = self.path.split("?")[0].rstrip("/") or "/"
         if path in ("/", "/index.html"):
@@ -530,6 +562,16 @@ class Handler(BaseHTTPRequestHandler):
                 except (OSError, ValueError, KeyError):
                     continue
             self._json(200, items)
+        elif path.endswith("/api/power_flow"):
+            try:
+                sensors = power_flow.Sensors(pipeline.options())
+            except (OSError, ValueError, KeyError, TypeError):
+                self._json(503, {})
+                return
+            if parse_qs(urlsplit(self.path).query).get("stream") == ["1"]:
+                self._stream_power(sensors)
+            else:
+                self._json(200, sensors.snapshot())
         elif path.endswith("/api/day_charts") or path == "/api/day_charts":
             query = parse_qs(urlsplit(self.path).query)
             try:

@@ -121,7 +121,7 @@ scheduled run, to spare its memory:
   the zone is lowered for a grid-charge flag; the flag then stays off. A call
   that Home Assistant itself did not take (a restart) does not count.
 
-Every command is in **Inverter commands** on the Now tab: time, setting, old
+Every command is in **Inverter commands** on the Optimization tab: time, setting, old
 and new value, reason. Home Assistant shows a written value at once, before the
 inverter is read again (ha-solarman reads these settings every 5 minutes), so
 each command is checked a second time after 6 minutes. A value that changed
@@ -830,11 +830,11 @@ lists in the settings and a status per inverter.
 
 Select **Solar Reserve** in the Home Assistant sidebar.
 
-- **Now**: the battery and available energy above minimum SOC, runtime
-  with the critical load shown, reserve, solar for the next 24 hours, and
-  a short explanation of the decision. SOC and runtime refer to the
-  calculation time. The runtime estimate assumes zero solar generation. Expected generation
-  curtailment is a model estimate.
+- **Overview** shows live power flows, battery charge and grid status.
+  The panel subscribes to Home Assistant sensor updates and falls back to
+  polling. The planner keeps its own snapshot. The reserve and runtime
+  estimates use the critical load at calculation time and assume no solar
+  generation during an outage.
 - All tabs show grid status, the currently configured mode, the time of
   the last report, and warnings. Grid status older than 30 minutes is
   considered unknown. A plan is marked stale after the replanning
@@ -842,18 +842,19 @@ Select **Solar Reserve** in the Home Assistant sidebar.
   report and does not mean that inverter values are checked continuously.
   Write errors remain visible after control is disabled until the next
   successful report.
-- **Solar and battery by hour** shows one day, today by default. The ◀ ▶
-  arrows step back to the oldest logged forecast (about three weeks) and
-  forward to tomorrow. A past day shows the forecast issued before its
-  midnight and the plan saved the evening before, next to what happened;
-  its header gives forecast, actual, and their difference in percent.
-  These are calendar days in the site's time zone. Yellow
-  bars show forecast generation, green bars show actual generation, and
-  hatching shows inverter curtailment. The orange line shows consumption:
-  solid for actual, dashed for forecast. SOC and reserve appear below on
-  the same time axis. Details of SOC, MILP, and TOU zones are in the
-  expandable **Plan details** section. The section starts with the full
-  **Battery shadow plan** text, including recommendations and explanations.
+- **Forecast** shows the daily energy balance, expected solar surplus
+  before battery charging and a comparison with measured production.
+  The chart and the hourly strip share one time axis. Swipe to scroll both
+  on mobile. Temperatures and cloud cover come from the stored weather
+  forecast when available. Use the arrows to browse local calendar days
+  from the oldest logged forecast through tomorrow. The detailed chart
+  retains the original forecast, measurements, charge plan and reserve.
+- **Optimization** (**Plan** on mobile) shows the battery trajectory for
+  24 hours or, when available, 48 hours. The cost comparison covers the first
+  24 hours and uses a simulation without the battery as its baseline.
+  Open **Full report** under **Why this plan?** for the complete explanation.
+  Select a time zone in the inverter schedule to compare the current setting
+  with the plan. The command journal shows what was actually sent.
 - **History**: daily data for 14 days (with **Solar plan**, the forecast
   issued the evening before, next to **Solar actual**), import savings over
   24 hours (planned, recomputed with the measured sun and load, and by the
