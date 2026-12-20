@@ -464,3 +464,50 @@ def test_display_gap_stays_missing_if_recorder_unavailable(site, monkeypatch):
     monkeypatch.setattr(pipeline, "resolve_entities", lambda opts: {})
     audit = pipeline._read_audit()
     assert charts._with_recent_hours(audit, pd.Timestamp(NOW) + pd.Timedelta(hours=1), {}) is audit
+
+
+def test_chart_keeps_restoration_between_adjacent_outage_hours(site_tariff, monkeypatch):
+    from emhass.outage_log import OutageEvent
+
+    def at(h, m):
+        return NOW.replace(hour=h, minute=m)
+
+    events = [
+        OutageEvent(at(2, 15), at(3, 1), "measured"),
+        OutageEvent(at(4, 51), at(4, 53), "measured"),
+        OutageEvent(at(4, 55), at(5, 0), "measured"),
+    ]
+    monkeypatch.setattr(pipeline, "load_outage_events", lambda: events)
+    hours = charts.day_charts(site_tariff, now=NOW, live=False)["days"][0]["hours"]
+    assert hours[2]["outage_seconds"] == [[900, 3600]]
+    assert hours[3]["outage_seconds"] == [[0, 60]]
+    assert hours[4]["outage_seconds"] == [[3060, 3180], [3300, 3600]]
+    assert not hours[5]["outage"]
+
+
+def test_live_grid_restoration_overrides_hourly_flag(monkeypatch):
+    def state(h, m, value):
+        return {"last_changed": NOW.replace(hour=h, minute=m).isoformat(), "state": value}
+
+    states = [
+        state(0, 0, "on"), state(10, 15, "off"), state(11, 1, "on"), state(12, 20, "off")
+    ]
+    monkeypatch.setattr(pipeline, "fetch_history", lambda *args: {"grid": states})
+    stamps = pd.date_range(NOW.replace(hour=0, minute=0), periods=24, freq="h")
+    spans = charts._outage_seconds(stamps, NOW, "grid")
+    assert spans[stamps[9]] == []
+    assert spans[stamps[11]] == [[0, 60]]
+    assert spans[stamps[12]] == [[1200, 1800]]
+    states.append(state(12, 23, "on"))
+    assert charts._outage_seconds(stamps, NOW, "grid")[stamps[12]] == [[1200, 1380]]
+
+
+def test_outage_detail_unavailable_keeps_audit_without_inventing_times(site_tariff, monkeypatch):
+    def offline(*args):
+        raise OSError("offline")
+
+    monkeypatch.setattr(pipeline, "fetch_history", offline)
+    monkeypatch.setattr(pipeline, "load_outage_events", offline)
+    assert charts._outage_seconds(pd.date_range(NOW, periods=2, freq="h") - pd.Timedelta(hours=2), NOW, "grid") == {}
+    hour = charts.day_charts(site_tariff, now=NOW, live=False)["days"][0]["hours"][3]
+    assert hour["outage"] and hour["outage_seconds"] is None

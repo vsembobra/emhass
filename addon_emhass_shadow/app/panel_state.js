@@ -116,7 +116,9 @@
   function todayGridDown(day) {
     const hours = day && Array.isArray(day.hours) ? day.hours.filter(h => h.past) : null;
     if (!hours || hours.some(h => h.observed !== true)) return null;
-    return hours.filter(h => h.outage).length;
+    const seconds = hours.reduce((sum, h) => sum + (h.outage_seconds
+      ? h.outage_seconds.reduce((n, [a,b]) => n + b - a, 0) : h.outage ? 3600 : 0), 0);
+    return Math.round(seconds / 36) / 100;
   }
   // What the plan means for the owner's three questions (an outage, the sun,
   // the night charge) and what each TOU zone gets. Unknown stays null: a

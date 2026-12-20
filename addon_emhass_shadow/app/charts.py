@@ -21,6 +21,7 @@ against the measured values.
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
@@ -265,6 +266,48 @@ def _with_recent_hours(audit, current, opts):
     return pd.concat([audit, recent.set_index("start_utc")])
 
 
+def _outage_seconds(stamps, now, entity):
+    """Down intervals in seconds within each hour. Recorder also covers the live hour."""
+    if not len(stamps) or stamps[0] >= now:
+        return {}
+    transitions = []
+    if entity:
+        try:
+            states = pipeline.fetch_history(stamps[0].to_pydatetime(), now, [entity])
+            transitions = pipeline.grid_status_series(states.get(entity, []))
+        except (OSError, ValueError, KeyError):
+            pass  # The measured event log remains available offline.
+    spans = {}
+    if transitions:
+        intervals = [
+            (at, transitions[i + 1][0] if i + 1 < len(transitions) else now)
+            for i, (at, state) in enumerate(transitions)
+            if state == "down"
+        ]
+        spans = {s: [] for s in stamps if transitions[0][0] <= s < now}
+    else:
+        try:
+            events = pipeline.load_outage_events()
+        except (OSError, ValueError, KeyError, sqlite3.Error):
+            return {}  # Keep the hourly audit when both detailed sources are unavailable.
+        intervals = [
+            (e.start, e.end) for e in events
+            if e.source == "measured" and e.end and e.end > stamps[0] and e.start < now
+        ]
+    for begin, end in sorted(intervals):
+        for stamp in stamps:
+            left = max(0, (begin - stamp).total_seconds())
+            right = min(3600, (min(now, end) - stamp).total_seconds())
+            if left >= right:
+                continue
+            parts = spans.setdefault(stamp, [])
+            if parts and left <= parts[-1][1]:
+                parts[-1][1] = max(parts[-1][1], right)
+            else:
+                parts.append([left, right])
+    return spans
+
+
 def day_charts(
     report: dict | None, now: datetime | None = None, live: bool = True, day: int = 0
 ) -> dict:
@@ -331,7 +374,9 @@ def day_charts(
     label, label_en = DAY_LABELS.get(day, ("", ""))
     hours = []
     done = []  # kWh by hour up to now, unrounded: the history table sums the same
-    for stamp in day_hours(start):
+    stamps = day_hours(start)
+    spans = _outage_seconds(stamps, now, opts.get("entity_grid_status") if live and day == 0 else None)
+    for stamp in stamps:
         key = stamp.isoformat()
         row = audit.loc[stamp] if stamp in audit.index else None
         actual = number(row, "pv_measured_kw")
@@ -373,7 +418,8 @@ def day_charts(
                 "grid_actual_kw": None if grid_actual is None else round(grid_actual, 3),
                 "grid_plan_kw": grid_plan.get(key),
                 "cheap": cheap,
-                "outage": bool(outage),
+                "outage": bool(spans.get(stamp, outage)),
+                "outage_seconds": spans.get(stamp),
                 # The audit has this hour: "outage" False then means the grid was up.
                 "observed": row is not None,
                 "past": stamp < current,

@@ -2309,7 +2309,11 @@ function hourHint(h, next) {
   if (h.solcast_kw != null) txt += " · " + t("hh_solcast") + " " + kw(h.solcast_kw);
   if (h.floor_plan_pct != null) txt += " · " + t("hh_floor") + " " + Math.round(h.floor_plan_pct) + "%";
   if (h.cheap) txt += " · " + t("hh_cheap");
-  if (h.outage) txt += " · " + t("hh_outage");
+  if (h.outage) {
+    const clock = s => new Date((Number(h.label)*3600 + Math.floor(s))*1000).toISOString().slice(11,19);
+    txt += " · " + t("hh_outage") + " " + (h.outage_seconds || [])
+      .map(([a,b]) => clock(a) + "–" + clock(b)).join(", ");
+  }
   return txt;
 }
 
@@ -2423,10 +2427,24 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
   })
     .filter(Boolean);
   const cheapBands = hourBands(day.hours, "cheap");
-  const outageBands = hourBands(day.hours, "outage");
+  // Category axes round fractional ticks. Position intervals inside the
+  // hour's pixel width so a restoration stays visible at any zoom level.
+  const outages = day.hours.flatMap((h, i) =>
+    (h.outage_seconds || (h.outage ? [[0,3600]] : [])).map(([a,b]) => [i,a,b]));
+  const outageLayer = grid => ({
+    type: "custom", silent: true, clip: true, z: 0, animation: false,
+    xAxisIndex: grid, yAxisIndex: grid, tooltip: {show: false},
+    encode: {x: 0, y: -1}, data: outages,
+    renderItem: (params, api) => {
+      const unit = api.size([1,0])[0] / 3600;
+      const end = api.coord([api.value(0),0])[0] + (api.value(2) - 1800) * unit;
+      const width = Math.max(1, (api.value(2) - api.value(1)) * unit);
+      return {type: "rect", shape: {x: end - width, y: params.coordSys.y,
+        width, height: params.coordSys.height}, style: {fill: "rgba(239,83,80,.15)"}};
+    },
+  });
   const bandArea = {silent: true, animation: false, data: [
     ...cheapBands.map(pair => [Object.assign({itemStyle: {color: "rgba(79,195,247,.07)"}}, pair[0]), pair[1]]),
-    ...outageBands.map(pair => [Object.assign({itemStyle: {color: "rgba(239,83,80,.15)"}}, pair[0]), pair[1]]),
   ]};
   const nowLine = now < 0 ? undefined : {silent: true, symbol: "none", animation: false,
     lineStyle: {color: EC.text, type: "dotted", opacity: .7},
@@ -2507,6 +2525,7 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
       {name: t("ser_floor_plan"), type: "line", xAxisIndex: 1, yAxisIndex: 1, step: "middle",
        showSymbol: false, lineStyle: {width: 1.5, type: "dashed", color: EC.ink},
        itemStyle: {color: EC.ink}, data: day.hours.map(h => h.floor_plan_pct)},
+      outageLayer(0), outageLayer(1),
     ],
   };
 }

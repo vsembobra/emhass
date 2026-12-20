@@ -458,6 +458,7 @@ function renderPower(power, live = false) {
   }
 
   if (!document.getElementById('view-forecast').hidden && chartDay === 0 && displayedDay) {
+    if (previousGrid && previousGrid !== power.grid_state) loadDayChart();
     const h = displayedDay.hours.find(x=>x.current);
     const redrawSun = h && (h.live_kw !== power.solar || h.load_actual_kw !== power.home);
     if (h && updateCurrentReadings(displayedDay,power)) {

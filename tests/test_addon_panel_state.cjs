@@ -405,3 +405,9 @@ test('live power paths follow inverter signs, with zero distinct from missing re
   for (const value of [null,undefined,NaN,Infinity,'unknown',-1])
     assert.deepEqual(powerPort('solar',value), {kw:null,direction:null,reverse:false});
 });
+
+test('outage totals count only seconds without power', () => {
+  const hours = [[[0,19]], [[3052,3174]], [[918,3600]]].map(outage_seconds =>
+    ({past:true, observed:true, outage:true, outage_seconds}));
+  assert.equal(todayGridDown({hours}), 0.78);
+});
