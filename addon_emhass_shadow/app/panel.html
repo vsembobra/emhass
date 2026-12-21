@@ -505,6 +505,9 @@
   #hour-track { display:grid; margin-left:var(--plot-left); grid-template-columns:repeat(var(--hours),minmax(0,1fr)); }
   #sun-window { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline; margin:15px 4px 8px; font-size:14px; }
   #sun-window b { color:#ffca64; }
+  .sun-key { font-size:13px; color:var(--muted); }
+  .sun-key::before { content:""; display:inline-block; width:21px; border-top:2px dashed #ffca64; margin-right:6px; vertical-align:middle; }
+  .sun-key.measured::before { border-top:2px solid #52d9aa; }
   #hour-track > div { text-align:center; padding:8px 0; border-radius:9px; font-size:13px; }
   #hour-track .present { background:#ffffff0d; outline:1px solid #ffffff20; outline-offset:-1px; }
   #hour-track b { display:block; color:#ffca64; font-weight:550; }
@@ -1253,7 +1256,7 @@ const I18N = {
     choice_auto: "Auto — сравнение моделей", choice_ecmwf: "ECMWF — IFS HRES",
     choice_icon: "ICON — Seamless", choice_gfs: "GFS — Seamless",
     time_placeholder: "ЧЧ:ММ",
-    hint_day: "Жёлтое — прогноз выработки панелей по часам, бледный ореол вокруг — коридор P10–P90. Зелёное — сколько панели дали на самом деле (в среднем за час; в текущем часу — мгновенная мощность). Штриховка — час, когда батарея была полной и инвертор урезал панели: там зелёное ниже жёлтого не из-за ошибки прогноза. Красное — обмен с сетью: сплошная линия факт, пунктир — план. Голубой фон — дешёвый тариф, красный фон — отключение сети. Ниже — заряд батареи: сплошная линия — факт, пунктир — план оптимизатора, серая ступенька — пол резерва. Наведите на час — подробности.",
+    hint_day: "Жёлтый пунктир показывает прогноз выработки, полоса вокруг него — диапазон P10–P90. За каждый прошедший час сегодня виден последний прогноз к началу этого часа. Для прошлых дней показан прогноз на день. Зелёное — сколько панели дали на самом деле (в среднем за час; в текущем часу — мгновенная мощность). Штриховка — час, когда батарея была полной и инвертор урезал панели: там зелёное ниже жёлтого не из-за ошибки прогноза. Красное — обмен с сетью: сплошная линия факт, пунктир — план. Голубой фон — дешёвый тариф, красный фон — отключение сети. Ниже — заряд батареи: сплошная линия — факт, пунктир — план оптимизатора, серая ступенька — пол резерва. Наведите на час — подробности.",
     hint_floor: "Резерв на отключение по часам: высота столбика — ниже какого заряда не опускаться в этот час. Наведите на столбик, чтобы увидеть час и значение.",
     hint_opt: "Заряд батареи по часам в оптимальном плане на 48 часов: когда заряжать из сети по дешёвому тарифу и когда тратить. Наведите на столбик — час и SOC.",
     hint_zones: "Программы инвертора по времени. Batt% зоны — это и нижний порог разряда, и цель заряда из сети, если в зоне включён заряд из сети.",
@@ -1459,7 +1462,7 @@ const I18N = {
     choice_auto: "Auto — model comparison", choice_ecmwf: "ECMWF — IFS HRES",
     choice_icon: "ICON — Seamless", choice_gfs: "GFS — Seamless",
     time_placeholder: "HH:MM",
-    hint_day: "Yellow — forecast panel output by hour, the pale halo around it is the P10–P90 range. Green — what the panels actually produced (hourly average; instantaneous power in the current hour). Hatching — an hour when the battery was full and the inverter clipped the panels: green below yellow there is not a forecast error. Red — grid exchange: solid line actual, dashed plan. Blue background — cheap tariff, red background — grid outage. Below — battery charge: solid line is actual, dashed is the optimizer plan, the grey step line is the reserve floor. Hover an hour for details.",
+    hint_day: "The dashed yellow line shows forecast solar power with its P10–P90 range. Completed hours today show the latest forecast available at the start of each hour. Previous days show the daily forecast. Green — what the panels actually produced (hourly average; instantaneous power in the current hour). Hatching — an hour when the battery was full and the inverter clipped the panels: green below yellow there is not a forecast error. Red — grid exchange: solid line actual, dashed plan. Blue background — cheap tariff, red background — grid outage. Below — battery charge: solid line is actual, dashed is the optimizer plan, the grey step line is the reserve floor. Hover an hour for details.",
     hint_floor: "Outage reserve by hour: the height is the charge level not to discharge below this hour. Hover a bar to see the hour and value.",
     hint_opt: "Battery charge by hour in the optimal 48-hour plan: when to charge from the grid at the cheap price and when to spend. Hover a bar — hour and SOC.",
     hint_zones: "Inverter time-of-use programs. A zone's Batt% is both the lower discharge threshold and the grid-charge target when grid charging is enabled in the zone.",

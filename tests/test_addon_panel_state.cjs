@@ -425,3 +425,33 @@ test('settings weight separate batteries and never preview a partial charge', ()
   assert.equal(bankSummary([first,{...extra,soc:101}]).soc, null);
   assert.equal(bankSummary([first,{...extra,kwh:0}]).capacity, null);
 });
+
+test('hourly solar keeps the forecast issued for a completed hour beside actuals', () => {
+  const render = uiSource.slice(uiSource.indexOf('function renderSunStory('), uiSource.indexOf('function drawHourAxis('));
+  const element = {style:{setProperty(){}}, dataset:{}};
+  let series;
+  const day = {hours:[
+    {label:'11',past:true,actual_kw:0,forecast:{p50:0}},
+    {label:'12',past:true,actual_kw:6.56,forecast:{p50:4.2},day_forecast:{p50:3.1}},
+    {label:'13',past:true,actual_kw:4.9,forecast:null},
+    {label:'14',current:true,live_kw:2.7,forecast:{p50:2}},
+    {label:'15',forecast:{p50:1.3}},
+  ]};
+  const context = {
+    day, chartDay:0, lastReport:null, PanelState:{todaySun:()=>null}, document:{getElementById:()=>element},
+    chartOf:()=>({setOption:option=>{series=option.series;}}), EC:{}, TOOLTIP:{},
+    displayNumber:String, t:String, copyFor:String, esc:String, figure(){}, chartFade(){},
+    axisX(){}, axisY(){}, drawHourAxis(){}, surplusWindow(){}, positionHours(){},
+  };
+  vm.runInNewContext(render+'\nrenderSunStory(day)',context);
+  const points = key=>Array.from(series.find(s=>s.name===key).data);
+  assert.deepEqual(points('ser_forecast'),[0,4.2,null,2,1.3]);
+  assert.deepEqual(points('ser_actual'),[0,6.56,4.9,2.7,null]);
+  day.hours[3].live_kw = 3;
+  day.hours[4].forecast.p50 = 1.6;
+  context.renderSunStory(day);
+  assert.deepEqual(points('ser_forecast'),[0,4.2,null,2,1.6]);
+  context.chartDay = -1;
+  context.renderSunStory(day);
+  assert.equal(points('ser_forecast')[1],3.1);
+});

@@ -1237,7 +1237,8 @@ function renderSunStory(day) {
     name:t(name),type:'line',smooth:.3,showSymbol:false,data:points,itemStyle:{color},
     lineStyle:{color,width:2.5,type:dashed?'dashed':'solid'},areaStyle:{color:chartFade(color)},
   });
-  const forecasts = hours.map(h=>past ? h.day_forecast : h.past ? null : h.forecast);
+  // Today's log already selects the last run available at each hour's start.
+  const forecasts = hours.map(h=>past ? h.day_forecast : h.forecast);
   const predicted = forecasts.map(f=>f?.p50 ?? null);
   const band = (upper)=>({
     type:'line',silent:true,stack:'uncertainty',symbol:'none',smooth:.3,tooltip:{show:false},
@@ -1262,7 +1263,13 @@ function renderSunStory(day) {
   if (scale.clientWidth && chart.getWidth() !== scale.clientWidth) chart.resize();
   chart.setOption({
     animation:false,grid:{top:26,left,right:0,bottom:4},
-    tooltip:{...TOOLTIP,trigger:'axis',valueFormatter:x=>v(x,2)+' '+t('unit_kw')},
+    tooltip:{...TOOLTIP,trigger:'axis',valueFormatter:x=>v(x,2)+' '+t('unit_kw'),
+      // ECharts confines the tooltip to the full canvas, including off-screen hours.
+      position:([x,y],params,dom,rect,{contentSize:[w,h],viewSize:[,height]})=>{
+        const min = scroll.scrollLeft + left, max = scroll.scrollLeft + scroll.clientWidth - w;
+        const pos = x + 12 <= max ? x + 12 : x - w - 12;
+        return [Math.max(min,Math.min(pos,max)),y < height/2 ? height-h-4 : 4];
+      }},
     xAxis:{...axisX(hours.map(h=>h.label+':00')),axisLabel:{show:false},
       axisTick:{show:true,alignWithLabel:true,interval:0,length:4,lineStyle:{color:EC.ink}}},
     yAxis:{...axisY(0,undefined,''),axisLabel:{show:false}},
@@ -1275,6 +1282,8 @@ function renderSunStory(day) {
   const block = document.getElementById('sun-window');
   block.innerHTML = (win ? '<b>'+clockAt(win.start)+'–'+clockAt(win.end)+'</b>'
     +'<span>'+copyFor('Сверх нагрузки дома','Above home demand')+' ≈ '+v(win.energy)+' '+unit+'</span>' : '')
+    +'<span class="sun-key">'+copyFor('Прогноз','Forecast')+'</span>'
+    +(actual.some(Number.isFinite) ? '<span class="sun-key measured">'+copyFor('Факт','Actual')+'</span>' : '')
     +'<small><span style="color:#ffca64">'+copyFor('Солнце','Solar')+'</span> · <span style="color:#73ceff">'+copyFor('Дом','Home')+'</span> · '+t('unit_kw')+'</small>';
   const values = hours.map((h,i)=>h.current ? [h.live_kw,h.load_actual_kw] :
     h.past ? [actual[i],h.load_actual_kw] : [predicted[i],h.load_forecast_kw]);
