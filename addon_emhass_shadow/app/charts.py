@@ -157,7 +157,7 @@ def _live(opts: dict) -> tuple[float | None, float | None]:
             return None
 
     parts = [read(e, sc) for e, sc in pipeline._role_pairs(ent, "pv_measured_kw")]
-    return pipeline.sum_parts(parts), read(ent["soc"], 1.0)
+    return pipeline.sum_parts(parts), pipeline.site_soc(ent, lambda entity: read(entity, 1.0))
 
 
 def _produced_this_hour(opts: dict, now: datetime) -> float | None:

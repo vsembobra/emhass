@@ -203,7 +203,10 @@ def inverter_set_fingerprint(ent: dict) -> str | None:
     if len(ent["inverters"]) <= 1:
         return None
     sensors = {field: sorted(map(list, pairs)) for field, pairs in ent["sum_sensors"].items()}
-    payload = json.dumps([sensors, sorted(ent["export_counters"])], sort_keys=True)
+    identity = [sensors, sorted(ent["export_counters"])]
+    if ent.get("banks"):
+        identity.append(ent["banks"])
+    payload = json.dumps(identity, sort_keys=True)
     return hashlib.sha1(payload.encode()).hexdigest()[:12]
 
 
@@ -295,6 +298,7 @@ def resolve_entities(opts: dict) -> dict:
             }
         )
     return {
+        "banks": settings_lists.battery_banks(opts),
         "topology": opts.get("inverter_topology", "single"),
         "inverters": inverters,
         "sum_sensors": sum_sensors,
@@ -710,7 +714,21 @@ def build_audit_rows(history, hours, latitude, longitude, ent, max_charge_kw=Non
             constants[field] = manual * scale
         else:
             means[field] = gauge_samples(history.get(entity, []), scale)
-    soc = gauge_samples(history.get(ent["soc"], []), 0.01)
+    if ent.get("banks"):
+        # Recorder reports asynchronously. Merge simultaneous changes before
+        # sampling the site so an unavailable pack never becomes a partial sum.
+        events = {}
+        for sensor in ent["banks"]:
+            for at, value in gauge_samples(history.get(sensor, []), 1):
+                events.setdefault(at, {})[sensor] = value
+        current = {}
+        soc = []
+        for at in sorted(events):
+            current.update(events[at])
+            value = site_soc(ent, current.get)
+            soc.append((at, None if value is None else value / 100))
+    else:
+        soc = gauge_samples(history.get(ent["soc"], []), 0.01)
     voltages = {
         field: gauge_samples(history.get(entity, []), 1.0)
         for field, entity in ent["voltages"].items()
@@ -840,7 +858,7 @@ def _audit_entities(ent) -> list[str]:
     ]
     # Several inverters: their summed sensors and counters, each listed once.
     extra = [e for pairs in ent.get("sum_sensors", {}).values() for e, _ in pairs]
-    extra += list(ent.get("export_counters", []))
+    extra += list(ent.get("export_counters", [])) + list(ent.get("banks", {}))
     for e in extra:
         if usable(e) and e not in entities:
             entities.append(e)
@@ -1111,7 +1129,9 @@ def statistics_rows(
                 value = stat(entity, "mean")
                 parts.append(None if value is None else value * scale)
             row[field] = sum_parts(parts)
-        soc_mean, soc_max = stat(ent["soc"], "mean"), stat(ent["soc"], "max")
+        soc_mean = site_soc(ent, lambda sensor: stat(sensor, "mean"))
+        # Independent hourly peaks need not coincide. Do not infer a full charge.
+        soc_max = soc_mean if ent.get("banks") else stat(ent["soc"], "max")
         row["soc_mean"] = None if soc_mean is None else soc_mean / 100.0
         row["soc_max"] = None if soc_max is None else soc_max / 100.0
         changes = [stat(c, "change") for c in configured_export_counters(ent)]
@@ -2840,6 +2860,18 @@ def _state_number(entity: str) -> float | None:
     return value if math.isfinite(value) else None
 
 
+def site_soc(ent: dict, read) -> float | None:
+    """SOC in percent. Only a complete set represents the energy available."""
+    banks = ent.get("banks") or {ent["soc"]: 1}
+    energy = 0.0
+    for sensor, capacity in banks.items():
+        value = _finite(read(sensor))
+        if value is None or not 0 <= value <= 100:
+            return None
+        energy += value * capacity
+    return energy / sum(banks.values())
+
+
 def inverter_state(
     ent: dict, audit: pd.DataFrame, issue: datetime
 ) -> tuple[str, list[dict], list[str]]:
@@ -2853,7 +2885,9 @@ def inverter_state(
     Raises RuntimeError only when no stand-in exists either.
     """
     notes: list[str] = []
-    soc = _state_number(ent["soc"])
+    soc = site_soc(ent, _state_number)
+    if soc is None and ent.get("banks"):
+        raise RuntimeError("Нет достоверного SOC всех АКБ. Расчёт и запись остановлены.")
     if soc is None:
         recent = pd.to_numeric(audit.get("soc_mean"), errors="coerce").dropna()
         recent = recent[recent.index >= pd.Timestamp(issue) - SOC_FALLBACK_MAX_AGE]
@@ -2983,6 +3017,8 @@ def inverter_report(
         result.append(
             {
                 "name": inverter["name"],
+                **({"capacity_kwh": ent["banks"][inverter["soc"]], "soc_pct": _state_number(inverter["soc"])}
+                   if ent.get("banks") else {}),
                 "available": not mine and not (index == 0 and master_notes),
                 "notes": mine + (shared if index else []),
                 "values": values,
@@ -3436,6 +3472,7 @@ def _check_changes(changes: dict, lang: str) -> tuple[dict, list[str], list[str]
 _INVERTER_EDIT = re.compile(r"^extra_inverters\.(\d+)(?:\.(\w+))?$")
 _INVERTER_FIELDS = (
     "name",
+    "capacity_kwh",
     *settings_lists.INVERTER_ENTITY_KEYS,
     *settings_lists.INVERTER_TEMPLATE_KEYS,
 )
@@ -3504,6 +3541,8 @@ def _fold_inverter_edits(changes: dict) -> tuple[dict, list[str]]:
         rest["inverter_topology"] = "parallel"  # the add-on writes to the master only
     elif not rows and topology != "single":
         rest["inverter_topology"] = "single"
+        if stored.get("battery_layout") == "separate":
+            rest["battery_layout"] = "shared"
     arrays = rest.get("extra_pv_arrays")
     if not isinstance(arrays, list):
         arrays = stored.get("extra_pv_arrays") or []
@@ -3521,9 +3560,35 @@ def _fold_inverter_edits(changes: dict) -> tuple[dict, list[str]]:
     return rest, folded
 
 
+def _validate_wiring(opts: dict, changes: dict, lang: str) -> None:
+    try:
+        settings_lists.check_topology(opts, lang)
+    except ValueError as error:
+        # The panel needs a key from the submitted form, before folding edits.
+        if isinstance(error, settings_lists.WiringError) and error.key in changes:
+            raise OptionErrors({error.key: str(error)}) from error
+        keys = [k for k in changes if _INVERTER_EDIT.match(k)]
+        related = ("battery_layout", "entity_battery_soc", "capacity_kwh", "extra_inverters",
+                   "extra_pv_arrays", "panel_inverter", "inverter_topology")
+        keys.extend(k for k in related if k in changes)
+        if not keys:
+            raise
+        raise OptionErrors({keys[0]: str(error)}) from error
+
+
 def validate_options(changes: dict, lang: str = "ru") -> dict[str, str]:
     """Errors the panel shows next to each field while typing; nothing is saved."""
-    return _check_changes(changes, lang)[3]
+    filtered, cleared, _, errors = _check_changes(changes, lang)
+    wiring = {"extra_pv_arrays", "panel_inverter", "extra_inverters", "inverter_topology", "battery_layout", "entity_battery_soc"}
+    if not errors and (filtered.keys() | set(cleared)) & wiring:
+        opts = {**options(), **filtered}
+        for key in cleared:
+            opts.pop(key, None)
+        try:
+            _validate_wiring(opts, changes, lang)
+        except OptionErrors as error:
+            return error.errors
+    return errors
 
 
 def update_options(changes: dict, lang: str = "ru") -> dict:
@@ -3550,7 +3615,7 @@ def update_options(changes: dict, lang: str = "ru") -> dict:
         opts = {**(stored_options() if stored is None else stored), **filtered}
         for key in cleared:
             opts.pop(key, None)
-        settings_lists.check_topology(opts, lang)
+        _validate_wiring(opts, changes, lang)
         _post_options(opts)
         _write_options(opts)
     secrets = {k for k, m in options_meta.OPTION_META.items() if m["type"] == "secret"}
@@ -3647,7 +3712,8 @@ def validate_entities() -> list[dict]:
     missing (404) / not_numeric / unexpected. Never raises.
     """
     opts = options()
-    ent = resolve_entities(opts)
+    # Keep the sensor editor accessible even if Supervisor settings lack a bank.
+    ent = resolve_entities({**opts, "battery_layout": "shared"})
     # One bounded read: dozens of missing entities must not each wait ten
     # seconds, especially on an unconfigured or multi-inverter installation.
     states = _STATES if _STATES is not None and time.monotonic() - _STATES_AT < STATES_MAX_AGE_S else None
@@ -4693,7 +4759,7 @@ def _inverter_view(
         inverter_notes += extra_notes
     elif ent["topology"] == "parallel":
         programs_by_inverter = {0: programs}
-    if ent["topology"] != "single":
+    if ent["topology"] != "single" and not ent.get("banks"):
         inverter_notes += shared_battery_check(ent, float(opts["capacity_kwh"]))
     recommend_zone_socs(
         programs, reserve.floors, reserve.reserve_floors_plan[:HORIZON_HOURS], starts, tz, caps.soc_step_pct
@@ -5392,6 +5458,8 @@ def _build_report(facts: RunFacts, lines: list[str], summary: list[str]) -> dict
             "optimizer_error": facts.optimizer_error,
             "inverter_state_fallback": inverter.inverter_notes,
             "topology": facts.ent["topology"],
+            **({"battery_layout": "separate", "capacity_kwh": facts.opts["capacity_kwh"]}
+               if facts.ent.get("banks") else {}),
             "inverters": inverter_report(facts.opts, facts.ent, inverter.inverter_notes, inverter.master_notes),
             "pv_arrays": pv_arrays_report(facts.opts),
             "self_learning_error": forecast.self_learning_error,
@@ -5610,6 +5678,8 @@ def run(
         configured, learned_hardware
     )
     ent = resolve_entities(opts)
+    if ent["banks"]:
+        opts = dict(opts, capacity_kwh=sum(ent["banks"].values()))
     entity_checks = validate_entities()
     site = {
         "latitude": opts["latitude"],

@@ -113,13 +113,15 @@ def extra_inverters(value, lang: str = "ru") -> list[dict]:
     label = "Extra inverters" if lang == "en" else "Дополнительные инверторы"
     if not isinstance(value, list):
         raise ValueError(f"{label}: " + ("expected a list" if lang == "en" else "ожидается список"))
-    allowed = {"name", *INVERTER_ENTITY_KEYS, *INVERTER_TEMPLATE_KEYS}
+    allowed = {"name", "capacity_kwh", *INVERTER_ENTITY_KEYS, *INVERTER_TEMPLATE_KEYS}
     result = []
     for index, row in enumerate(value, start=1):
         error = f"{label}, {index}: "
         if not isinstance(row, dict) or set(row) - allowed:
             raise ValueError(error + ("invalid fields" if lang == "en" else "некорректные поля"))
         item = {"name": _name(row, error, lang)}
+        if row.get("capacity_kwh") not in ("", None):
+            item["capacity_kwh"] = options_meta.coerce_option("capacity_kwh", row["capacity_kwh"], lang)
         for key in INVERTER_ENTITY_KEYS:
             raw = row.get(key, "")
             if raw is None:
@@ -181,9 +183,48 @@ def extra_pv_arrays(value, lang: str = "ru") -> list[dict]:
     return result
 
 
+class WiringError(ValueError):
+    """Cross-field error with the panel key that can resolve it."""
+
+    def __init__(self, key: str, message: str):
+        super().__init__(message)
+        self.key = key
+
+
+def battery_banks(opts: dict, lang: str = "ru") -> dict[str, float]:
+    """Separate packs supplying one load. Empty means the master measures a shared bank."""
+    if opts.get("battery_layout", "shared") == "shared":
+        return {}
+    if opts["battery_layout"] != "separate":
+        raise WiringError("battery_layout", "Unknown battery layout" if lang == "en" else "Неизвестная схема АКБ")
+    import options_meta
+
+    ru = lang != "en"
+    banks = {}
+    rows = [opts, *(opts.get("extra_inverters") or [])]
+    if len(rows) < 2:
+        raise WiringError("battery_layout", "Добавьте второй инвертор" if ru else "Add another inverter")
+    for i, row in enumerate(rows, 1):
+        key = f"extra_inverters.{i-2}." if i > 1 else ""
+        name = row.get("name") or (f"Инвертор {i}" if ru else f"Inverter {i}")
+        entity = str(row.get("entity_battery_soc") or "").strip()
+        if not options_meta._ENTITY_RE.fullmatch(entity) or entity in banks:
+            raise WiringError(key + "entity_battery_soc", f"{name} — " + (
+                "нужен отдельный датчик SOC" if ru else "a unique SOC sensor is required"
+            ))
+        capacity = row.get("capacity_kwh", options_meta.DEFAULTS["capacity_kwh"] if i == 1 else None)
+        if not isinstance(capacity, (int, float)) or isinstance(capacity, bool) or not 1 <= capacity <= 200:
+            raise WiringError(key + "capacity_kwh", f"{name} — " + (
+                "укажите ёмкость АКБ от 1 до 200 кВт·ч" if ru else "enter a battery capacity of 1–200 kWh"
+            ))
+        banks[entity] = float(capacity)
+    return banks
+
+
 def check_topology(opts: dict, lang: str = "ru") -> None:
     """Cross-field checks of the inverter topology; raises ValueError."""
     ru = lang != "en"
+    banks = battery_banks(opts, lang)
     topology = opts.get("inverter_topology", "single")
     extras = opts.get("extra_inverters") or []
     arrays = opts.get("extra_pv_arrays") or []
@@ -203,15 +244,15 @@ def check_topology(opts: dict, lang: str = "ru") -> None:
     main = {"name": MASTER_ARRAY_NAME, "inverter": str(opts.get("panel_inverter") or "").strip()}
     for array in (main, *arrays):
         if array.get("inverter") and array["inverter"] not in known:
-            raise ValueError(
+            raise WiringError(
+                "panel_inverter" if array is main else "extra_pv_arrays",
                 f"Поле «{array.get('name')}»: инвертора «{array['inverter']}» нет"
                 if ru
                 else f"Array «{array.get('name')}»: there is no inverter «{array['inverter']}»"
             )
     for extra in extras:
-        # An inverter with no power sensor adds nothing to the sums but
-        # changes the set, and a changed set rebuilds the history.
-        if not any(
+        # An extra pack contributes SOC even with one site-wide power meter.
+        if not banks and not any(
             str(extra.get(key) or "").strip().lower() not in ("", "none") for key in POWER_SENSOR_KEYS
         ):
             raise ValueError(
@@ -263,11 +304,11 @@ def check_topology(opts: dict, lang: str = "ru") -> None:
             if text in seen:
                 raise _duplicate(text, key, ru)
             seen.add(text)
-    for names, what_ru, what_en in (
-        ([i["name"] for i in inverters], "инверторов", "inverter"),
-        ([MASTER_ARRAY_NAME, *(a.get("name") for a in arrays)], "полей панелей", "PV array"),
+    for key, names, what_ru, what_en in (
+        ("extra_inverters", [i["name"] for i in inverters], "инверторов", "inverter"),
+        ("extra_pv_arrays", [MASTER_ARRAY_NAME, *(a.get("name") for a in arrays)], "полей панелей", "PV array"),
     ):
         if len(set(names)) != len(names):
-            raise ValueError(
-                f"Названия {what_ru} должны быть разными" if ru else f"Duplicate {what_en} names"
+            raise WiringError(
+                key, f"Названия {what_ru} должны быть разными" if ru else f"Duplicate {what_en} names"
             )

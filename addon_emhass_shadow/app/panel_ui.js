@@ -274,7 +274,7 @@ let pendingInverter = false;
 let setupError = false;
 const basicSettings = new Set(['open_meteo_model','latitude','longitude','time_zone',
   'panel_kwp','panel_tilt_deg','panel_azimuth_deg',
-  'inverter_topology','panel_inverter','extra_pv_arrays','capacity_kwh','min_soc_pct','max_soc_pct',
+  'inverter_topology','battery_layout','panel_inverter','extra_pv_arrays','capacity_kwh','min_soc_pct','max_soc_pct',
   'max_charge_kw','max_discharge_kw','apply_mode','tariff_enabled','tariff_normal_price',
   'tariff_cheap_price','tariff_cheap_windows','priority_mode','reserve_cold_start_hours',
   'outage_memory_days','deferrable_loads','notifications']);
@@ -316,7 +316,7 @@ function renderOverview() {
   if (inverters.length > 1 || inverters.some(i=>!i.available)) {
     // Available but with notes: a set-level check (e.g. zone times) blocks writes.
     const invState = i => !i.available ? 'inv_unavailable' : i.notes.length ? 'inv_blocked' : 'inv_available';
-    items.push(...inverters.map(i=>`<span class='${invState(i) === 'inv_available' ? 'ok' : 'warning'}'>${esc(dispName(i.name))}: ${esc(t(invState(i)))}${i.notes.length ? ' ('+esc(i.notes.map(n=>n.replace(i.name+': ','')).join('; '))+')' : ''}</span>`));
+    items.push(...inverters.map(i=>`<span class='${invState(i) === 'inv_available' ? 'ok' : 'warning'}'>${esc(dispName(i.name))}: ${esc(t(invState(i)))}${i.soc_pct != null ? ' · '+displayNumber(i.soc_pct,1)+'%' : ''}${i.notes.length ? ' ('+esc(i.notes.map(n=>n.replace(i.name+': ','')).join('; '))+')' : ''}</span>`));
   }
   document.getElementById('health').innerHTML = items.join('');
   const alerts = [];
@@ -958,14 +958,14 @@ function restoreEdits(edits, selector) {
     const el = [...document.querySelectorAll(selector)].find(e=>e.dataset.key === edit.key);
     if (!el) continue;
     if (el.dataset.type === 'loads') el.querySelector('#flexible-load-rows').innerHTML = edit.value.map(flexibleLoadRow).join('');
-    else if (LIST_KINDS[el.dataset.type]) el.querySelector('#list-rows-'+el.dataset.type).innerHTML = edit.value.map(row=>listRow(el.dataset.type,row)).join('');
+    else if (el.dataset.type === 'arrays') continue; // restored with their inverter cards
     else if (el.type === 'checkbox') el.checked = edit.value;
     else el.value = edit.value;
   }
 }
 function updateSavebar() {
   document.getElementById('savebar').hidden = !document.querySelector('.optinput.changed,.entinput.changed');
-  if (!savingSettings) document.getElementById('save-settings').disabled = !!document.querySelector('.invalid');
+  if (!savingSettings) document.getElementById('save-settings').disabled = !!document.querySelector('.invalid,#pv-editor :invalid');
 }
 function filterSettings() {
   const query = document.getElementById('settings-search').value.trim().toLocaleLowerCase();
@@ -988,7 +988,10 @@ function filterSettings() {
     if (document.querySelector('.optrow:not([hidden])')) document.getElementById('optscard').open = true;
     if (document.querySelector('#ents tr:not(.entitygroup):not([hidden])')) document.getElementById('entscard').open = true;
   }
-  document.getElementById('settings-no-results').hidden = !!document.querySelector('.optrow:not([hidden]),#ents tr:not(.entitygroup):not([hidden])');
+  const pv = document.getElementById('pv-editor');
+  const matches = [...pv.querySelectorAll('input')].some(el=>el.value.toLocaleLowerCase().includes(query));
+  pv.hidden = !!query && !pv.dataset.search?.includes(query) && !matches && !pv.querySelector('.changed') && !pv.textContent.toLocaleLowerCase().includes(query);
+  document.getElementById('settings-no-results').hidden = !!document.querySelector('#pv-editor:not([hidden]):not(:empty),.optrow:not([hidden]),#ents tr:not(.entitygroup):not([hidden])');
 }
 function cancelSettings() {
   document.querySelectorAll('.optinput.changed,.entinput.changed').forEach(el=>el.classList.remove('changed'));
@@ -1008,9 +1011,10 @@ function changedSettings() {
 function showFieldErrors(errors) {
   fieldErrors = errors || {};
   document.querySelectorAll('.optinput,.entinput').forEach(el=>{
-    const message = el.classList.contains('changed') ? fieldErrors[el.dataset.key] || '' : '';
+    const localError = el.validity?.customError || (el.dataset.type === 'arrays' && el.querySelector('[data-field]:invalid'));
+    const message = !localError && el.classList.contains('changed') ? fieldErrors[el.dataset.key] || '' : '';
     el.classList.toggle('invalid', !!message);
-    el.setAttribute('aria-invalid', String(!!message));
+    el.setAttribute('aria-invalid', String(!!message || !!localError));
     let note = document.getElementById('err-'+el.dataset.key);
     if (!note && message) {
       note = document.createElement('div');
@@ -1023,7 +1027,8 @@ function showFieldErrors(errors) {
   updateSavebar();
 }
 function scheduleValidation() {
-  showFieldErrors(fieldErrors);
+  validateSeq++;
+  showFieldErrors({});
   clearTimeout(validateTimer);
   validateTimer = setTimeout(validateSettings, 350);
 }
@@ -1037,6 +1042,10 @@ async function validateSettings() {
   } catch (e) { /* the save validates again on the server */ }
 }
 async function saveSettings() {
+  const invalid = document.querySelector('#pv-editor :invalid');
+  if (invalid) { invalid.focus(); return; }
+  clearTimeout(validateTimer);
+  validateSeq++;
   const inputs = [...document.querySelectorAll('.optinput.changed,.entinput.changed')];
   if (!inputs.length) return;
   const options = {}, snapshots = new Map();
@@ -1045,11 +1054,12 @@ async function saveSettings() {
     snapshots.set(el.dataset.key,el.classList.contains('entinput') ? el.value.trim() : optionSnapshot(el));
   });
   const button = document.getElementById('save-settings'), cancel = document.getElementById('cancel-settings');
+  let rejectedErrors;
   button.disabled = cancel.disabled = true; button.textContent = t('btn_saving'); savingSettings = true;
   try {
     const response = await fetch('api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({options,lang:LANG})});
     const result = await response.json();
-    if (!response.ok && result.errors && Object.keys(result.errors).length) { savingSettings = false; showFieldErrors(result.errors); return; }
+    if (!response.ok && result.errors && Object.keys(result.errors).length) { rejectedErrors = result.errors; return; }
     if (!response.ok || result.error) throw new Error(result.error || response.status);
     if (result.rejected?.length) alert(t('saved_rejected')+result.rejected.join(', '));
     inputs.forEach(el=>{
@@ -1062,7 +1072,13 @@ async function saveSettings() {
     pendingInverter = false;
     await loadSetup(); await load();
   } catch (e) { alert(t('save_failed')+e.message); }
-  finally { savingSettings = false; button.disabled = cancel.disabled = false; button.textContent=t('btn_save'); onEntityInput(); onOptionInput(); }
+  finally {
+    savingSettings = false;
+    button.disabled = cancel.disabled = false;
+    button.textContent = t('btn_save');
+    if (rejectedErrors) showFieldErrors(rejectedErrors);
+    else { onEntityInput(); onOptionInput(); }
+  }
 }
 function initPanelNavigation() {
   document.addEventListener('visibilitychange', refreshPower);

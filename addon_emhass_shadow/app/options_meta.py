@@ -73,6 +73,7 @@ DEFAULTS = {
     "priority_mode": "balanced",
     "publish_sensors": False,
     "deferrable_loads": [],
+    "battery_layout": "shared",
     "inverter_topology": "single",
     "extra_inverters": [],
     "extra_pv_arrays": [],
@@ -119,27 +120,35 @@ OPTION_META = {
         "hint": "Для каждого прибора задайте мощность, длительность и допустимое время работы. Аддон рекомендует время включения от солнца; сами приборы не переключает. Пустое окно — любое время суток.",
         "hint_en": "Set each appliance's power, duration and allowed time window. The add-on recommends when to use solar; it does not switch appliances. An empty window allows any time of day.",
     },
+    "battery_layout": {
+        "type": "select", "choices": ["shared", "separate"],
+        "choice_labels": {"shared": "Общая батарея", "separate": "Своя АКБ у каждого инвертора"},
+        "choice_labels_en": {"shared": "Shared battery", "separate": "One battery per inverter"},
+        "label": "Подключение АКБ", "label_en": "Battery wiring",
+        "hint": "Одна нагрузка и одинаковые цели заряда. Для отдельных АКБ укажите ёмкость и датчик SOC каждой. Лимиты мощности задаются на всю систему.",
+        "hint_en": "One load and common targets. For separate batteries set each capacity and SOC sensor. Power limits apply to the whole system.",
+    },
     "inverter_topology": {
         "type": "select", "choices": ["single", "parallel", "independent"],
         "choice_labels": {
             "single": "Один инвертор",
-            "parallel": "Параллельно (мастер передаёт настройки)",
-            "independent": "Независимо (аддон пишет в каждый)",
+            "parallel": "Параллельно через мастер",
+            "independent": "Запись в каждый инвертор",
         },
         "choice_labels_en": {
             "single": "One inverter",
-            "parallel": "Parallel (the master passes settings on)",
-            "independent": "Independent (the add-on writes to each)",
+            "parallel": "Parallel via primary",
+            "independent": "Write to each inverter",
         },
         "label": "Схема инверторов", "label_en": "Inverter topology",
-        "hint": "Один инвертор — как раньше. Параллельно — аддон пишет только в мастер, остальные следуют за ним. Независимо — аддон пишет в каждый, для этого у каждого нужны шаблоны зон. Батарея общая.",
-        "hint_en": "One inverter works as before. Parallel: the add-on writes to the master only and the others follow it. Independent: the add-on writes to each one, which needs zone templates on every inverter. The battery is shared.",
+        "hint": "Один инвертор — как раньше. Параллельно — аддон пишет только в мастер, остальные следуют за ним. Независимо — аддон пишет в каждый, для этого у каждого нужны шаблоны зон. Цели заряда одинаковые.",
+        "hint_en": "One inverter works as before. Parallel: the add-on writes to the master only and the others follow it. Independent: the add-on writes to each one, which needs zone templates on every inverter. Charge targets are the same.",
     },
     "extra_inverters": {
         "type": "inverters",
         "label": "Дополнительные инверторы", "label_en": "Extra inverters",
-        "hint": "Инверторы помимо основного. Для каждого задайте название и датчики; мощности и счётчики суммируются, SOC, статус сети и температура берутся с основного.",
-        "hint_en": "Inverters besides the main one. Set a name and sensors for each; powers and counters are summed, SOC, grid status and temperature come from the main one.",
+        "hint": "Инверторы помимо основного. Для каждого задайте название и датчики; мощности и счётчики суммируются, статус сети и температура берутся с основного. Для отдельных АКБ укажите SOC и ёмкость каждой.",
+        "hint_en": "Inverters besides the main one. Set a name and sensors for each; powers and counters are summed, grid status and temperature come from the main one. Set SOC and capacity for each separate pack.",
     },
     "extra_pv_arrays": {
         "type": "arrays",
@@ -594,7 +603,7 @@ OPTION_GROUPS = [
     # The extra inverters themselves are added, edited and removed in the
     # entities card, each in its own block.
     {"title": "Инверторы и панели", "title_en": "Inverters and panels", "keys": [
-        "inverter_topology", "extra_pv_arrays",
+        "inverter_topology", "battery_layout", "extra_pv_arrays",
     ]},
     {"title": "Батарея", "title_en": "Battery", "keys": [
         "capacity_kwh", "min_soc_pct", "max_soc_pct",
@@ -853,6 +862,8 @@ def options_view(
                 "value": opts.get(key),
                 "source": (sources or {}).get(key),
             }
+            if key == "battery_layout":
+                item["capacities"] = [e.get("capacity_kwh") for e in opts.get("extra_inverters") or []]
             if meta["type"] == "secret":
                 # Write-only: the panel learns whether one is saved, never the value.
                 item["value"] = ""

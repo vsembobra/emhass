@@ -81,9 +81,66 @@
   .optinput[data-type="loads"].changed { outline: 1px solid var(--warn); outline-offset: 5px; }
   .optinput[data-type="inverters"], .optinput[data-type="arrays"] { max-width: none; background: transparent; border: 0; padding: 0; }
   .optinput[data-type="inverters"].changed, .optinput[data-type="arrays"].changed { outline: 1px solid var(--warn); outline-offset: 5px; }
-  .listrow { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; align-items: end; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
-  .listrow label { color: var(--muted); font-size: 12px; min-width: 0; }
-  .listrow button { justify-self: start; }
+  #pv-editor:empty { display:none; }
+  #pv-editor { padding:20px; margin-top:12px; }
+  .pv-head,.pv-foot { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+  .pv-head h3 { color:var(--text); font-size:19px; font-weight:650; text-transform:none; margin:0; }
+  .pv-head b { color:var(--sun); font-variant-numeric:tabular-nums; }
+  #pv-editor p { margin:6px 0 12px; }
+  #pv-topology .optrow { grid-template-columns: minmax(160px, 25%) 1fr; align-items:center; padding-bottom:12px; }
+  .bank-info { margin-bottom:14px; padding:12px; background:#14262a; color:#aeeadc; border-radius:10px; font-size:13px; }
+  .bank-info b { display:block; font-size:16px; margin-bottom:4px; }
+  .bank-fields { display:grid; grid-template-columns:minmax(106px,1fr) minmax(0,2fr); gap:10px; }
+  .bank-fields label { min-width:0; font-size:13px; color:#afc5c7; }
+  .bank-fields input { color:var(--text); background:#141b24; border:1px solid #344251; border-radius:8px; width:100%; min-width:0; max-width:none; padding:8px; display:block; margin-top:4px; min-height:44px; font-size:16px; }
+  .bank-fields input:invalid { border-color:#ff9c96; }
+  .bank-fields small { display:block; color:#ff9c96; }
+  .pv-inverter .bank-fields { margin-bottom:12px; }
+  #pv-topology select { max-width:480px; padding:9px; }
+  #opt-extra_pv_arrays { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,445px),1fr)); gap:14px; align-items:start; }
+  .pv-inverter { min-width:0; background:linear-gradient(115deg,#203441,#19232f 70%); padding:15px; border-radius:15px; border:1px solid #344654; }
+  .pv-inverter small { font-size:12px; color:var(--muted); }
+  .pv-inverter h4 { font-size:17px; color:var(--text); overflow-wrap:anywhere; margin:0; }
+  .pv-inverter .pv-head { padding:0 3px 8px; }
+  .pv-row { background:#141b24; border-radius:12px; padding:14px; margin-bottom:10px; }
+  .pv-identity,.pv-geometry,.pv-facing { display:grid; gap:10px; align-items:start; }
+  .pv-identity { grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; }
+  .pv-identity strong { align-self:center; font-size:14px; }
+  .pv-row label { color:#afbaca; min-width:0; font-size:13px; }
+  .pv-row input,.pv-row select { display:block; width:100%; max-width:none; min-height:42px; background:#202935; font-size:15px; color:var(--text); border:1px solid #344251; border-radius:8px; padding:7px; margin-top:4px; }
+  .pv-row :focus-visible { outline:2px solid var(--accent); }
+  .pv-row :invalid { border-color:var(--bad); }
+  .pv-row small.pv-error { color:#ff9c96; display:block; }
+  .pv-geometry { grid-template-columns:1.15fr 1fr 1fr; margin:10px 0; }
+  .pv-facing { grid-template-columns:48px minmax(0,1fr) 76px; align-items:center; border-top:1px solid var(--border); padding-top:10px; }
+  .pv-facing svg { width:100%; stroke:#61768d; fill:none; stroke-width:1.5; }
+  .pv-facing .needle { fill:var(--sun); stroke:none; }
+  .pv-tilt g { stroke:var(--accent); fill:#244359; }
+  .pv-facing label { display:flex; gap:8px; align-items:center; }
+  .pv-facing select { margin:0; }
+  .pv-row .pv-remove { align-self:end; font-size:22px; padding:0; background:none; color:#f39a94; width:36px; min-height:42px; }
+  .pv-add,.pv-sensors { background:none; color:#75ddfa; padding:9px; min-height:44px; font-size:14px; }
+  .pv-add { background:#254255; }
+  .pv-sensors { float:right; }
+  .pv-foot { margin-top:14px; color:var(--muted); font-size:13px; }
+  @media(max-width:640px) {
+    #pv-editor { padding:11px; }
+    .bank-fields { grid-template-columns:1fr; }
+    .pv-geometry { grid-template-columns:1.42fr 1fr 1fr; }
+    #pv-topology .optrow { grid-template-columns:minmax(0,1fr); }
+    .pv-inverter,.pv-row { padding:10px; }
+    .pv-row input,.pv-row select { min-height:44px; font-size:16px; }
+    .pv-identity { grid-template-columns:minmax(0,1fr) auto; gap:4px; }
+    .pv-identity label:nth-child(2) { grid-row:2; grid-column:1/-1; }
+    .pv-remove { grid-row:1; grid-column:2; }
+    .pv-geometry { gap:5px; }
+    .pv-geometry label { font-size:12px; }
+    .pv-geometry input { padding:5px; }
+    .pv-facing { grid-template-columns:40px minmax(0,1fr) 52px; gap:6px; }
+    .pv-facing label { display:block; }
+    .pv-add,.pv-sensors { padding:6px; font-size:13px; }
+    .pv-foot button { width:100%; }
+  }
   .flexload-row { display: grid; grid-template-columns: 1.5fr .8fr .8fr 1.4fr auto; gap: 8px; align-items: end; margin-bottom: 10px; }
   .flexload-row label { color: var(--muted); font-size: 12px; min-width: 0; }
   .loadinput { width: 100%; box-sizing: border-box; margin-top: 4px; background: #141821; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px; }
@@ -905,6 +962,7 @@
     <div class="sub" id="addon-instance"></div>
   </div>
   <div id="settings-no-results" class="notice" hidden data-i18n="settings_no_results">Настройки не найдены. Измените запрос.</div>
+<div id="pv-editor" class="card full" oninput="if(event.target.tagName==='INPUT') onOptionInput()"></div>
 <details class="card full" id="entscard" style="display:none;margin-bottom:14px">
   <summary style="cursor:pointer;list-style:none">
     <h3 style="display:inline"><span data-i18n="ents_title">Проверка и настройка сущностей</span> <span class="muted" id="entssummary" style="text-transform:none"></span>
@@ -979,15 +1037,15 @@ const I18N = {
     opts_note: "— то же, что на странице конфигурации аддона, с подсказками",
     load_name: "Название прибора", load_power: "Мощность, кВт", load_hours: "Длительность, ч",
     load_window: "Допустимое время", load_add: "Добавить прибор", load_remove: "Удалить",
-    inv_add: "Добавить инвертор", inv_remove: "Удалить инвертор", arr_add: "Добавить поле", arr_remove: "Удалить поле",
+    inv_add: "Добавить инвертор", inv_remove: "Удалить инвертор", arr_add: "Добавить массив", arr_remove: "Удалить массив",
     inv_name: "Название", arr_name: "Название", arr_kwp: "Мощность, кВтп", arr_tilt: "Наклон, °", arr_azimuth: "Азимут, °",
-    arr_inverter: "Инвертор", inv_new: "Новый инвертор", inv_remove_confirm: "Удалить «{name}» из настроек? История измерений будет пересобрана под новый состав инверторов.",
-    inv_new_note: "Заполните хотя бы один датчик мощности и нажмите «Сохранить».", inv_unsaved: "Сначала сохраните или отмените несохранённые изменения.",
+    arr_inverter: "Инвертор", inv_new: "Новый инвертор", inv_remove_confirm: "Удалить «{name}» из настроек? Его массивы перейдут на основной инвертор. История измерений будет пересобрана.",
+    inv_new_note: "Для общей АКБ задайте датчик мощности. Для отдельной АКБ укажите её ёмкость и датчик заряда в карточке инвертора.", inv_unsaved: "Сначала сохраните или отмените несохранённые изменения.",
     inv_tou_soc: "Шаблон SOC зоны", inv_tou_time: "Шаблон времени зоны", inv_tou_grid: "Шаблон заряда из сети",
     fld_entity_load_power: "Нагрузка", fld_entity_critical_load_power: "Критичная нагрузка", fld_entity_pv_power: "PV",
     fld_entity_battery_power: "Батарея", fld_entity_grid_power: "Сеть", fld_entity_export_counter: "Счётчик экспорта",
     fld_entity_battery_soc: "SOC батареи",
-    arr_total: "Всего панелей: {v} кВтп (с основным полем)",
+    arr_total: "Всего {v} кВтп",
     inv_available: "доступен", inv_unavailable: "недоступен", inv_blocked: "запись заблокирована",
     entities_other: "Другие сущности",
     save_failed: "Не сохранилось: ", saved_rejected: "Сохранено, но эти ключи отклонены: ",
@@ -1140,9 +1198,9 @@ const I18N = {
     discovery_topology: "Схема", discovery_parallel: "Параллельно", discovery_independent: "Независимо", discovery_master: "мастер",
     discovery_single: "Один инвертор", discovery_extras: "Дополнительные инверторы", discovery_preview_failed: "Предпросмотр не получен: ",
     discovery_topology_note: "Параллельно — настройки меняются на мастере и применяются к обоим; независимо — аддон пишет в каждый.",
-    discovery_separate: "Аддон планирует одну общую батарею, а показания SOC различаются: {v}. Если батареи раздельные, такая схема не подходит.",
-    discovery_separate_soc_missing: "Аддон планирует одну общую батарею, а SOC прочитан не у всех инверторов: {v}. Если батареи раздельные, такая схема не подходит.",
-    discovery_separate_capacity_differs: "Аддон планирует одну общую батарею, а ёмкость батареи у инверторов разная: {v}. Если батареи раздельные, такая схема не подходит.",
+    discovery_separate: "Аддон планирует одну общую батарею, а показания SOC различаются: {v}. Для отдельных АКБ используйте ручную настройку в разделе «Инверторы и массивы».",
+    discovery_separate_soc_missing: "Аддон планирует одну общую батарею, а SOC прочитан не у всех инверторов: {v}. Для отдельных АКБ используйте ручную настройку в разделе «Инверторы и массивы».",
+    discovery_separate_capacity_differs: "Аддон планирует одну общую батарею, а ёмкость батареи у инверторов разная: {v}. Для отдельных АКБ используйте ручную настройку в разделе «Инверторы и массивы».",
     discovery_separate_ok: "Сохранить всё равно — батарея у них общая",
     choice_auto: "Auto — сравнение моделей", choice_ecmwf: "ECMWF — IFS HRES",
     choice_icon: "ICON — Seamless", choice_gfs: "GFS — Seamless",
@@ -1186,13 +1244,13 @@ const I18N = {
     load_window: "Allowed time", load_add: "Add appliance", load_remove: "Remove",
     inv_add: "Add inverter", inv_remove: "Remove inverter", arr_add: "Add array", arr_remove: "Remove array",
     inv_name: "Name", arr_name: "Name", arr_kwp: "Power, kWp", arr_tilt: "Tilt, °", arr_azimuth: "Azimuth, °",
-    arr_inverter: "Inverter", inv_new: "New inverter", inv_remove_confirm: "Remove «{name}» from the settings? The measurement history is rebuilt for the new inverter set.",
-    inv_new_note: "Fill in at least one power sensor and press Save.", inv_unsaved: "Save or cancel the unsaved changes first.",
+    arr_inverter: "Inverter", inv_new: "New inverter", inv_remove_confirm: "Remove «{name}» from the settings? Its arrays will move to the primary inverter. Measurement history will be rebuilt.",
+    inv_new_note: "Set a power sensor for a shared battery or capacity and SOC sensor for a separate battery.", inv_unsaved: "Save or cancel the unsaved changes first.",
     inv_tou_soc: "Zone SOC template", inv_tou_time: "Zone time template", inv_tou_grid: "Grid-charge template",
     fld_entity_load_power: "Load", fld_entity_critical_load_power: "Critical load", fld_entity_pv_power: "PV",
     fld_entity_battery_power: "Battery", fld_entity_grid_power: "Grid", fld_entity_export_counter: "Export counter",
     fld_entity_battery_soc: "Battery SOC",
-    arr_total: "Total panels: {v} kWp (including the main array)",
+    arr_total: "Total {v} kWp",
     inv_available: "available", inv_unavailable: "unavailable", inv_blocked: "writes blocked",
     entities_other: "Other entities",
     save_failed: "Save failed: ", saved_rejected: "Saved, but these keys were rejected: ",
@@ -1345,9 +1403,9 @@ const I18N = {
     discovery_topology: "Topology", discovery_parallel: "Parallel", discovery_independent: "Independent", discovery_master: "master",
     discovery_single: "Single inverter", discovery_extras: "Extra inverters", discovery_preview_failed: "Preview failed: ",
     discovery_topology_note: "Parallel: settings change on the master and apply to both; independent: the add-on writes to each.",
-    discovery_separate: "The add-on plans one shared battery, but the SOC readings differ: {v}. If the batteries are separate, this setup does not fit.",
-    discovery_separate_soc_missing: "The add-on plans one shared battery, but the SOC could not be read on every inverter: {v}. If the batteries are separate, this setup does not fit.",
-    discovery_separate_capacity_differs: "The add-on plans one shared battery, but the inverters report different battery capacities: {v}. If the batteries are separate, this setup does not fit.",
+    discovery_separate: "The add-on plans one shared battery, but the SOC readings differ: {v}. For separate batteries use the manual Inverters and arrays editor.",
+    discovery_separate_soc_missing: "The add-on plans one shared battery, but the SOC could not be read on every inverter: {v}. For separate batteries use the manual Inverters and arrays editor.",
+    discovery_separate_capacity_differs: "The add-on plans one shared battery, but the inverters report different battery capacities: {v}. For separate batteries use the manual Inverters and arrays editor.",
     discovery_separate_ok: "Save anyway — they share one battery",
     choice_auto: "Auto — model comparison", choice_ecmwf: "ECMWF — IFS HRES",
     choice_icon: "ICON — Seamless", choice_gfs: "GFS — Seamless",
@@ -1807,9 +1865,10 @@ async function saveDiscovery() {
 
 function onEntityInput() {
   document.querySelectorAll(".entinput").forEach(el => {
-    const dirty = el.value.trim() !== el.dataset.original;
+    const dirty = el.hasAttribute("data-new-name") || el.value.trim() !== el.dataset.original;
     el.classList.toggle("changed", dirty);
   });
+  if (pendingInverter) onOptionInput(); else updateArrayTotal();
   document.getElementById("entsave").style.display = "none";
   updateSavebar();
   scheduleValidation();
@@ -1917,45 +1976,39 @@ const INVERTER_FIELDS = [
   ["tou_soc_entity_template", "inv_tou_soc", "text"], ["tou_time_entity_template", "inv_tou_time", "text"],
   ["tou_grid_charge_entity_template", "inv_tou_grid", "text"],
 ];
-const ARRAY_FIELDS = [
-  ["name", "arr_name", "text"], ["kwp", "arr_kwp", "number", "min='0.1' step='any'"],
-  ["tilt_deg", "arr_tilt", "number", "min='0' max='90' step='any'"], ["azimuth_deg", "arr_azimuth", "number", "min='0' max='360' step='any'"],
-  ["inverter", "arr_inverter", "inverter"],
-];
-
 // Inverter names in order (the main one first); one name: a single inverter.
 function inverterNames(checks = lastSetup.checks) {
   const names = [];
   for (const c of checks || []) if (c.inverter_index != null) names[c.inverter_index] = c.group;
   return names.filter(Boolean).length ? names.filter(Boolean) : ["Инвертор 1"];
 }
-// With several inverters every array names its inverter: none stored means the main one.
-function arrayInverter(value) {
-  const names = inverterNames();
-  return names.length < 2 ? String(value ?? "").trim() : names.includes(value) ? value : names[0];
-}
-function inverterSelect(attrs, value) {
-  return "<select " + attrs + " onchange='onOptionInput()'>" + inverterNames().map(name =>
-    "<option value='" + esc(name) + "'" + (name === arrayInverter(value) ? " selected" : "") + ">" + esc(name) + "</option>").join("") + "</select>";
-}
-
 // The block of an inverter that is being added: saved with the other edits
 // (the server adds the inverter at the index right after the last one).
 function newInverterBlock(count) {
   const index = Math.max(0, count - 1);
   const name = (LANG === "en" ? "Inverter " : "Инвертор ") + (index + 2);
-  return "<tr class='entitygroup inverter'><th colspan='4'>" + esc(t("inv_new")) + " <span class='muted'>" + esc(t("inv_new_note")) + "</span></th></tr>" +
+  return "<tr class='entitygroup inverter'><th colspan='4'>" + esc(t("inv_new")) + " <span class='muted'>" + esc(t("inv_new_note")) + "</span> " +
+    "<button type='button' class='secondary' onclick='returnToArrays()'>↑ " + copyFor("К массивам", "Back to arrays") + "</button></th></tr>" +
     INVERTER_FIELDS.map(([key, labelKey]) => "<tr data-search='" + esc((t(labelKey) + " " + key).toLocaleLowerCase()) + "'><td>" + esc(t(labelKey)) +
-      "</td><td><input class='entinput'" + (key.startsWith("entity_") ? " list='entity-ids'" : "") + " aria-label='" + esc(t(labelKey)) +
+      "</td><td><input class='entinput'" + (key === "name" ? " data-new-name required" : "") + (key.startsWith("entity_") ? " list='entity-ids'" : "") + " aria-label='" + esc(t(labelKey)) +
       "' data-key='extra_inverters." + index + "." + key + "' data-original='' value='" + (key === "name" ? esc(name) : "") +
       "' oninput='onEntityInput()'></td><td>—</td><td></td></tr>").join("");
+}
+function returnToArrays() {
+  document.getElementById('settings-search').value = '';
+  filterSettings();
+  document.querySelector('.pv-inverter:last-child .pv-add')?.focus();
 }
 function addInverter() {
   if (pendingInverter) return;
   pendingInverter = true;
   document.getElementById("entscard").open = true;
   renderEntities(lastSetup.checks);
-  document.querySelector("#ents [data-key$='.entity_load_power'][data-original='']")?.scrollIntoView({block: "center"});
+  renderOptions(lastSetup.groups);
+  const topology = document.getElementById('opt-inverter_topology');
+  if (topology?.value === 'single') topology.value = 'parallel';
+  onOptionInput();
+  editSensors(inverterNames().length);
 }
 async function removeInverter(index, button) {
   if (document.querySelector(".optinput.changed,.entinput.changed")) { alert(t("inv_unsaved")); return; }
@@ -1969,66 +2022,273 @@ async function removeInverter(index, button) {
   } catch (e) { alert(t("save_failed") + e.message); }
 }
 
-const LIST_KINDS = {
-  arrays: {fields: ARRAY_FIELDS, add: "arr_add", remove: "arr_remove", blank: {kwp: 1, tilt_deg: 30, azimuth_deg: 180}},
-};
+// Keep existing inverter names as keys until Save. The backend applies a
+// rename to all bindings atomically, including arrays moved in this edit.
+function pvOwners() {
+  const names = inverterNames();
+  if (pendingInverter) names.push(document.querySelector('#ents [data-key="extra_inverters.'+(names.length-1)+'.name"]')?.value.trim() || '');
+  return names;
+}
 
-function normalizedListItem(kind, item) {
-  const result = {};
-  for (const [key, , type] of LIST_KINDS[kind].fields) {
-    const raw = item[key];
-    result[key] = type === "number" ? (raw === "" || raw == null ? "" : Number(raw))
-      : type === "inverter" ? arrayInverter(raw) : String(raw ?? "").trim();
+function pvRows() {
+  return [...document.querySelectorAll('#pv-editor .pv-row[data-order]')]
+    .sort((a,b)=>Number(a.dataset.order)-Number(b.dataset.order));
+}
+function readArrays() {
+  return pvRows().map(row=>Object.fromEntries([...row.querySelectorAll('[data-field]')].map(el=>{
+    const raw = el.value.trim();
+    const number = raw.replace(',','.');
+    return [el.dataset.field, el.inputMode === 'decimal' && /^(?:\d+\.?\d*|\.\d+)$/.test(number) ? Number(number) : raw];
+  })));
+}
+
+function pvRow(item, order, owners, meta) {
+  const main = order == null;
+  const field = (key, value) => main
+    ? 'class="optinput" id="opt-panel_'+key+'" data-key="panel_'+key+'" data-type="'+(key==='inverter'?'str':'float')+'" data-original="'+esc(value)+'"'
+    : 'data-field="'+key+'"';
+  const numeric = (key, label, low, high) => {
+    const m = meta['panel_'+key];
+    const effective = main && m.effective != null ? '<small>'+esc(t('opt_effective',{v:m.effective}))+'</small>' : '';
+    return '<label>'+esc(t(label))+'<input '+field(key,item[key])+' inputmode="decimal" data-min="'+low+'" data-max="'+high+
+      '" value="'+esc(item[key])+'" required><small class="pv-error"></small>'+effective+'</label>';
+  };
+  const owner = item.inverter || '';
+  const missing = owner && !owners.includes(owner);
+  const select = '<label '+(owners.length===1 && !missing?'hidden':'')+'>'+esc(t('arr_inverter'))+
+    '<select '+field('inverter',owner)+' data-owner onchange="moveArray(this)">'+
+    (missing ? '<option selected value="'+esc(owner)+'">'+esc(owner)+' ?</option>' : '')+
+    owners.map((name,i)=>'<option data-index="'+i+'" value="'+esc(i===0 && !owner?'':name)+'"'+
+      ((owner || owners[0])===name?' selected':'')+'>'+esc(name)+'</option>').join('')+'</select><small class="pv-error"></small></label>';
+  const dirs = copyFor(['Север','Северо-восток','Восток','Юго-восток','Юг','Юго-запад','Запад','Северо-запад'],
+    ['North','Northeast','East','Southeast','South','Southwest','West','Northwest']);
+  return '<div class="pv-row" '+(main?'':'data-order="'+order+'"')+'>'+
+    '<div class="pv-identity">'+(main?'<strong>'+copyFor('Основной массив','Main array')+'</strong>':
+      '<label>'+esc(t('arr_name'))+'<input data-field="name" value="'+esc(item.name)+'" required><small class="pv-error"></small></label>')+
+    select+(main?'':'<button type="button" class="pv-remove" onclick="removeArray(this)" aria-label="'+esc(t('arr_remove'))+'">×</button>')+'</div>'+
+    '<div class="pv-geometry">'+numeric('kwp','arr_kwp',main?0.5:0.1,100)+numeric('tilt_deg','arr_tilt',0,90)+
+    numeric('azimuth_deg','arr_azimuth',0,360)+'</div>'+
+    '<div class="pv-facing"><svg aria-hidden="true" viewBox="0 0 44 44"><circle cx="22" cy="22" r="19"/>'+
+    '<path d="M22 3v5M22 36v5M3 22h5M36 22h5"/><path class="needle" d="M22 7 28 29 22 25 16 29Z"/></svg>'+
+    '<label>'+copyFor('Направление','Facing')+'<select class="pv-dir" onchange="pointArray(this)">'+
+    dirs.map((d,i)=>'<option value="'+i*45+'">'+d+'</option>').join('')+'</select></label>'+
+    '<svg class="pv-tilt" viewBox="0 0 64 44" aria-hidden="true"><path d="M4 39H60"/><g><path d="M10 36h34v-6H10zM19 30v6M27 30v6M35 30v6"/></g></svg>'+
+    '</div></div>';
+}
+
+function renderArrays(items, pending) {
+  const root = document.getElementById('pv-editor');
+  const meta = Object.fromEntries(items.map(m=>[m.key,m]));
+  root.replaceChildren();
+  if (!meta.extra_pv_arrays || !meta.panel_kwp) return;
+  root.dataset.search = 'аккумулятор батарея батареи акб battery soc capacity_kwh солнечные панели solar panels panel_kwp panel_tilt_deg panel_azimuth_deg panel_inverter extra_pv_arrays';
+  const owners = pvOwners();
+  const edits = Object.fromEntries(pending.map(e=>[e.key,e.value]));
+  const main = {};
+  for (const key of ['kwp','tilt_deg','azimuth_deg','inverter'])
+    main[key] = meta['panel_'+key]?.value ?? '';
+  const arrays = meta.extra_pv_arrays.value || [];
+  const original = arrays.map(a=>({name:a.name,inverter:a.inverter||'',kwp:a.kwp,tilt_deg:a.tilt_deg,azimuth_deg:a.azimuth_deg}));
+  root.innerHTML = '<div class="pv-head"><h3>'+copyFor('Инверторы и массивы','Inverters and arrays')+'</h3><b id="arrays-total"></b></div>'+
+    '<p class="muted">'+copyFor('Добавляйте массив к тому инвертору, куда подключены панели. Для каждой ориентации создайте отдельный массив.',
+      'Add each array to the inverter it connects to. Use a separate array for each orientation.')+'</p>'+
+    '<div id="pv-topology"></div><div id="pv-topology-error" class="field-error" hidden></div><div id="bank-summary" class="bank-info"><b></b><span></span><div id="shared-bank"></div></div>'+
+    '<div id="opt-extra_pv_arrays" class="optinput" data-key="extra_pv_arrays" data-type="arrays">'+
+    owners.map((name,i)=>'<section class="pv-inverter"><div class="pv-head"><div><small>'+ (i===0?copyFor('Основной','Primary'):copyFor('Дополнительный','Additional'))+
+      '</small><h4>'+esc(name)+'</h4></div><b></b></div><div class="bank-slot"></div><div class="pv-rows"></div>'+
+      '<button class="pv-add" type="button" onclick="addArray(this)">＋ '+esc(t('arr_add'))+'</button>'+
+      '<button type="button" class="pv-sensors" onclick="editSensors('+i+')">'+copyFor('Датчики','Sensors')+' ↗</button></section>').join('')+'</div>'+
+    '<div class="pv-foot"><span>'+copyFor('Наклон от горизонтали. Азимут от севера по часовой стрелке.','Tilt from horizontal. Azimuth clockwise from north.')+
+    '</span><button class="secondary" type="button" onclick="addInverter()" '+(pendingInverter?'disabled':'')+'>＋ '+esc(t('inv_add'))+'</button></div>';
+  const topology = document.getElementById('opt-inverter_topology')?.closest('.optrow');
+  if (topology) root.querySelector('#pv-topology').append(topology);
+  const layout = document.getElementById('opt-battery_layout')?.closest('.optrow');
+  if (layout) root.querySelector('#pv-topology').append(layout);
+  const slotsForBanks = root.querySelectorAll('.bank-slot');
+  slotsForBanks.forEach((slot,i)=>{
+    const prefix = i ? 'extra_inverters.'+(i-1)+'.' : '';
+    const key = prefix+'capacity_kwh';
+    const value = (i ? meta.battery_layout?.capacities?.[i-1] : meta.capacity_kwh?.value) ?? '';
+    slot.innerHTML = '<div class="bank-fields"><label>'+copyFor('АКБ, кВт·ч','Battery, kWh')+
+      '<input class="optinput" id="opt-'+key+'" data-key="'+key+'" data-type="float" inputmode="decimal" data-original="'+esc(value)+'" value="'+esc(value)+'">'+
+      '<small></small></label><label>'+copyFor('Датчик заряда, %','SOC sensor, %')+
+      '<input data-soc="'+prefix+'entity_battery_soc" list="entity-ids" oninput="editBankSensor(this)"><small></small></label></div>';
+  });
+  root.querySelector('#opt-extra_pv_arrays').dataset.original = JSON.stringify(original);
+  const slots = root.querySelectorAll('.pv-rows');
+  const append = (a,order) => slots[Math.max(0,owners.indexOf(a.inverter))].insertAdjacentHTML('beforeend',pvRow(a,order,owners,meta));
+  append(main,null);
+  (edits.extra_pv_arrays || arrays).forEach(append);
+}
+
+function editSensors(index) {
+  document.getElementById('settings-search').value = '';
+  filterSettings();
+  document.getElementById('entscard').open = true;
+  const input = document.querySelector('#ents [data-key="'+(index?'extra_inverters.'+(index-1)+'.name':'entity_pv_power')+'"]');
+  input?.focus();
+  input?.scrollIntoView({block:'center'});
+}
+function addArray(button) {
+  const slots = [...document.querySelectorAll('.pv-rows')];
+  const slot = button.previousElementSibling;
+  const owners = pvOwners();
+  const rows = pvRows();
+  const names = readArrays().map(a=>a.name);
+  let n = 2;
+  const name = () => copyFor('Массив ','Array ')+n;
+  while (names.includes(name())) n++;
+  const item = {name:name(),inverter:owners[slots.indexOf(slot)],kwp:1,tilt_deg:30,azimuth_deg:180};
+  slot.insertAdjacentHTML('beforeend',pvRow(item,Number(rows.at(-1)?.dataset.order ?? -1)+1,owners,{}));
+  onOptionInput();
+  slot.lastElementChild.querySelector('input').select();
+}
+function removeArray(button) {
+  button.closest('.pv-row').remove();
+  onOptionInput();
+}
+function moveArray(select) {
+  const row = select.closest('.pv-row');
+  const target = document.querySelectorAll('.pv-rows')[select.selectedOptions[0].dataset.index];
+  if (target) {
+    target.append(row);
+    select.focus();
+    row.scrollIntoView({block:'nearest'});
   }
-  return result;
+  onOptionInput();
 }
-
-function listRow(kind, item) {
-  const spec = LIST_KINDS[kind];
-  return "<div class='listrow'>" + spec.fields.map(([key, label, type, extra]) =>
-    // The inverter of an array matters (and shows) only with several inverters.
-    type === "inverter" ? (inverterNames().length < 2
-      ? "<input type='hidden' class='loadinput' data-field='" + key + "' value='" + esc(item[key] ?? "") + "'>"
-      : "<label><span>" + esc(t(label)) + "</span>" + inverterSelect("class='loadinput' data-field='" + key + "'", item[key]) + "</label>") :
-    "<label><span>" + esc(t(label)) + "</span><input class='loadinput' data-field='" + key + "' type='" + type + "' value='" +
-    esc(item[key] ?? "") + "' " + (extra || "") + " oninput='onOptionInput()'></label>").join("") +
-    "<button type='button' class='secondary' onclick='removeListRow(this)'>" + esc(t(spec.remove)) + "</button></div>";
-}
-
-function readList(container) {
-  const kind = container.dataset.type;
-  return [...container.querySelectorAll(".listrow")].map(row => normalizedListItem(kind, Object.fromEntries(
-    [...row.querySelectorAll(".loadinput")].map(input => [input.dataset.field, input.value])
-  )));
-}
-
-function addListRow(kind) {
-  document.getElementById("list-rows-" + kind).insertAdjacentHTML("beforeend", listRow(kind, LIST_KINDS[kind].blank));
+function pointArray(select) {
+  select.closest('.pv-row').querySelector('[data-max="360"]').value = select.value;
   onOptionInput();
 }
 
-function removeListRow(button) {
-  button.closest(".listrow").remove();
-  onOptionInput();
+function bankSensor(input) {
+  return document.querySelector('#ents [data-key="'+input.dataset.soc+'"]');
+}
+
+function editBankSensor(input) {
+  const original = bankSensor(input);
+  if (original) {
+    original.value = input.value;
+    onEntityInput();
+  }
+}
+
+function updateBanks() {
+  const layout = document.getElementById('opt-battery_layout');
+  if (!layout) return;
+  const slots = document.querySelectorAll('.bank-slot');
+  layout.disabled = slots.length === 1 && layout.value === 'shared';
+  const separate = layout.value === 'separate';
+  const first = document.getElementById('opt-capacity_kwh').closest('.bank-fields');
+  const target = separate ? slots[0] : document.getElementById('shared-bank');
+  if (first.parentElement !== target) target.append(first);
+  const summary = document.getElementById('bank-summary');
+  const sensors = new Set();
+  let total = 0;
+  function error(input, message) {
+    input.setCustomValidity(message);
+    input.nextElementSibling.textContent = message;
+  }
+  slots.forEach((slot,i)=>{
+    const fields = i ? slot.firstElementChild : first;
+    const active = !i || separate;
+    fields.hidden = !active;
+    const capacity = fields.querySelector('.optinput');
+    const soc = fields.querySelector('[data-soc]');
+    capacity.disabled = !active;
+    const source = bankSensor(soc);
+    soc.disabled = !active || !source;
+    if (source && soc.value !== source.value) soc.value = source.value;
+    const raw = capacity.value.trim().replace(',','.');
+    const valid = /^(?:\d+\.?\d*|\.\d+)$/.test(raw) && +raw>=1 && +raw<=200;
+    error(capacity, active && !valid ? copyFor('От 1 до 200','From 1 to 200') : '');
+    if (active) total += valid ? +raw : NaN;
+    const id = soc.value.trim();
+    error(soc, separate && !/^[a-z_][a-z0-9_]*\.[a-z0-9_]+$/.test(id) ? copyFor('Выберите датчик SOC','Select SOC sensor') :
+      separate && sensors.has(id) ? copyFor('Этот датчик уже выбран','Sensor already used') : '');
+    sensors.add(id);
+  });
+  summary.querySelector('b').textContent = (separate ? copyFor('Суммарная ёмкость','Total capacity') : copyFor('Общая АКБ','Shared battery'))+
+    ' · '+(Number.isFinite(total) ? displayNumber(total,3) : '—')+' '+copyFor('кВт·ч','kWh');
+  summary.querySelector('span').textContent = separate
+    ? copyFor('Одна нагрузка и одинаковые цели заряда. Общий SOC учитывает ёмкость каждой АКБ. Для каждого инвертора укажите свой датчик.',
+      'One load and common targets. SOC is weighted by capacity. Choose a different sensor for each battery.')
+    : copyFor('Укажите ёмкость всей батареи один раз и выберите датчик основного инвертора.',
+      'Enter the full capacity once and select the primary inverter’s SOC sensor.');
 }
 
 function updateArrayTotal() {
-  const box = document.getElementById("arrays-total");
+  const box = document.getElementById('arrays-total');
   if (!box) return;
-  const main = Number((document.getElementById("opt-panel_kwp") || {}).value);
-  const extra = readList(document.getElementById("opt-extra_pv_arrays")).reduce((sum, a) => sum + (Number(a.kwp) || 0), 0);
-  box.textContent = t("arr_total", {v: (Math.round(((Number.isFinite(main) ? main : 0) + extra) * 100) / 100).toLocaleString(LANG === "en" ? "en-US" : "ru-RU")});
+  updateBanks();
+  const owners = pvOwners();
+  const topology = document.getElementById('opt-inverter_topology');
+  if (topology) {
+    const mismatch = (topology.value === 'single') !== (owners.length === 1);
+    const message = owners.length === 1
+      ? copyFor('Сначала добавьте второй инвертор.', 'Add a second inverter first.')
+      : copyFor('Для нескольких инверторов выберите параллельную или независимую схему.', 'Choose parallel or independent for multiple inverters.');
+    topology.setCustomValidity(mismatch ? message : '');
+    const note = document.getElementById('pv-topology-error');
+    note.textContent = topology.validationMessage;
+    note.hidden = !mismatch;
+  }
+  const names = owners.map((name,i)=>document.querySelector('#ents [data-key="extra_inverters.'+(i-1)+'.name"]')?.value.trim() || name);
+  const rows = pvRows();
+  const labels = rows.map(row=>row.querySelector('[data-field=name]').value.trim());
+  function check(el, message) {
+    el.setCustomValidity(message);
+    el.nextElementSibling.textContent = message;
+    el.setAttribute('aria-invalid',String(!!message));
+  }
+  let total = 0;
+  document.querySelectorAll('.pv-inverter').forEach((card,i)=>{
+    card.querySelector('h4').textContent = names[i];
+    let capacity = 0;
+    for (const row of card.querySelectorAll('.pv-row')) {
+      const label = row.querySelector('[data-field=name]');
+      if (label) {
+        const name = label.value.trim();
+        check(label,!name ? copyFor('Укажите название','Name required') :
+          name === 'Поле 1' || labels.filter(n=>n===name).length>1 ? copyFor('Название уже занято','Name already used') : '');
+      }
+      const select = row.querySelector('[data-owner]');
+      for (const opt of select.options) {
+        const idx = opt.dataset.index;
+        if (idx == null) continue;
+        opt.textContent = names[idx];
+        if (pendingInverter && +idx === owners.length-1) opt.value = owners[idx];
+      }
+      check(select,select.selectedOptions[0]?.dataset.index == null ? copyFor('Выберите инвертор','Select an inverter') : '');
+      const values = [...row.querySelectorAll('[data-min]')].map(el=>{
+        const raw = el.value.trim().replace(',','.');
+        const value = Number(raw);
+        const valid = /^(?:\d+\.?\d*|\.\d+)$/.test(raw) && value>=+el.dataset.min && value<=+el.dataset.max;
+        check(el,valid?'':copyFor('Введите от ','Enter ')+el.dataset.min+copyFor(' до ',' to ')+el.dataset.max);
+        return valid ? value : null;
+      });
+      const [power,tilt,angle] = values;
+      capacity += power || 0;
+      row.querySelector('.pv-dir').value = angle == null ? '' : Math.round(angle/45)%8*45;
+      row.querySelector('.needle').setAttribute('transform','rotate('+(angle||0)+' 22 22)');
+      row.querySelector('.pv-tilt g').setAttribute('transform','rotate('+(-tilt)+' 10 36)');
+    }
+    card.querySelector('b').textContent = displayNumber(capacity,3)+' '+copyFor('кВтп','kWp');
+    total += capacity;
+  });
+  box.textContent = t('arr_total',{v:displayNumber(total,3)});
 }
 
 function optionValue(element) {
   if (element.dataset.type === "loads") return readFlexibleLoads(element);
-  if (LIST_KINDS[element.dataset.type]) return readList(element);
+  if (element.dataset.type === "arrays") return readArrays();
   return element.type === "checkbox" ? element.checked : element.value.trim();
 }
 
 function optionSnapshot(element) {
   const value = optionValue(element);
-  return element.dataset.type === "loads" || LIST_KINDS[element.dataset.type] ? JSON.stringify(value) : typeof value === "boolean" ? (value ? "1" : "0") : value;
+  return element.dataset.type === "loads" || element.dataset.type === "arrays" ? JSON.stringify(value) : typeof value === "boolean" ? (value ? "1" : "0") : value;
 }
 
 function renderOptions(groups) {
@@ -2038,20 +2298,12 @@ function renderOptions(groups) {
     g.items.map(item => {
       let input;
       const attrs = "id='opt-" + item.key + "' class='optinput' data-key='" + item.key + "' data-type='" + item.type + "'";
-      if (item.key === "panel_inverter") {
-        if (inverterNames().length < 2) return "";  // one inverter: nothing to choose
-        input = inverterSelect(attrs + " data-original='" + esc(arrayInverter(item.value)) + "'", item.value);
-      } else if (item.type === "loads") {
+      if (["capacity_kwh","panel_inverter","panel_kwp","panel_azimuth_deg","panel_tilt_deg","extra_pv_arrays"].includes(item.key)) return "";
+      if (item.type === "loads") {
         const loads = (item.value || []).map(normalizedLoad);
         input = "<div " + attrs + " role='group' aria-labelledby='label-opt-" + item.key + "' data-original='" + esc(JSON.stringify(loads)) + "'>" +
           "<div id='flexible-load-rows'>" + loads.map(flexibleLoadRow).join("") + "</div>" +
           "<button type='button' class='secondary' onclick='addFlexibleLoad()' data-i18n='load_add'>" + esc(t("load_add")) + "</button></div>";
-      } else if (LIST_KINDS[item.type]) {
-        const rows = (item.value || []).map(v => normalizedListItem(item.type, v));
-        input = "<div " + attrs + " role='group' aria-labelledby='label-opt-" + item.key + "' data-original='" + esc(JSON.stringify(rows)) + "'>" +
-          "<div id='list-rows-" + item.type + "'>" + rows.map(r => listRow(item.type, r)).join("") + "</div>" +
-          "<button type='button' class='secondary' onclick=\"addListRow('" + item.type + "')\">" + esc(t(LIST_KINDS[item.type].add)) + "</button>" +
-          (item.type === "arrays" ? "<div class='sub' id='arrays-total'></div>" : "") + "</div>";
       } else if (item.type === "bool") {
         input = "<input type='checkbox' " + attrs + (item.value ? " checked" : "") +
           " data-original='" + (item.value ? "1" : "0") + "' onchange='onOptionInput()'>";
@@ -2079,7 +2331,7 @@ function renderOptions(groups) {
           v: (typeof item.effective === "number"
             ? item.effective.toLocaleString(LANG === "en" ? "en-US" : "ru-RU", {maximumFractionDigits: 3})
             : String(item.effective)) + (item.unit ? " " + unit(item.unit) : "")})) + "</div>" : "");
-      const label = item.type === "loads" || LIST_KINDS[item.type]
+      const label = item.type === "loads"
         ? "<div class='optlabel' id='label-opt-" + item.key + "'>" + esc(pick(item, "label")) + "</div>"
         : "<label class='optlabel' for='opt-" + item.key + "'>" + esc(pick(item, "label")) + "</label>";
       return "<div class='optrow' data-search='" + esc([item.key, pick(item, "label"), pick(item, "hint"), pick(g, "title")].join(" ").toLocaleLowerCase()) + "'>" + label +
@@ -2087,7 +2339,13 @@ function renderOptions(groups) {
         "<details class='opthint setting-help'><summary>" + esc(t("setting_help")) + "</summary><div>" + esc(pick(item, "hint")) + "</div></details></div>";
     }).join("") + "</div>").join("");
   document.getElementById("opts").innerHTML = html;
+  renderArrays(groups.flatMap(g=>g.items),pending);
   restoreEdits(pending, ".optinput");
+  const owner = document.getElementById('opt-panel_inverter');
+  if (owner && owner.selectedOptions[0]?.dataset.index != null) {
+    const row = owner.closest('.pv-row');
+    document.querySelectorAll('.pv-rows')[owner.selectedOptions[0].dataset.index].prepend(row);
+  }
   onOptionInput(); filterSettings();
 }
 
@@ -2100,7 +2358,7 @@ function onOptionInput() {
   updateArrayTotal();
   document.querySelectorAll(".optinput").forEach(el => {
     const now = optionSnapshot(el);
-    const dirty = now !== el.dataset.original;
+    const dirty = !el.disabled && now !== el.dataset.original;
     el.classList.toggle("changed", dirty);
   });
   document.getElementById("optssave").style.display = "none";
@@ -2816,14 +3074,20 @@ async function loadSetup() {
 }
 
 let entityIdsLoaded = false;
-document.getElementById("entscard").addEventListener("toggle", async e => {
-  if (!e.target.open || entityIdsLoaded) return;
+document.getElementById("entscard").addEventListener("toggle", e => {
+  if (e.target.open) loadEntityIds();
+});
+document.getElementById("pv-editor").addEventListener("focusin", e => {
+  if (e.target.hasAttribute("data-soc")) loadEntityIds();
+});
+async function loadEntityIds() {
+  if (entityIdsLoaded) return;
   entityIdsLoaded = true;
   try {
     const ids = await fetch("api/entity_ids").then(r => r.ok ? r.json() : {entity_ids: []});
     renderEntityIds(ids.entity_ids || []);
   } catch (err) { entityIdsLoaded = false; }
-});
+}
 
 // Extra unit keys used in dynamic strings.
 I18N.ru.unit_kwh = "кВт·ч"; I18N.ru.unit_kw = "кВт";

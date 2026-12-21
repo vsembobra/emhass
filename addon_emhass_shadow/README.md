@@ -757,9 +757,25 @@ Groups:
 
 ## Several inverters and PV arrays
 
-One site can have several inverters sharing **one battery**, and several
-differently oriented PV arrays. With the defaults (topology `single`, no
-extra lists) the add-on behaves exactly as before.
+One site has a common load, one plan and the same charge targets for every
+inverter. In **Settings → Inverters and arrays**, choose how settings reach
+the inverters and how batteries are connected. These are separate choices.
+
+- **Shared battery** (`battery_layout: shared`, default). Enter the full
+  capacity once and select the primary inverter's SOC sensor.
+- **One battery per inverter** (`battery_layout: separate`). Enter the
+  primary pack's capacity in `capacity_kwh` and each additional pack's
+  capacity in its own `extra_inverters` entry. Each needs a distinct
+  `entity_battery_soc` in percent. Review the primary capacity when
+  switching modes. The planner adds capacities and weights SOC by capacity.
+  A 10 kWh pack at 60% and a 30 kWh pack at 20% hold 12 kWh out of 40 kWh,
+  so site SOC is 30%. A missing or invalid live reading stops a new plan
+  and writes. Existing inverter settings stay in effect.
+
+Power limits, efficiency, SOH and reserve settings apply to the whole site.
+A combined SOC can hide an imbalance. Each inverter still uses the same
+targets. This mode assumes the packs supply the same load. If one meter
+already measures the entire house, enter that reading only once.
 
 **Topology** (`inverter_topology`):
 
@@ -771,14 +787,14 @@ extra lists) the add-on behaves exactly as before.
   template must be set on all of them or none.
 
 Extra inverters go into `extra_inverters` (name, sensors and zone templates).
-The first inverter, "Инвертор 1", is the main set of settings. Every extra
-inverter needs at least one power sensor (load, PV, battery or grid; an
-entity or a number).
+The first inverter, "Инвертор 1", is the main set of settings. With a shared
+battery every extra inverter needs at least one power sensor (load, PV,
+battery or grid).
 
 **How sums are formed.** Load, critical load, PV, battery and grid power are
 summed over the inverters, and so are the increments of the export counters.
-The battery capacity and SOH are never summed; the SOC, grid status, grid
-voltage, outdoor temperature and the SOC floor entity come from the master. An empty sensor field does not
+Grid status, grid voltage, outdoor temperature and the SOC floor entity
+come from the master. An empty sensor field does not
 take part in the sum. If a configured sensor has no value in an hour, the sum for
 that hour is missing: there are no partial sums. Changing the set of inverters
 rebuilds the audit history of the affected rows. A load or PV model trained on
@@ -790,7 +806,7 @@ when: the inverter settings break a rule the settings page enforces (for
 example, after an edit in the Supervisor Configuration tab); a zone or
 grid-charge flag of any inverter is unreadable; zone start
 times differ between inverters in `independent` mode (the add-on never writes
-zone times); or the inverters' SOCs differ by more than 3 percentage points
+zone times); or, in shared battery mode, the inverters' SOCs differ by more than 3 percentage points
 (more at high battery power, since the sensors are polled at different moments)
 for two runs in a row, which usually means separate batteries. Writes go out in one
 pass, followed by one read-back after a pause. In `independent` mode each
@@ -813,7 +829,10 @@ plans one shared battery regardless, so saving needs the explicit
 "Save anyway — they share one battery" tick. In independent mode, if the
 grid-charge flag was not found on every inverter, flag control is turned off.
 
-The inverter and PV-array editors are in the settings with the Advanced toggle on.
+For separate packs, use the manual inverter cards. Select **Add array** in
+the matching inverter, enter kWp and tilt from horizontal, and pick a
+compass direction or enter the exact azimuth clockwise from north.
+Change the inverter in the array's dropdown to move it without retyping.
 
 **PV arrays.** `extra_pv_arrays` adds arrays (name, kWp, tilt, azimuth; 180 = south, 90 = east, 270 = west) beside the main
 array ("Поле 1", from the panel settings). The clear-sky production is summed over the arrays, so

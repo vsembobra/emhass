@@ -89,7 +89,7 @@ for (const entity of [true,false]) {
       classList:{contains:cls=>cls === 'entinput' && entity,remove:()=>{dirty=false;}}};
     const button = {disabled:false,textContent:''};
     const context = {
-      document:{querySelectorAll:()=>[input],getElementById:()=>button}, LANG:'en',t:key=>key,
+      clearTimeout,validateTimer:null,validateSeq:0,document:{querySelector:()=>null,querySelectorAll:()=>[input],getElementById:()=>button}, LANG:'en',t:key=>key,
       optionValue:el=>el.value,optionSnapshot:el=>el.value,
       alert:message=>assert.fail(message), loadSetup:async()=>{}, load:async()=>{}, onEntityInput(){},onOptionInput(){},
       fetch:async()=>({ok:true,json:async()=>({saved:{},cleared:[input.dataset.key]})})
@@ -105,7 +105,7 @@ test('a save rejected for invalid fields marks them instead of an alert', async 
   const marked = [];
   const errors = {tariff_cheap_windows:'Cheap windows: «night» — HH:MM-HH:MM required'};
   const context = {
-    document:{querySelectorAll:()=>[input],getElementById:()=>button}, LANG:'en',t:key=>key,
+    clearTimeout,validateTimer:null,validateSeq:0,document:{querySelector:()=>null,querySelectorAll:()=>[input],getElementById:()=>button}, LANG:'en',t:key=>key,
     optionValue:el=>el.value,optionSnapshot:el=>el.value,showFieldErrors:value=>marked.push(value),
     alert:message=>assert.fail(message), loadSetup:async()=>assert.fail('nothing was saved'), load:async()=>{},
     onEntityInput(){},onOptionInput(){},

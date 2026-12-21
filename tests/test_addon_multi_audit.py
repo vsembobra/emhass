@@ -492,3 +492,23 @@ def test_live_sensor_changes_keep_unmodified_values_and_drop_missing_inverters()
     sensors.update({"r": ["sensor.i2_pv", "binary_sensor.inverter_grid"]})
     assert sensors.values()["solar"] is None
     assert sensors.values()["grid_state"] == "unknown"
+
+
+def test_separate_banks_use_same_weighting_in_recorder_statistics_and_live_flow():
+    import power_flow
+
+    opts = multi_options(capacity_kwh=30)
+    opts.update(capacity_kwh=10, battery_layout="separate")
+    ent = pipeline.resolve_entities(opts)
+    values = {"sensor.inverter_load_power": 1000, "sensor.inverter_battery": 60, "sensor.i2_soc": 20}
+    (row,) = _rows(ent, _history(ent, values))
+    assert row["soc_mean"] == pytest.approx(0.3)
+    (row,) = pipeline.statistics_rows(_stats(ent, values), [HOUR], ent, 45.0, 34.0)
+    assert row["soc_mean"] == pytest.approx(0.3)
+    sensors = power_flow.Sensors(opts)
+    assert "sensor.i2_soc" in sensors.ids
+    sensors.states.update(values)
+    assert sensors.values()["soc"] == 30
+    sensors.states.pop("sensor.i2_soc")
+    assert sensors.values()["soc"] is None
+    assert pipeline.inverter_set_fingerprint(ent) != pipeline.inverter_set_fingerprint(_ent())

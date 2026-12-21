@@ -22,9 +22,10 @@ class Sensors:
             port: [(str(e or "").strip(), scale) for e, scale in pipeline._role_pairs(ent, field)]
             for port, field in FIELDS.items()
         }
+        self.ent = ent
         self.soc = str(ent["soc"] or "").strip()
         self.grid = str(ent["grid_binary"] or "").strip()
-        ids = {e for pairs in self.ports.values() for e, _ in pairs} | {self.soc, self.grid}
+        ids = {e for pairs in self.ports.values() for e, _ in pairs} | {self.soc, self.grid} | set(ent.get("banks", {}))
         self.ids = {
             e for e in ids if e and e.lower() != "none" and pipeline._plain_number(e) is None
         }
@@ -40,8 +41,7 @@ class Sensors:
                 parts.append(None if value is None else value * scale)
             total = pipeline.sum_parts(parts)
             result[port] = None if total is None else round(total, 3)
-        soc = pipeline._finite(self.states.get(self.soc))
-        result["soc"] = soc if soc is not None and 0 <= soc <= 100 else None
+        result["soc"] = pipeline.site_soc(self.ent, self.states.get)
         if self.grid in self.ids:
             grid = self.states.get(self.grid)
             result["grid_state"] = grid if grid in ("on", "off") else "unknown"

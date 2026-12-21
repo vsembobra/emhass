@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+import settings_lists
 
 from emhass.battery_identification import BatteryIdentification
 from emhass.pv_quantiles import estimate_geometry
@@ -284,10 +285,11 @@ def critical_profile(audit: pd.DataFrame, tz: ZoneInfo) -> list[float] | None:
 def identify(audit: pd.DataFrame, opts: dict, now: datetime | None = None) -> dict:
     """Run every estimator; each part fails soft to None/'error'."""
     tz = ZoneInfo(opts.get("time_zone", "UTC"))
+    banks = settings_lists.battery_banks(opts)
     return {
         "version": HARDWARE_VERSION,
         "identified_utc": (now or datetime.now(UTC)).isoformat(),
-        "battery": identify_battery(audit, float(opts["capacity_kwh"])),
+        "battery": identify_battery(audit, sum(banks.values()) if banks else float(opts["capacity_kwh"])),
         "limits": observed_limits(audit),
         "pv_geometry": (
             # One fitted plane cannot describe several arrays, and an extra
@@ -344,7 +346,7 @@ def effective_options(opts: dict, hardware: dict | None) -> tuple[dict, list[str
     if not opts.get("autotune", False) or not hardware:
         return effective, notes, notes_en
     battery = hardware.get("battery") or {}
-    if battery.get("status") == "ok" and battery.get("capacity_kwh"):
+    if opts.get("battery_layout") != "separate" and battery.get("status") == "ok" and battery.get("capacity_kwh"):
         learned_cap = float(battery["capacity_kwh"])
         configured_cap = float(opts["capacity_kwh"])
         deviation = abs(learned_cap - configured_cap) / configured_cap if configured_cap else 0.0

@@ -353,3 +353,19 @@ def test_disagreeing_zone_within_a_step_of_the_plan_is_only_raised(site):
     report = pipeline.run()
     # Below the plan is raised however little; above it by under a step stays.
     assert [e for e in site["events"] if e[0] == "write"] == [("write", f"{MASTER}{n}_soc", target)], report["notification"]
+
+
+def test_separate_batteries_one_plan_and_no_partial_soc_writes(site):
+    _setup(site, "independent", capacity_kwh=30)
+    site["setup"](apply_mode=True, battery_layout="separate", capacity_kwh=10)
+    site["states"]["sensor.i2_soc"] = "20"
+    report = pipeline.run()
+    assert float(report["battery_now_pct"]) == 30
+    assert report["data"]["capacity_kwh"] == 40
+    master = _zone_values(_writes(site, MASTER), MASTER)
+    assert master and master == _zone_values(_writes(site, SLAVE), SLAVE)
+    site["events"].clear()
+    site["states"]["sensor.i2_soc"] = "unavailable"
+    with pytest.raises(RuntimeError, match="SOC"):
+        pipeline.run()
+    assert not [e for e in site["events"] if e[0] == "write"]

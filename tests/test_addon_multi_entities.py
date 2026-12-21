@@ -268,3 +268,86 @@ def test_each_inverter_block_lists_its_arrays_name_and_templates(monkeypatch):
     assert template["key"] == "extra_inverters.0.tou_soc_entity_template"
     assert template["entity"] == "number.i2_program_{n}_soc" and template["hint"] and template["plain"]
     assert all(r["status"] != "missing" for r in (template, rows["Инвертор 2: Название"]))
+
+
+def test_array_validation_checks_unsaved_inverter_and_owner(monkeypatch):
+    opts = default_options()
+    monkeypatch.setattr(pipeline, "options", lambda: opts)
+    west = {"name": "West", "kwp": 3, "tilt_deg": 25, "azimuth_deg": 270, "inverter": "Garage"}
+    changes = {"extra_pv_arrays": [west]}
+    assert "extra_pv_arrays" in pipeline.validate_options(changes)
+    changes.update({"extra_inverters.0.name": "Garage", "extra_inverters.0.entity_pv_power": "sensor.g_pv"})
+    assert pipeline.validate_options(changes) == {}
+    changes["extra_pv_arrays"] = [west, dict(west, inverter="")]
+    assert "extra_pv_arrays" in pipeline.validate_options(changes)
+    assert "panel_inverter" in pipeline.validate_options({"panel_inverter": "Missing"})
+
+
+def test_save_new_inverter_with_arrays_and_rename(monkeypatch):
+    opts = default_options()
+    posted = []
+    monkeypatch.setattr(pipeline, "options", lambda: opts)
+    monkeypatch.setattr(pipeline, "supervisor_options", lambda: opts)
+    monkeypatch.setattr(pipeline, "_post_options", posted.append)
+    monkeypatch.setattr(pipeline, "_write_options", opts.update)
+    changes = {
+        "inverter_topology": "parallel",
+        "extra_inverters.0.name": "Garage",
+        "panel_kwp": "5,4",
+        "panel_inverter": "Garage",
+        "extra_pv_arrays": [{"name": "East", "kwp": 3.6, "tilt_deg": 14.5, "azimuth_deg": 90, "inverter": "Garage"}],
+    }
+    errors = pipeline.validate_options(changes)
+    assert "extra_inverters.0.name" in errors
+    with pytest.raises(pipeline.OptionErrors) as exc:
+        pipeline.update_options(changes)
+    assert exc.value.errors == errors and not posted
+    changes["extra_inverters.0.entity_pv_power"] = "sensor.g_pv"
+    assert pipeline.validate_options(changes) == {}
+    pipeline.update_options(changes)
+    assert posted[-1]["extra_pv_arrays"] == changes["extra_pv_arrays"]
+    assert opts["panel_kwp"] == 5.4
+    pipeline.update_options({"extra_inverters.0.name": "Roof"})
+    assert posted[-1]["panel_inverter"] == opts["extra_pv_arrays"][0]["inverter"] == "Roof"
+
+
+def test_switch_to_separate_batteries_requires_unique_sensors_and_capacity(monkeypatch):
+    opts = multi_options()
+    monkeypatch.setattr(pipeline, "options", lambda: opts)
+    changes = {"battery_layout": "separate"}
+    assert pipeline.validate_options(changes)
+    changes["extra_inverters.0.capacity_kwh"] = "12,5"
+    assert not pipeline.validate_options(changes)
+    changes["extra_inverters.0.entity_battery_soc"] = opts["entity_battery_soc"]
+    assert pipeline.validate_options(changes)
+    changes["extra_inverters.0.entity_battery_soc"] = ""
+    assert pipeline.validate_options(changes)
+    opts.update(battery_layout="separate")
+    opts["extra_inverters"][0]["capacity_kwh"] = 12.5
+    assert pipeline._check_changes({"extra_inverters.0": None}, "ru")[0]["battery_layout"] == "shared"
+
+
+def test_save_separate_batteries_and_new_array_together(monkeypatch):
+    opts = default_options()
+    posted = []
+    monkeypatch.setattr(pipeline, "options", lambda: opts)
+    monkeypatch.setattr(pipeline, "supervisor_options", lambda: opts)
+    monkeypatch.setattr(pipeline, "_post_options", posted.append)
+    monkeypatch.setattr(pipeline, "_write_options", opts.update)
+    changes = {
+        "inverter_topology": "parallel",
+        "battery_layout": "separate",
+        "capacity_kwh": "10",
+        "extra_inverters.0.capacity_kwh": "12,5",
+        "extra_inverters.0.name": "Garage",
+        "extra_inverters.0.entity_battery_soc": "sensor.g_soc",
+        "extra_pv_arrays": [{"name": "East", "kwp": 3, "tilt_deg": 15, "azimuth_deg": 90, "inverter": "Garage"}],
+    }
+    assert pipeline.validate_options(changes) == {}
+    pipeline.update_options(changes)
+    assert posted[-1]["extra_inverters"][0]["capacity_kwh"] == 12.5
+    assert posted[-1]["extra_pv_arrays"] == changes["extra_pv_arrays"]
+    assert sum(pipeline.resolve_entities(opts)["banks"].values()) == 22.5
+    pipeline.update_options({"extra_inverters.0": None})
+    assert opts["battery_layout"] == "shared" and opts["capacity_kwh"] == 10
+    assert not pipeline.resolve_entities(opts)["banks"]

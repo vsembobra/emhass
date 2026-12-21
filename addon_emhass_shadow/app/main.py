@@ -379,7 +379,9 @@ def _trigger_reason(opts) -> str | None:
     if optimizer.get("soc_opt"):
         try:
             ent = pipeline.resolve_entities(opts)
-            actual = float(pipeline.ha_get(f"/api/states/{ent['soc']}")["state"])
+            actual = pipeline.site_soc(ent, lambda sensor: pipeline.ha_get(f"/api/states/{sensor}")["state"])
+            if actual is None:
+                return None
             reason = soc_deviation_reason(report, actual, datetime.now(UTC))
             if reason:
                 return reason
