@@ -562,6 +562,13 @@ class Handler(BaseHTTPRequestHandler):
                 except (OSError, ValueError, KeyError):
                     continue
             self._json(200, items)
+        elif path.endswith("/api/power_today"):
+            try:
+                totals = power_flow.today(pipeline.options())
+            except (OSError, ValueError, KeyError, TypeError):
+                self._json(503, {})
+                return
+            self._json(200, totals)
         elif path.endswith("/api/power_flow"):
             try:
                 sensors = power_flow.Sensors(pipeline.options())

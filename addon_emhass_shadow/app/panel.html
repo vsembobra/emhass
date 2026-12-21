@@ -145,18 +145,24 @@
   .power-head h3 { font-size:17px; color:var(--text); font-weight:600; margin:0 auto 0 0; }
   #power-time { color:var(--muted); font-size:12px; }
   #power-time.active::before { content:""; display:inline-block; width:7px; height:7px; background:var(--good); border-radius:50%; margin-right:7px; }
-  .power-map { display:grid; grid-template-columns:1fr 44% 1fr; grid-template-rows:repeat(2,100px); align-items:center; max-width:1020px; margin:2px auto 0; }
+  .power-map { display:grid; grid-template-columns:1fr 35% 1fr; grid-template-rows:repeat(2,158px); align-items:center; max-width:1020px; margin:2px auto 0; }
   .power-map [data-port=solar] { --port:var(--sun); }
   .power-map [data-port=home] { --port:var(--good); }
   .power-map [data-port=grid] { --port:var(--night); }
   .power-map [data-port=battery] { --port:var(--accent); }
-  .power-node { display:flex; align-items:center; gap:16px; padding:0 16px; justify-self:end; }
-  .power-node.right { justify-self:start; flex-direction:row-reverse; text-align:right; }
-  .power-node svg { width:68px; height:68px; color:var(--port); fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
-  .power-node div { min-width:132px; color:#b9c3d1; font-size:13px; }
-  .power-node b { display:block; font-size:24px; font-weight:600; font-variant-numeric:tabular-nums; line-height:1.25; color:var(--text); }
-  .power-node small { font-weight:500; font-size:14px; color:var(--muted); }
-  .power-node em { font-style:normal; color:var(--port); }
+  .power-caption { color:var(--muted); margin-top:4px; font-size:13px; }
+  .power-node { padding:0 22px; min-width:0; font-variant-numeric:tabular-nums; }
+  .power-top, .power-row { display:flex; justify-content:space-between; align-items:center; gap:6px; }
+  .power-node.right .power-top { flex-direction:row-reverse; }
+  .power-top div { flex:1; color:var(--port); font-size:14px; font-weight:500; }
+  .power-top svg { width:58px; height:58px; color:var(--port); fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .power-top b { display:block; color:var(--text); font-size:29px; font-weight:600; line-height:1.2; letter-spacing:-.6px; white-space:nowrap; }
+  .power-top b::before { content:attr(data-arrow); color:var(--port); font-size:.74em; }
+  .power-node small { color:var(--muted); font-size:14px; font-weight:500; letter-spacing:0; }
+  .power-totals { border-top:1px solid #ffffff17; margin-top:9px; padding-top:7px; display:grid; gap:3px; }
+  .power-row { font-size:14px; color:#aeb9c8; }
+  .power-row strong { font-size:16px; color:var(--port); font-weight:600; white-space:nowrap; }
+  .power-row small { font-size:12px; }
   .power-links { grid-area:1/2/3/3; position:relative; height:100%; display:grid; place-items:center; }
   .power-links > svg { width:100%; height:100%; position:absolute; inset:0; overflow:visible; }
   .power-links g path { fill:none; stroke-width:2; stroke-linecap:round; stroke:#43505e; vector-effect:non-scaling-stroke; }
@@ -168,16 +174,24 @@
   .power-hub { position:relative; background:#1d2c39; border:1px solid #617d92; box-shadow:0 0 0 7px #233442,0 0 0 8px #395165,0 0 34px #36b5d933; width:80px; height:80px; border-radius:50%; display:grid; place-items:center; }
   .power-hub svg { width:48%; fill:#e0f5ff; filter:drop-shadow(0 0 8px #79dfff77); }
   @media(max-width:940px) {
-    .power-map { grid-template-columns:1fr 32% 1fr; }
-    .power-node { gap:8px; padding:0 8px; }
-    .power-node svg { width:48px; height:48px; }
+    .power-map { grid-template-columns:1fr 26% 1fr; }
+    .power-node { padding:0 11px; }
+    .power-top svg { width:42px; height:42px; }
+    .power-top b { font-size:24px; }
+    .power-row { font-size:13px; }
   }
   @media(max-width:695px) {
-    .power-map { grid-template-columns:1fr 30% 1fr; grid-template-rows:repeat(2,132px); }
-    .power-node, .power-node.right { justify-self:center; flex-direction:column; text-align:center; padding:0; gap:2px; }
-    .power-node div { min-width:0; font-size:12px; }
-    .power-node b { font-size:18px; } .power-node small { font-size:12px; }
-    .power-hub { width:42px; height:42px; }
+    .power-map { grid-template-columns:minmax(0,1fr) 23% minmax(0,1fr); grid-template-rows:178px 190px; }
+    .power-node { padding:0; align-self:start; margin-top:17px; }
+    .power-node .power-top, .power-node.right .power-top { flex-direction:column; text-align:center; gap:2px; }
+    .power-top div { font-size:13px; }
+    .power-top b { font-size:22px; margin-top:2px; }
+    .power-top small, .power-row { font-size:12px; }
+    .power-totals { padding-top:6px; margin-top:7px; }
+    .power-row { gap:2px; flex-wrap:wrap; }
+    .power-row strong { font-size:14px; margin-left:auto; }
+    .power-row small { display:none; }
+    .power-hub { width:45px; height:45px; }
     .power-links .moving .signal { stroke-width:3.5; }
   }
   .energy { display:grid; grid-template-columns:minmax(0, 2.2fr) minmax(295px,1fr); gap:14px; margin-bottom:14px; }
@@ -344,8 +358,7 @@
     .overview .sub { text-wrap:pretty; font-size:12px; line-height:1.32; margin-top:4px; }
     .power-head { gap:6px; }
     .power-head h3, .energy h3, .risk-title { font-size:16px; }
-    .power-map { grid-template-rows:repeat(2,116px); }
-    .power-node svg { height:40px; width:40px; }
+    .power-head h3 { text-transform:none; letter-spacing:0; }
     .decision h2 { font-size:18px; }
     .energy-head button { font-size:12px; }
     #tip { max-width:calc(100vw - 24px); max-height:45dvh; overflow:auto; }
@@ -381,6 +394,11 @@
   }
   @media (max-width:370px) {
     .overview .card { padding:8px; }
+    .power-map { grid-template-columns:minmax(0,1fr) 21% minmax(0,1fr); }
+    .power-card { padding-inline:9px; }
+    .power-row { font-size:11px; }
+    .power-row strong { font-size:12px; }
+    .power-top b { font-size:19px; }
     .answer h3 { font-size:12px; }
     .answer .scene { width:33%; top:25px; }
     .overview .big { font-size:23px; }
@@ -576,14 +594,20 @@
   </div>
   <div class="card full power-card">
     <div class="power-head"><h3 data-i18n="power_title"></h3><span id="power-time"></span></div>
+    <div class="power-caption" data-i18n="power_caption"></div>
     <div class="power-map">
       <div class="power-node" data-port="solar">
-        <svg viewBox="0 0 64 64" aria-hidden="true">
-          <circle cx="41" cy="18" r="10" fill="currentColor" fill-opacity=".2"/>
-          <path d="M41 2v3m16 13h-3M25 18h3m2-11 2 2m20-2-2 2m3 20-2-2"/>
-          <path d="M11 24h38l9 24H2Z" fill="#443924"/><path d="M8 32h43M5 40h49M24 24l-3 24m16-24 3 24M27 48v8m7-8v8m-15 0h23"/>
-        </svg>
-        <div><span data-i18n="power_solar"></span><b>—</b><em></em></div>
+        <div class="power-top">
+          <div><span data-i18n="power_solar"></span><b>—</b></div>
+          <svg viewBox="0 0 64 64" aria-hidden="true">
+            <circle cx="41" cy="18" r="10" fill="currentColor" fill-opacity=".2"/>
+            <path d="M41 2v3m16 13h-3M25 18h3m2-11 2 2m20-2-2 2m3 20-2-2"/>
+            <path d="M11 24h38l9 24H2Z" fill="#443924"/><path d="M8 32h43M5 40h49M24 24l-3 24m16-24 3 24M27 48v8m7-8v8m-15 0h23"/>
+          </svg>
+        </div>
+        <div class="power-totals">
+          <div class="power-row"><span data-i18n="total_solar"></span><strong><span data-total="solar">—</span> <small data-i18n="unit_kwh"></small></strong></div>
+        </div>
       </div>
       <div class="power-links" aria-hidden="true">
         <svg viewBox="0 0 400 200" preserveAspectRatio="none">
@@ -595,28 +619,46 @@
         <div class="power-hub"><svg viewBox="0 0 32 40"><path d="M19 1 3 23h11l-2 16 17-23H18Z"/></svg></div>
       </div>
       <div class="power-node right" data-port="home">
-        <svg viewBox="0 0 64 64" aria-hidden="true">
-          <path d="M10 28v27h44V28L32 9Z" fill="currentColor" fill-opacity=".1"/>
-          <path d="M3 30 32 5l29 25M45 15V8h7v13M17 55V35h12v20m7-25h11v12H36Z"/>
-          <path d="M38 32h7v8h-7z" fill="currentColor" stroke="none"/>
-        </svg>
-        <div><span data-i18n="power_home"></span><b>—</b><em></em></div>
+        <div class="power-top">
+          <div><span data-i18n="power_home"></span><b>—</b></div>
+          <svg viewBox="0 0 64 64" aria-hidden="true">
+            <path d="M10 28v27h44V28L32 9Z" fill="currentColor" fill-opacity=".1"/>
+            <path d="M3 30 32 5l29 25M45 15V8h7v13M17 55V35h12v20m7-25h11v12H36Z"/>
+            <path d="M38 32h7v8h-7z" fill="currentColor" stroke="none"/>
+          </svg>
+        </div>
+        <div class="power-totals">
+          <div class="power-row"><span data-i18n="total_home"></span><strong><span data-total="home">—</span> <small data-i18n="unit_kwh"></small></strong></div>
+        </div>
       </div>
       <div class="power-node" data-port="grid">
-        <svg viewBox="0 0 64 64" aria-hidden="true">
-          <path d="M15 59 29 8h6l14 51M17 52l24-20-14-13m20 33L23 32l14-13M13 59h38M25 18h14M21 30h22"/>
-          <path d="M29 10 9 21h46L35 10M24 24 4 35h56L40 24M10 21v6m44-6v6M5 35v6m54-6v6"/>
-        </svg>
-        <div><span data-i18n="power_grid"></span><b>—</b><em></em></div>
+        <div class="power-top">
+          <div><span data-i18n="power_grid"></span><b>—</b></div>
+          <svg viewBox="0 0 64 64" aria-hidden="true">
+            <path d="M15 59 29 8h6l14 51M17 52l24-20-14-13m20 33L23 32l14-13M13 59h38M25 18h14M21 30h22"/>
+            <path d="M29 10 9 21h46L35 10M24 24 4 35h56L40 24M10 21v6m44-6v6M5 35v6m54-6v6"/>
+          </svg>
+        </div>
+        <div class="power-totals">
+          <div class="power-row"><span data-i18n="total_import"></span><strong><span data-total="import">—</span> <small data-i18n="unit_kwh"></small></strong></div>
+          <div class="power-row"><span data-i18n="total_export"></span><strong><span data-total="export">—</span> <small data-i18n="unit_kwh"></small></strong></div>
+        </div>
       </div>
       <div class="power-node right" data-port="battery">
-        <svg viewBox="0 0 64 64" aria-hidden="true">
-          <rect x="13" y="9" width="38" height="49" rx="6" fill="currentColor" fill-opacity=".12"/>
-          <path d="M25 8V4h14v4M20 49h24M20 53h24"/><path d="m35 15-12 16h8l-2 11 12-17h-8Z" fill="currentColor"/>
-        </svg>
-        <div><span data-i18n="power_battery"></span><b>—</b><em></em></div>
+        <div class="power-top">
+          <div><span data-i18n="power_battery"></span><span id="power-soc"></span><b>—</b></div>
+          <svg viewBox="0 0 64 64" aria-hidden="true">
+            <rect x="13" y="9" width="38" height="49" rx="6" fill="currentColor" fill-opacity=".12"/>
+            <path d="M25 8V4h14v4M20 49h24M20 53h24"/><path d="m35 15-12 16h8l-2 11 12-17h-8Z" fill="currentColor"/>
+          </svg>
+        </div>
+        <div class="power-totals">
+          <div class="power-row"><span data-i18n="total_charge"></span><strong><span data-total="charge">—</span> <small data-i18n="unit_kwh"></small></strong></div>
+          <div class="power-row"><span data-i18n="total_discharge"></span><strong><span data-total="discharge">—</span> <small data-i18n="unit_kwh"></small></strong></div>
+        </div>
       </div>
     </div>
+    <div id="totals-partial" class="power-caption" data-i18n="totals_partial" hidden></div>
   </div>
   <div class="energy">
     <div class="card" id="energy-card" hidden>

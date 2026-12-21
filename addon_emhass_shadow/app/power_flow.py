@@ -1,6 +1,8 @@
 """Read-only telemetry for the overview, independent of the planner's HA snapshot."""
 
 import time
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import aiohttp
 import pipeline
@@ -103,3 +105,77 @@ class Sensors:
                     elif time.monotonic() - sent >= 8:
                         send(None)
                         sent = time.monotonic()
+
+
+# One immutable-by-convention checkpoint shared by the panel's browser tabs.
+# Leave the most recent minute uncached for Recorder's delayed writes.
+_prefix = None
+
+
+def integrate(ports, samples, start, end):
+    """Return positive/negative kWh and measured seconds per net port."""
+    result = {}
+    for port, pairs in ports.items():
+        readings = [pipeline._plain_number(entity) for entity, _ in pairs]
+        changes = []
+        for i, (entity, _) in enumerate(pairs):
+            changes.extend((at, i, value) for at, value in samples.get(entity, []) if at < end)
+        last = start
+        incoming = outgoing = covered = 0.0
+        for at, index, value in sorted(changes, key=lambda change: change[0]) + [(end, 0, None)]:
+            if at > last and None not in readings:
+                kw = sum(readings[i] * scale for i, (_, scale) in enumerate(pairs))
+                seconds = (at - last).total_seconds()
+                if kw >= 0 or port in ("battery", "grid"):
+                    incoming += max(kw, 0) * seconds / 3600
+                    outgoing += max(-kw, 0) * seconds / 3600
+                    covered += seconds
+            readings[index] = value
+            last = max(start, at)
+        result[port] = (incoming, outgoing, covered)
+    return result
+
+
+def today(opts, now=None):
+    """Energy since site midnight, independent of the optimization cycle."""
+    global _prefix
+    now = now or datetime.now(UTC)
+    tz = ZoneInfo(opts["time_zone"])
+    midnight = datetime.combine(now.astimezone(tz).date(), datetime.min.time(), tz).astimezone(UTC)
+    ports = Sensors(opts).ports
+    start, base = midnight, {}
+    cached = _prefix
+    if cached and cached[:2] == (midnight, ports) and cached[2] <= now:
+        start, base = cached[2:]
+    ids = {
+        e
+        for pairs in ports.values()
+        for e, _ in pairs
+        if e and e.lower() != "none" and pipeline._plain_number(e) is None
+    }
+    history = pipeline.fetch_history(start, now, sorted(ids))
+    samples = {e: pipeline.gauge_samples(states, 1) for e, states in history.items()}
+
+    def cumulative(end):
+        delta = integrate(ports, samples, start, end)
+        return {
+            k: tuple(a + b for a, b in zip(base.get(k, (0, 0, 0)), v, strict=True))
+            for k, v in delta.items()
+        }
+
+    if history and now - start > timedelta(minutes=5):
+        cutoff = now - timedelta(minutes=1)
+        base = cumulative(cutoff)
+        start = cutoff
+        _prefix = (midnight, ports, start, base)
+    result = {"partial": []}
+    for key, (positive, negative, covered) in cumulative(now).items():
+        if covered and covered + 1 < (now - midnight).total_seconds():
+            result["partial"].append(key)
+        primary = {"grid": "import", "battery": "discharge"}.get(key, key)
+        result[primary] = round(positive, 2) if covered else None
+        if key in ("grid", "battery"):
+            result["export" if key == "grid" else "charge"] = (
+                round(negative, 2) if covered else None
+            )
+    return result

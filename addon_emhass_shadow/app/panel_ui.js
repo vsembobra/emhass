@@ -25,7 +25,10 @@ const PANEL_I18N = {
     shadow_plan_title:'Теневой план батареи',
     tab_now:'Обзор', tab_plan:'План', chart_layers:'Слои графика', tab_forecast:'Прогноз', tab_optimization:'Оптимизация',
     battery_at_plan:'При расчёте ≈{v} кВт·ч', power_live:'Онлайн · {v}', power_poll:'Опрос · {v}', battery_snapshot:'Батарея · отчёт',
-    power_title:'Потоки энергии', power_solar:'Панели', power_home:'Дом', power_grid:'Сеть', power_battery:'Батарея',
+    power_title:'Потоки энергии', power_solar:'Панели', power_home:'Дом', power_grid:'Сеть', power_battery:'АКБ',
+    power_caption:'Сейчас в кВт · За сегодня в кВт·ч', total_solar:'Выработка', total_home:'Расход',
+    total_import:'Из сети', total_export:'В сеть', total_charge:'Приняла', total_discharge:'Отдала',
+    totals_partial:'≈ В истории есть пропуски. Учтены только интервалы с показаниями.',
     power_source:'Генерация', power_load:'Потребление', power_import:'Импорт', power_export:'Экспорт',
     power_charge:'Заряд', power_discharge:'Разряд', power_idle:'Нет потока', power_unknown:'Нет данных',
     power_partial:'Часть данных · {v}', power_missing:'Нет текущих показаний',
@@ -151,6 +154,9 @@ const PANEL_I18N = {
     tab_now:'Overview', tab_plan:'Plan', chart_layers:'Chart layers', tab_forecast:'Forecast', tab_optimization:'Optimization',
     battery_at_plan:'At plan time ≈{v} kWh', power_live:'Live · {v}', power_poll:'Polling · {v}', battery_snapshot:'Battery · report',
     power_title:'Power flow', power_solar:'Panels', power_home:'Home', power_grid:'Grid', power_battery:'Battery',
+    power_caption:'Now in kW · Today in kWh', total_solar:'Generated', total_home:'Used',
+    total_import:'Imported', total_export:'Exported', total_charge:'Charged', total_discharge:'Discharged',
+    totals_partial:'≈ History has gaps. Only measured intervals are included.',
     power_source:'Generating', power_load:'Consumption', power_import:'Importing', power_export:'Exporting',
     power_charge:'Charging', power_discharge:'Discharging', power_idle:'Idle', power_unknown:'Unavailable',
     power_partial:'Partial readings · {v}', power_missing:'No current readings',
@@ -387,8 +393,42 @@ function renderBatteryLevel(s = PanelState.summary(lastReport,lastStatus)) {
     : t(measured ? 'battery_at_plan' : 'battery_spend',{v:displayNumber(s.energyKwh)});
 }
 
+let totalsTimer, totalsRequest;
+const flowNumber = value => value.toLocaleString(locale(), {
+  minimumFractionDigits:2, maximumFractionDigits:value > 0 && value < .01 ? 3 : 2
+});
+
+async function refreshTotals() {
+  clearTimeout(totalsTimer);
+  totalsRequest?.abort();
+  totalsRequest = null;
+  if (document.hidden || !lastReport || document.getElementById('view-now').hidden) return;
+  const request = new AbortController();
+  totalsRequest = request;
+  const timeout = setTimeout(()=>request.abort(), 20000);
+  let data = {};
+  try {
+    const response = await fetch('api/power_today', {signal:request.signal, cache:'no-store'});
+    if (response.ok) data = await response.json();
+  } catch {
+    // Leave missing readings blank instead of showing a previous day's energy.
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (totalsRequest !== request) return;
+  totalsRequest = null;
+  for (const el of document.querySelectorAll('[data-total]')) {
+    const value = data[el.dataset.total];
+    const partial = data.partial?.includes(el.closest('.power-node').dataset.port);
+    el.textContent = Number.isFinite(value) ? (partial ? '≈' : '') + flowNumber(value) : '—';
+  }
+  document.getElementById('totals-partial').hidden = !data.partial?.length;
+  totalsTimer = setTimeout(refreshTotals, 30000);
+}
+
 let powerStream, powerTimer, powerRequest, livePower;
 function refreshPower() {
+  refreshTotals();
   clearTimeout(powerTimer);
   powerStream?.close();
   powerStream = null;
@@ -470,6 +510,7 @@ function renderPower(power, live = false) {
     }
   }
 
+  document.getElementById('power-soc').textContent = Number.isFinite(power.soc) ? ' · '+Math.round(power.soc)+'%' : '';
   let available = 0;
   for (const node of document.querySelectorAll('.power-node')) {
     const port = node.dataset.port;
@@ -481,10 +522,11 @@ function renderPower(power, live = false) {
       available++;
       const unit = document.createElement('small');
       unit.textContent = ' '+t('unit_kw');
-      value.textContent = displayNumber(kw, kw < .01 ? 3 : 2);
+      value.textContent = flowNumber(kw);
       value.append(unit);
     }
-    node.querySelector('em').textContent = direction ? t('power_'+direction) : t('power_unknown');
+    value.title = direction ? t('power_'+direction) : t('power_unknown');
+    value.dataset.arrow = ({charge:'↘ ', discharge:'↖ ', import:'↗ ', export:'↙ '})[direction] || '';
     wire.classList.toggle('moving',kw > 0);
     wire.classList.toggle('reverse',reverse);
     wire.style.setProperty('--duration', kw >= 4 ? '.6s' : kw >= 2 ? '.75s' : kw >= 1 ? '1s' : '1.5s');
