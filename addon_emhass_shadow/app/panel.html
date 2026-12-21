@@ -279,10 +279,7 @@
   .quantiles span:nth-child(2) { text-align:center; }
   .quantiles span:nth-child(2) b { color:var(--sun); }
   .quantiles span:last-child { text-align:right; }
-  #risk summary { list-style:none; }
-  #risk summary::-webkit-details-marker { display:none; }
-  .risk-title span:first-child::after { content:"⌄"; color:var(--muted); margin-left:9px; }
-  #risk[open] .risk-title span:first-child::after { content:"⌃"; }
+  #risk-detail { margin-top:10px; line-height:1.45; }
   .risk-title span:last-child { font-size:14px; color:var(--warn); font-weight:500; }
   #risk-hours { height:16px; gap:4px; margin-bottom:4px; }
   #risk-hours i { flex:1; background:#354c49; border-radius:4px; }
@@ -482,6 +479,25 @@
   }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; } }
   .story { font-variant-numeric:tabular-nums; }
+  #shade-map { min-width:0; overflow-wrap:anywhere }
+  #shade-map h3 { color:var(--text); font-size:19px; font-weight:650 }
+  #shade-map p { margin:10px 0 14px; line-height:1.45 }
+  #shade-map p:last-child { margin-bottom:0 }
+  .shade-grid .elevation { position:sticky; left:0; background:var(--card); line-height:40px; z-index:1 }
+  .shade-tabs,.shade-key { display:flex; flex-wrap:wrap; gap:8px }
+  .shade-tabs button { min-height:44px; max-width:100%; white-space:normal }
+  .shade-tabs button[aria-pressed=true] { background:#18443f; color:#8effdc }
+  .shade-scroll { overflow-x:auto; position:relative; padding:4px }
+  .shade-grid { display:grid; gap:4px; align-items:center; font-size:12px; color:var(--muted); text-align:center }
+  .shade-grid button { background:#35414e; height:40px; min-width:0; padding:0; border-radius:6px; font-size:11px; color:#d7eeec }
+  .shade-grid button.normal { background:#18524e }
+  .shade-grid button.risk { background:#ffc268; color:#301e05 }
+  .shade-grid button[aria-pressed=true] { outline:2px solid white }
+  .shade-key { color:var(--muted); margin:12px 0; font-size:13px; gap:6px 16px }
+  .shade-detail:not(:empty) { background:#121921; border-radius:10px; padding:12px; line-height:1.6 }
+  #pv-sources .v3-bands { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:10px;margin:10px 0 }
+  #pv-sources .v3-bands > div { background:#8997ab11;border-radius:12px;padding:14px;line-height:1.5;font-variant-numeric:tabular-nums }
+  #pv-sources .v3-bands .sub { margin:4px 0 8px }
   #pv-sources .source-head { display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px }
   #pv-sources .source-bars { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:16px 26px;margin:18px 0 }
   #pv-sources .source-bars div { display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;font-size:14px }
@@ -490,9 +506,9 @@
   #sun-story { margin:12px -4px 18px; }
   .story-top { display:flex; align-items:center; justify-content:space-between; gap:18px;
     background:radial-gradient(ellipse at 73% 100%,#e8972124,transparent 65%),#15191f; border-radius:14px; padding:18px; }
-  .story h2, #sun-review h2 { font-size:clamp(18px,2vw,23px); font-weight:600; line-height:1.25; }
-  .story h4,#sun-review h4 { font-size:15px; font-weight:550; margin:0 0 8px; }
-  .story small, #sun-review small { font-size:12px; color:var(--muted); display:block; }
+  .story h2 { font-size:clamp(18px,2vw,23px); font-weight:600; line-height:1.25; }
+  .story h4 { font-size:15px; font-weight:550; margin:0 0 8px; }
+  .story small { font-size:12px; color:var(--muted); display:block; }
   #sun-summary strong { display:block; color:#ffca64; font-size:clamp(36px,4vw,52px); letter-spacing:-.04em; font-weight:550; line-height:1.25; }
   #sun-summary strong span { font-size:16px; letter-spacing:0; }
   .figures { display:flex; gap:clamp(14px,3vw,36px); margin-top:14px; }
@@ -519,10 +535,6 @@
   #hour-track .bars { height:46px; display:flex; align-items:flex-end; justify-content:center; margin:4px 0; }
   #hour-track .weather { height:41px; }
   #hour-track .weather small { font-size:11px; }
-  .review-list { display:grid; grid-template-columns:repeat(7,1fr); gap:8px; margin-top:14px; }
-  .review-list div { display:grid; gap:4px; text-align:center; font-size:13px; }
-  .review-list i { display:block; background:var(--sun); height:4px; border-radius:2px; }
-  .review-list i+i { background:var(--good); }
   #strategy { background:radial-gradient(ellipse at 85% 0%,#42bd8a13,transparent 60%),var(--card); }
   .strategy-top,#strategy-key { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; justify-content:space-between; }
   #plan-range { display:flex; padding:3px; background:var(--bg); border-radius:12px; }
@@ -559,8 +571,6 @@
     #strategy-chart { height:192px; }
     .schedule-line { font-size:13px; gap:6px; }
     .schedule-line time { font-size:11px; }
-    .review-list { gap:4px; }
-    .review-list div,.review-list small { font-size:11px; }
     #zone-track { gap:2px; }
     #zone-track button { font-size:11px; }
     #zone-track b { font-size:14px; }
@@ -837,14 +847,12 @@
       <div id="solar-range" hidden></div>
     </div>
   </div>
-  <details class="card full" id="risk" hidden>
-    <summary>
-      <div class="risk-title"><span data-i18n="risk_title"></span><span id="risk-windows"></span></div>
-      <div id="risk-hours" aria-hidden="true"></div>
-      <div class="ticks" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
-    </summary>
+  <div class="card full" id="risk" hidden>
+    <div class="risk-title"><span data-i18n="risk_title"></span><span id="risk-windows"></span></div>
     <div class="sub" id="risk-detail"></div>
-  </details>
+    <div id="risk-hours" aria-hidden="true"></div>
+    <div class="ticks" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+  </div>
   <div id="decision" class="decision" aria-live="polite"></div>
   </div>
 </section>
@@ -888,8 +896,8 @@
     <div class="sub" id="daynote"></div>
   </div>
 
+  <div id="shade-map" class="card full" hidden></div>
   <div id="pv-sources" class="card full" hidden></div>
-  <div id="sun-review" class="card full" hidden></div>
 </section>
 <section id="view-optimization" role="tabpanel" aria-labelledby="tab-optimization" hidden>
   <div class="notice" id="optimization-empty" data-i18n="no_data"></div>
@@ -1587,6 +1595,7 @@ function switchLang() { setLang(LANG === "ru" ? "en" : "ru"); }
 function setLang(value, save = true) {
   LANG = value;
   langWrite(LANG);
+  if (shadeData) renderShadeMap(shadeData);
   refreshPower();
   if (save) savePrefs({lang: LANG});
   applyStatic();
@@ -1633,7 +1642,6 @@ async function load() {
     renderPvSources(latest?.data?.pv_sources);
     renderMetrics(metrics);
     renderReview(latest?.data || {}, metrics.days || [], status.write_journal || []);
-    renderSolarReview(dailyData.days || []);
     recentDays = dailyData.days || [];
     if (archiveDays && recentDays.length)
       archiveDays = archiveDays.filter(d => d.date < recentDays[0].date).concat(recentDays);
@@ -2146,7 +2154,7 @@ function readArrays() {
 function pvRow(item, order, owners, meta) {
   const main = order == null;
   const field = (key, value) => main
-    ? 'class="optinput" id="opt-panel_'+key+'" data-key="panel_'+key+'" data-type="'+(key==='inverter'||key==='name'?'str':'float')+'" data-original="'+esc(value)+'"'
+    ? 'class="optinput" id="opt-panel_'+key+'" data-key="panel_'+key+'" data-type="'+(key==='inverter'||key==='name'||key==='mppt'?'str':'float')+'" data-original="'+esc(value)+'"'
     : 'data-field="'+key+'"';
   const numeric = (key, label, low, high) => {
     const m = meta['panel_'+key];
@@ -2169,6 +2177,8 @@ function pvRow(item, order, owners, meta) {
     select+(main?'':'<button type="button" class="pv-remove" onclick="removeArray(this)" aria-label="'+esc(t('arr_remove'))+'">×</button>')+'</div>'+
     '<div class="pv-geometry">'+numeric('kwp','arr_kwp',main?0.5:0.1,100)+numeric('tilt_deg','arr_tilt',0,90)+
     numeric('azimuth_deg','arr_azimuth',0,360)+'</div>'+
+    '<label style="display:block;margin-top:10px">'+copyFor('Мощность MPPT · для карты затенения','MPPT power · for shading map')+
+    '<input list="entity-ids" placeholder="sensor.…" '+field('mppt',item.mppt||'')+' value="'+esc(item.mppt||'')+'"><small class="pv-error"></small></label>'+
     '<div class="pv-facing"><svg aria-hidden="true" viewBox="0 0 44 44"><circle cx="22" cy="22" r="19"/>'+
     '<path d="M22 3v5M22 36v5M3 22h5M36 22h5"/><path class="needle" d="M22 7 28 29 22 25 16 29Z"/></svg>'+
     '<label>'+copyFor('Направление','Facing')+'<select class="pv-dir" onchange="pointArray(this)">'+
@@ -2356,10 +2366,10 @@ function renderArrays(items, pending) {
   const owners = pvOwners();
   const edits = Object.fromEntries(pending.map(e=>[e.key,e.value]));
   const main = {name:meta.panel_name?.value || 'Поле 1'};
-  for (const key of ['kwp','tilt_deg','azimuth_deg','inverter'])
+  for (const key of ['kwp','tilt_deg','azimuth_deg','inverter','mppt'])
     main[key] = meta['panel_'+key]?.value ?? '';
   const arrays = meta.extra_pv_arrays.value || [];
-  const original = arrays.map(a=>({name:a.name,inverter:a.inverter||'',kwp:a.kwp,tilt_deg:a.tilt_deg,azimuth_deg:a.azimuth_deg}));
+  const original = arrays.map(a=>({name:a.name,inverter:a.inverter||'',kwp:a.kwp,tilt_deg:a.tilt_deg,azimuth_deg:a.azimuth_deg,mppt:a.mppt||''}));
   root.innerHTML = stationSummary()+
     '<p class="muted">'+copyFor('Добавляйте массив к тому инвертору, куда подключены панели. Для каждой ориентации создайте отдельный массив.',
       'Add each array to the inverter it connects to. Use a separate array for each orientation.')+'</p>'+
@@ -2590,7 +2600,7 @@ function renderOptions(groups) {
     g.items.map(item => {
       let input;
       const attrs = "id='opt-" + item.key + "' class='optinput' data-key='" + item.key + "' data-type='" + item.type + "'";
-      if (["capacity_kwh","panel_name","panel_inverter","panel_kwp","panel_azimuth_deg","panel_tilt_deg","extra_pv_arrays"].includes(item.key)) return "";
+      if (["capacity_kwh","panel_name","panel_mppt","panel_inverter","panel_kwp","panel_azimuth_deg","panel_tilt_deg","extra_pv_arrays"].includes(item.key)) return "";
       if (item.type === "loads") {
         const loads = (item.value || []).map(normalizedLoad);
         input = "<div " + attrs + " role='group' aria-labelledby='label-opt-" + item.key + "' data-original='" + esc(JSON.stringify(loads)) + "'>" +

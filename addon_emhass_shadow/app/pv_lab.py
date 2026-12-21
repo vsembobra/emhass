@@ -39,7 +39,7 @@ def winner(errors):
     return "base"
 
 
-def select(log, actual, issue, tz):
+def select(log, actual, issue, tz, mppt_key=None):
     """Compare the last available forecast per target at comparable leads."""
     groups = {"near": {}, "ahead": {}}
     cutoff = pd.Timestamp(issue).floor("h")
@@ -63,12 +63,23 @@ def select(log, actual, issue, tz):
                     ("adaptive", "shadow_nowcast"),
                 )
             }
+            curve = row.get("shadow_mppt")
+            if mppt_key and row.get("mppt_key") == mppt_key and curve and i < len(curve):
+                groups[group][t]["mppt"] = curve[i] - actual[t]
     result = {}
     for group, rows in groups.items():
-        frame = pd.DataFrame.from_dict(rows, orient="index").dropna()
+        frame = pd.DataFrame.from_dict(rows, orient="index")
         if len(frame):
             frame.index = frame.index.tz_convert(tz)
-        result[group] = {"model": winner(frame) if len(frame) else "base", "hours": len(frame)}
+        # Incomplete MPPT history must not shorten the other candidates' window.
+        original = frame.drop(columns="mppt", errors="ignore").dropna()
+        pick = winner(original) if len(original) else "base"
+        result[group] = {"model": pick, "hours": len(original)}
+        if mppt_key:
+            matched = frame.dropna() if "mppt" in frame else pd.DataFrame()
+            result[group]["mppt_hours"] = len(matched)
+            if len(matched) and winner(matched) == "mppt":
+                result[group].update(model="mppt", hours=len(matched))
     return result
 
 
@@ -78,6 +89,8 @@ def choose(entry, decisions, lower, upper):
         "mix": entry["shadow_mix"],
         "adaptive": entry["shadow_nowcast"],
     }
+    if entry.get("shadow_mppt"):
+        curves["mppt"] = entry["shadow_mppt"]
     values = list(curves["base"])
     for i, t in enumerate(entry["starts_utc"]):
         lead = pd.Timestamp(t) - pd.Timestamp(entry["issue_utc"])
@@ -85,7 +98,7 @@ def choose(entry, decisions, lower, upper):
             continue
         group = "near" if lead <= pd.Timedelta(hours=4) else "ahead"
         key = decisions[group]["model"]
-        if key != "base":
+        if key != "base" and key in curves:
             values[i] = float(np.clip(curves[key][i], lower[i], upper[i]))
     return values
 

@@ -35,6 +35,7 @@ DEFAULTS = {
     "panel_azimuth_deg": 195.0,
     "panel_name": settings_lists.MASTER_ARRAY_NAME,
     "panel_inverter": "",
+    "panel_mppt": "",
     "min_soc_pct": 10.0,
     "max_soc_pct": 100.0,
     "discharge_efficiency": 0.95,
@@ -287,6 +288,13 @@ OPTION_META = {
         "label_en": "Panel azimuth",
         "hint": "Куда смотрят панели: 180 = строго на юг, 90 = восток, 270 = запад. 15° западнее юга = 195. Проверка по часу пика: при 180° пик в солнечный полдень, а он по местным часам часто не в 12:00; пик раньше полудня — панели восточнее юга. После изменения модель солнца переобучается на новой ориентации.",
         "hint_en": "Facing direction: 180 = due south, 90 = east, 270 = west. 15 degrees west of south = 195. Check against the hour of peak output: at 180 it peaks at solar noon, which on local clocks is often not 12:00; a peak before solar noon means the panels face east of south. A change retrains the PV model on the new orientation.",
+    },
+    "panel_mppt": {
+        "type": "str",
+        "label": "Мощность MPPT основного массива",
+        "label_en": "Main array MPPT power",
+        "hint": "Датчик мощности для карты затенения.",
+        "hint_en": "Power sensor for the shading map.",
     },
     "panel_name": {
         "type": "str",
@@ -606,7 +614,7 @@ OPTION_GROUPS = [
         "latitude", "longitude", "time_zone",
     ]},
     {"title": "Солнечные панели", "title_en": "Solar panels", "keys": [
-        "panel_kwp", "panel_tilt_deg", "panel_azimuth_deg", "panel_name", "panel_inverter",
+        "panel_kwp", "panel_tilt_deg", "panel_azimuth_deg", "panel_name", "panel_inverter", "panel_mppt",
     ]},
     # The extra inverters themselves are added, edited and removed in the
     # entities card, each in its own block.
@@ -686,6 +694,8 @@ def coerce_option(key: str, value, lang: str = "ru"):
         return settings_lists.deferrable_loads(value, lang)
     if kind == "inverters":
         return settings_lists.extra_inverters(value, lang)
+    if key == "panel_mppt":
+        return settings_lists.mppt_sensor(value, lang)
     if key == "panel_name" and (not isinstance(value, str) or not value.strip()):
         raise ValueError(f"{label}: " + ("name is required" if lang == "en" else "нужно название"))
     if kind == "arrays":

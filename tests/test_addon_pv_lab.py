@@ -203,3 +203,52 @@ def test_priority_controls_live_plan(fake_site, monkeypatch):  # noqa: F811
     scenario = result["advisory"]["optimizer"]["night_scenario"]
     assert scenario["pv"] == "p50"
     assert "uncertain" in scenario["risks"]
+
+
+@pytest.mark.parametrize("provider", ["icon", "auto"])
+def test_v3_reaches_live_plan_and_comparison_log(fake_site, monkeypatch, provider):  # noqa: F811
+    opts = fake_site["setup"](open_meteo_model=provider)
+    if provider == "auto":
+        folder = fake_site["data"] / "models" / p.ECMWF_MODEL
+        folder.mkdir(parents=True)
+        (folder / "bundle.json").write_text("{}")
+
+    class Bundle:
+        geometry = p.site_pv_geometry(opts)
+
+        def predict(self, frame):
+            return pd.DataFrame(
+                {"pv_p10_kw": 0.0, "pv_p50_kw": 1.0, "pv_p90_kw": 3.0}, index=frame.index
+            )
+
+    monkeypatch.setattr(p.PvQuantileBundle, "load", lambda path: Bundle())
+    real_apply = p.ensemble_v3.apply
+
+    def warmed(log, shadow, actual, reference, lower, upper, site):
+        assert shadow["solcast"] is None
+        issue = pd.Timestamp(shadow["issue_utc"])
+        prior = []
+        for hour in pd.date_range(issue - pd.Timedelta(days=25), issue, freq="h", inclusive="left"):
+            prior.append(dict(shadow, issue_utc=hour.isoformat(), starts_utc=[
+                t.isoformat() for t in pd.date_range(hour, periods=25, freq="h")
+            ]))
+        actual = pd.Series(1.8, index=pd.date_range(issue - pd.Timedelta(days=25), issue, freq="h"))
+        return real_apply(prior, shadow, actual, reference, lower, upper, site)
+
+    monkeypatch.setattr(p.ensemble_v3, "apply", warmed)
+    report = p.run()
+    [row] = lab.learning.read_forecast_log(fake_site["data"] / "forecast_log.jsonl")
+    assert report["data"]["pv_sources"]["v3"]["ahead"]["active"] == 20
+    if provider == "auto":
+        mix = report["data"]["pv_sources"]["v3"]["ahead"]["hybrid"]
+        assert mix == {"active": 20, "weight": 0.5, "compared": 0}
+        assert row["pv_p50_used"][1:25] == pytest.approx(
+            [(v + 1) / 2 for v in row["v3_kw"][1:25]], abs=0.00051
+        )
+    else:
+        assert "ecmwf_kw" not in row
+    assert row["v3_reference_kw"][1:25] == row["baseline_kw"][1:25]
+    assert row["pv_p50_used"][1:25] != row["v3_reference_kw"][1:25]
+    assert report["data"]["pv_sources"]["plan"] == pytest.approx(
+        sum(row["pv_p50_used"][:24]), abs=0.02
+    )

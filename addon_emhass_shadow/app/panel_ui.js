@@ -274,7 +274,7 @@ let pendingInverter = false;
 let setupError = false;
 const basicSettings = new Set(['open_meteo_model','latitude','longitude','time_zone',
   'panel_kwp','panel_tilt_deg','panel_azimuth_deg',
-  'inverter_topology','battery_layout','panel_name','panel_inverter','extra_pv_arrays','capacity_kwh','min_soc_pct','max_soc_pct',
+  'inverter_topology','battery_layout','panel_name','panel_mppt','panel_inverter','extra_pv_arrays','capacity_kwh','min_soc_pct','max_soc_pct',
   'max_charge_kw','max_discharge_kw','apply_mode','tariff_enabled','tariff_normal_price',
   'tariff_cheap_price','tariff_cheap_windows','priority_mode','reserve_cold_start_hours',
   'outage_memory_days','deferrable_loads','notifications']);
@@ -938,7 +938,7 @@ function selectTab(name, focus=false) {
   }
   if (window.matchMedia('(max-width:640px)').matches) window.scrollTo(0,0);
   refreshPower();
-  if (name === 'forecast') positionHours();
+  if (name === 'forecast') { positionHours(); loadShadeMap(); }
   if (name === 'now' && lastReport) renderEnergy(lastToday, livePower);
   resizeCharts();
 }
@@ -1096,6 +1096,7 @@ async function saveSettings() {
         el.dataset.original = current; el.classList.remove('changed');
       }
     });
+    shadeData = null; shadeUntil = 0; shadeRequest++;
     pendingInverter = false;
     await loadSetup(); await load();
   } catch (e) { alert(t('save_failed')+e.message); }
@@ -1330,27 +1331,6 @@ function positionHours() {
   }
 }
 
-function renderSolarReview(days) {
-  const el = document.getElementById('sun-review');
-  const rows = days.filter(d=>!d.today && !d.pv_plan_from && !d.pv_curtailed_hours &&
-    Number.isFinite(d.pv_plan_kwh) && Number.isFinite(d.pv_measured_kwh)).slice(-7);
-  el.hidden = !rows.length;
-  if (el.hidden) return;
-  const peak = Math.max(.01,...rows.flatMap(d=>[d.pv_plan_kwh,d.pv_measured_kwh]));
-  const error = rows.reduce((n,d)=>n+Math.abs(d.pv_plan_kwh-d.pv_measured_kwh),0)/rows.length;
-  const sources = [['pv_plan_kwh','Solar Reserve'],['pv_solcast_kwh','Solcast']];
-  el.innerHTML = '<h4>'+copyFor('Точность прогноза солнца','Solar forecast accuracy')+'</h4>'
-    +'<small>'+copyFor('Средняя абсолютная ошибка','Mean absolute error')+' · '+displayNumber(error)+' '+t('unit_kwh')
-    +' · '+copyFor('Дни без ограничения генерации','Days without curtailment')+'</small>'
-    +'<div class="review-list">'+rows.map(d=>'<div><small>'+esc(d.date.slice(8)+'.'+d.date.slice(5,7))+'</small>'
-      +'<span style="color:var(--sun)">'+displayNumber(d.pv_plan_kwh)+'</span><i style="width:'+100*d.pv_plan_kwh/peak+'%"></i>'
-      +'<i style="width:'+100*d.pv_measured_kwh/peak+'%"></i><span style="color:var(--good)">'+displayNumber(d.pv_measured_kwh)+'</span></div>').join('')+'</div>'
-    +'<small><span style="color:var(--sun)">'+t('ser_forecast')+'</span> · <span style="color:var(--good)">'+t('ser_actual')+'</span> · '+t('unit_kwh')+'</small>';
-  const paired = rows.filter(d=>Number.isFinite(d.pv_solcast_kwh));
-  if (paired.length) el.innerHTML += '<div class="sub">'+copyFor('Ошибка за общие дни','Matched-day error')+' ('+paired.length+') · '
-    +sources.map(([key,name])=>name+' '+displayNumber(paired.reduce((n,d)=>n+Math.abs(d[key]-d.pv_measured_kwh),0)/paired.length)+' '+t('unit_kwh')).join(' · ')+'</div>';
-}
-
 function batteryRuns(soc) {
   const runs = [];
   for (let i=1;i<soc.length;i++) {
@@ -1481,15 +1461,138 @@ function renderPvSources(data) {
   const weight = data.solcast_weight == null ? '' : text(' · Доля Solcast в базовом прогнозе ',' · Base Solcast share ')+
     displayNumber(100*data.solcast_weight,0)+'%';
   const models = {base:data.weather_model ? text('погодная модель','weather model') : text('базовая модель','base model'),
-    mix:text('смесь','blend'),adaptive:text('смесь с коррекцией','corrected blend')};
+    mppt:text('по MPPT','per MPPT'),mix:text('смесь','blend'),adaptive:text('смесь с коррекцией','corrected blend')};
   const decision = (hours,pick) => '<div class="sub">'+hours+text(' ч · ',' h · ')+models[pick.model]+
     text(' · проверено часов ',' · hours checked ')+displayNumber(pick.hours,0)+'</div>';
-  const auto = data.selection ? decision('1–4',data.selection.near)+decision('5–24',data.selection.ahead) : '';
+  const mpptLine = !Object.hasOwn(data,'mppt') ? '' : '<div class="sub">'+
+    (data.mppt == null ? text('MPPT · прогноз пока недоступен','MPPT · forecast unavailable') :
+      text('Сумма MPPT · ','MPPT sum · ')+displayNumber(data.mppt,2)+unit+
+      text(' · часов для сравнения (1–4 / 5–24 ч) · ',' · matched hours (1–4 / 5–24 h) · ')+
+      displayNumber(data.selection.near.mppt_hours,0)+' / '+displayNumber(data.selection.ahead.mppt_hours,0))+'</div>';
+  const band = (hours,key) => {
+    const v = data.v3[key];
+    const inputs = {mppt:'MPPT',weather:text('Погода','Weather'),solcast:'Solcast'};
+    const mix = v.hybrid;
+    const score = mix || v;
+    const active = score.active;
+    const state = active ? text('В плане','In use')+' · '+active+'/'+(key==='near'?4:20)+text(' ч',' h') :
+      v.active ? text('В плане V3','Using V3') :
+      (v.hours < 100 || v.days < 21 ? text('Сбор данных','Learning') : text('Резервная модель','Fallback'));
+    const detail = mix && active ? 'V3 '+displayNumber(100*(1-mix.weight),0)+'% · ECMWF '+
+      displayNumber(100*mix.weight,0)+'%' : mix && v.active ? text('Нет прогноза ECMWF','ECMWF unavailable') :
+      v.active ? ['P50',text('излучение','irradiance'),...v.inputs.map(k=>inputs[k])].join(' + ') :
+      v.days+text(' из 21 дн. · ',' of 21 days · ')+v.hours+text(' из 100 ч',' of 100 h');
+    const unitW = text(' Вт',' W');
+    const error = score.compared ?
+      '<b>'+(mix?'V3 + ECMWF':'V3')+' · '+score.used+unitW+'</b> / '+
+      (mix?'V3 · '+mix.v3:text('Прежняя · ','Previous · ')+v.previous)+unitW+
+      '<div class="sub">'+text('Средняя абсолютная ошибка за ','Mean absolute error over ')+
+      score.compared+text(' общих дневных часов',' matched daylight hours')+'</div>' :
+      '<div class="sub">'+text('Ждём замеров для сравнения','Awaiting actuals for comparison')+'</div>';
+    return '<div><b>'+hours+text(' ч · ',' h · ')+state+'</b><div class="sub">'+detail+'</div>'+error+'</div>';
+  };
+  const auto = data.v3 ? '<h4>Ensemble V3'+(data.v3.near.hybrid?' + ECMWF':'')+
+    '</h4><div class="v3-bands">'+band('1–4','near')+band('5–24','ahead')+'</div>' :
+    data.selection ? decision('1–4',data.selection.near)+decision('5–24',data.selection.ahead) : '';
   root.innerHTML = '<div class="source-head"><h3>'+text('Прогнозы на ближайшие 24 часа','Next 24 hours')+
     '</h3><b style="color:'+color+'">'+text('Согласие · ','Agreement · ')+levels[data.agreement]+'</b></div>'+
     '<div class="sub">'+text('По плану · ','Plan · ')+displayNumber(data.plan,2)+unit+weight+'</div>'+
     '<div class="source-bars">'+values.map(([key,v])=>'<div>'+labels[key]+'<b>'+displayNumber(v,2)+
     text(' кВт·ч',' kWh')+'</b><i style="--fill:'+100*v/max+'%;--bar:'+
     (key==='physical'?'#a695fc':key==='solcast'?'#53c9fa':'#ffcb58')+'"></i></div>').join('')+
-    '</div>'+auto+experiment+'<div class="sub">'+hint+'</div>';
+    '</div>'+auto+experiment+mpptLine+'<div class="sub">'+hint+'</div>';
+}
+
+// Solar coordinates keep a recurring shadow in the same cell across seasons.
+let shadeData, shadeUntil = 0, shadeRequest = 0;
+async function loadShadeMap() {
+  if (shadeData && Date.now() < shadeUntil) return renderShadeMap(shadeData);
+  const request = ++shadeRequest;
+  const root = document.getElementById('shade-map');
+  root.hidden = false;
+  root.textContent = copyFor('Сравниваем историю MPPT…','Comparing MPPT history…');
+  try {
+    const data = await fetch('api/shading').then(r=>r.json());
+    if (request !== shadeRequest) return;
+    shadeData = data;
+    shadeUntil = Date.now() + (data.status === 'ok' ? 3600000 : 60000);
+    renderShadeMap(data);
+  } catch {
+    if (request === shadeRequest) renderShadeMap({status:'error'});
+  }
+}
+
+function renderShadeMap(data) {
+  const root = document.getElementById('shade-map');
+  const tr = copyFor;
+  root.innerHTML = '<h3>'+tr('Карта затенения','Shading map')+'</h3>';
+  if (data.status !== 'ok') {
+    const note = document.createElement('p');
+    note.className = 'muted';
+    note.textContent = ({
+      setup:tr('В настройках укажите датчики мощности MPPT хотя бы для двух массивов.','Assign MPPT power sensors to at least two arrays in Settings.'),
+      empty:tr('Нет совместной истории MPPT и станции. Проверьте почасовую статистику датчиков.','No matching MPPT and site history. Check hourly sensor statistics.'),
+      unit:tr('Нужен датчик мощности в Вт или кВт · ','Power sensor in W or kW required · ')+data.sensor
+    })[data.status] || tr('Не удалось загрузить статистику MPPT.','Could not load MPPT statistics.');
+    root.append(note);
+    return;
+  }
+  const ranked = a=>a.cells.filter(c=>c.suspect).sort((a,b)=>b.days-a.days);
+  root.innerHTML += '<p class="muted">'+tr('За последние 365 дней · сравнение мощности массивов с учётом ориентации. Одновременную тень на всех массивах карта может пропустить.',
+    'Last 365 days · power compared across arrays accounting for orientation. Shared shade may go undetected.')+'</p>'+
+    '<div class="shade-tabs">'+data.arrays.map(a=>'<button type="button" class="secondary">'+esc(a.name)+' · '+ranked(a).length+'</button>').join('')+'</div>'+
+    '<p class="shade-info"></p><div class="shade-scroll"><div class="shade-grid"></div></div>'+
+    '<div class="shade-key">'+tr('↑ Высота · Азимут →','↑ Elevation · Azimuth →')+
+    '<span style="color:#54ddbd">● '+tr('Нет устойчивой просадки','No persistent deficit')+'</span>'+
+    '<span style="color:#ffbd59">● '+tr('Возможная тень','Possible shade')+'</span>'+
+    '<span>● '+tr('Мало данных','Sparse data')+'</span></div>'+
+    '<div class="shade-detail" aria-live="polite"></div><p class="muted">'+
+    tr('Для оценки нужно хотя бы '+data.min_days+' дней. Выделяем секторы, где мощность ниже ожидаемой по другим MPPT на '+data.threshold+'% и более хотя бы в '+data.repeat+'% дней. Возможны также неисправность или загрязнение.',
+       'Flagged when output trails peers by at least '+data.threshold+'% on '+data.repeat+'% of days or more, with at least '+data.min_days+' days. Faults or dirt can also cause this.')+
+    (data.unlinked ? tr(' Без датчика · ',' Unlinked · ')+data.unlinked : '')+'</p>';
+  const tabs = [...root.querySelectorAll('.shade-tabs button')];
+  const grid = root.querySelector('.shade-grid'), detail = root.querySelector('.shade-detail');
+  function show(index) {
+    const a = data.arrays[index], suspects = ranked(a);
+    tabs.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
+    root.querySelector('.shade-info').textContent = a.sensor+' · '+a.days+tr(' дн. · ',' days · ')+a.hours+tr(' ч · ',' h · ')+
+      (a.cells.some(c=>c.days>=data.min_days) ? tr('Секторов с просадкой · ','Flagged sectors · ')+suspects.length :
+        tr('Недостаточно наблюдений','Insufficient observations'));
+    grid.replaceChildren();
+    detail.textContent = '';
+    if (!a.cells.length) return;
+    const az = a.cells.map(c=>c.az), lo = Math.min(...az), hi = Math.max(...az);
+    grid.style.gridTemplateColumns = '36px repeat('+((hi-lo)/15+1)+',minmax(35px,1fr))';
+    const label = value=>{ const el=document.createElement('span'); el.textContent=value; grid.append(el); };
+    const selected = suspects[0] || a.cells.reduce((p,q)=>p.days>=q.days?p:q);
+    let first;
+    for (let y=Math.max(...a.cells.map(c=>c.el)); y>=10; y-=10) {
+      label(y+'°');
+      grid.lastElementChild.className='elevation';
+      for (let x=lo; x<=hi; x+=15) {
+        const c=a.cells.find(v=>v.az===x && v.el===y);
+        if (!c) { label(''); continue; }
+        const button=document.createElement('button');
+        button.type='button';
+        button.className=c.suspect?'risk':c.days>=data.min_days?'normal':'';
+        button.textContent=c.suspect?'−'+c.deficit+'%':c.days>=data.min_days?'·':'';
+        const text=tr('Азимут ','Azimuth ')+x+'–'+(x+15)+'° · '+tr('высота ','elevation ')+y+'–'+(y+10)+'° · ~'+String(c.hour).padStart(2,'0')+':00 · '+
+          tr('медианное отставание ','median deficit ')+c.deficit+'% · '+tr('просадка в ','deficit on ')+c.hits+tr(' из ',' of ')+c.days+tr(' дн.',' days')+' · '+c.first+' — '+c.last;
+        button.setAttribute('aria-label',text);
+        button.onclick=()=>{
+          grid.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed','false');
+          button.setAttribute('aria-pressed','true');
+          detail.textContent=text;
+        };
+        grid.append(button);
+        if (c===selected) first=button;
+      }
+    }
+    label('');
+    for(let x=lo;x<=hi;x+=15) label(x+'°');
+    first.click();
+    grid.parentElement.scrollLeft=first.offsetLeft-grid.parentElement.clientWidth/2;
+  }
+  tabs.forEach((b,i)=>b.onclick=()=>show(i));
+  show(0);
 }

@@ -36,9 +36,11 @@ import data_store
 import deferrable
 import discovery
 import ensemble
+import ensemble_v3
 import forecast_review as review
 import hardware
 import learning
+import mppt
 import numpy as np
 import optimize
 import options_meta
@@ -1071,6 +1073,26 @@ def fetch_statistics(start: datetime, end: datetime, ids: list[str]) -> dict[str
     return asyncio.run(_ws_statistics(start, end, ids))
 
 
+def shading_map():
+    import shading
+
+    opts = options()
+    ids = [a["mppt"] for a in shading.arrays(opts) if a.get("mppt")]
+    if len(ids) < 2 or len(set(ids)) != len(ids):
+        return {"status": "setup"}
+    if not data_store.exists(DATA / "hourly_audit.jsonl"):
+        return {"status": "empty"}
+    for entity in ids:
+        unit = ha_get(f"/api/states/{entity}", timeout=5)["attributes"].get("unit_of_measurement")
+        if unit not in {"W", "kW"}:
+            return {"status": "unit", "sensor": entity}
+    end = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    start = end - timedelta(days=365)
+    audit = _read_audit()
+    audit = audit.loc[(audit.index >= start) & (audit.index < end)]
+    return shading.analyze(opts, audit, fetch_statistics(start, end, ids), _stat_hour)
+
+
 def _stat_hour(value) -> datetime:
     """Statistics row start: epoch milliseconds (new HA) or ISO text (old)."""
     if isinstance(value, (int, float)):
@@ -1532,8 +1554,7 @@ def _solcast_configured(opts: dict) -> bool:
 
 def solcast_shadow(opts: dict, starts, now: datetime | None = None, fetch=None) -> dict | None:
     """Solcast's P10/P50/P90 per hour start, logged next to our forecast;
-    None unless a key and a rooftop are set. It reaches the plan only as the
-    blend solcast_blend has proven on measured hours."""
+    None unless a key and a rooftop are set. Also an optional input to Ensemble V3."""
     if not _solcast_configured(opts):
         return None
     key = str(opts.get("solcast_api_key") or "").strip()
@@ -1808,7 +1829,7 @@ def update_metrics(audit: pd.DataFrame, tz: ZoneInfo, opts: dict | None = None) 
         entries.append(entry)
         added += 1
     if added:
-        entries = sorted(entries, key=lambda row: row.get("issue_utc", ""))[-60:]
+        entries.sort(key=lambda row: row.get("issue_utc", ""))
         data_store.write_text(METRICS,
             "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries),
         )
@@ -3193,6 +3214,7 @@ def _fallback_load_prediction(audit: pd.DataFrame, starts: pd.DatetimeIndex, tz)
 # Directory of the PV model. v2: inputs aligned to the measured hour
 # (pv_weather_frame); a v1 bundle learned the one-hour lag and is not reused.
 PV_MODEL = "pv_quantiles_v2"
+ECMWF_MODEL = "pv_ecmwf_v1"
 HALF_HOUR = pd.Timedelta(minutes=30)
 
 
@@ -3585,7 +3607,7 @@ def _validate_wiring(opts: dict, changes: dict, lang: str) -> None:
             raise OptionErrors({error.key: str(error)}) from error
         keys = [k for k in changes if _INVERTER_EDIT.match(k)]
         related = ("battery_layout", "entity_battery_soc", "capacity_kwh", "extra_inverters",
-                   "extra_pv_arrays", "panel_name", "panel_inverter", "inverter_topology")
+                   "extra_pv_arrays", "panel_name", "panel_mppt", "panel_inverter", "inverter_topology")
         keys.extend(k for k in related if k in changes)
         if not keys:
             raise
@@ -3595,7 +3617,7 @@ def _validate_wiring(opts: dict, changes: dict, lang: str) -> None:
 def validate_options(changes: dict, lang: str = "ru") -> dict[str, str]:
     """Errors the panel shows next to each field while typing; nothing is saved."""
     filtered, cleared, _, errors = _check_changes(changes, lang)
-    wiring = {"extra_pv_arrays", "panel_name", "panel_inverter", "extra_inverters", "inverter_topology", "battery_layout", "entity_battery_soc"}
+    wiring = {"extra_pv_arrays", "panel_name", "panel_mppt", "panel_inverter", "extra_inverters", "inverter_topology", "battery_layout", "entity_battery_soc"}
     if not errors and (filtered.keys() | set(cleared)) & wiring:
         opts = {**options(), **filtered}
         for key in cleared:
@@ -4173,7 +4195,21 @@ def pv_scope(site, opts, inverter_set, method):
     return hashlib.sha256(json.dumps(config).encode()).hexdigest()[:20]
 
 
-def _compare_weather(site, opts, starts, bundle, auto, log, audit, issue, tz):
+def _ecmwf_curve(directory, inputs, opts, inverter_set):
+    from retrain import geometry_changed
+
+    if inputs is None or not (directory / "bundle.json").exists():
+        return None
+    if bundle_inverter_set(directory) != inverter_set:
+        return None
+    bundle = PvQuantileBundle.load(directory)
+    if geometry_changed(bundle.geometry, opts):
+        return None
+    power = bundle.predict(inputs).pv_p50_kw.where(inputs.poa_forecast_kw.notna())
+    return [round(float(v), 4) if np.isfinite(v) and v >= 0 else None for v in power]
+
+
+def _compare_weather(site, opts, starts, bundle, auto, log, audit, issue, tz, frames):
     """Pass all fresh weather inputs through the same site PV predictor."""
     alternatives = [m for m in weather_models.MODEL_IDS if m != "auto"]
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -4192,6 +4228,8 @@ def _compare_weather(site, opts, starts, bundle, auto, log, audit, issue, tz):
             band = np.asarray(_fallback_pv_forecast(starts, opts, weather))
         else:
             frame = pv_weather_frame(bundle.geometry, weather, starts)
+            if model == "ecmwf":
+                frames[model] = frame
             if frame["poa_forecast_kw"].isna().any():
                 raise ValueError(f"{model}: incomplete radiation")
             prediction = bundle.predict(frame)
@@ -4321,12 +4359,13 @@ def _forecast(
     pv_log = [e for e in log if e.get("pv_scope") == scope]
     changed_site = bool(log and log[-1].get("pv_scope") != scope)
     comparison, candidates = None, {}
+    frames = {}
     if model == "auto":
         comparison = {"status": "unavailable", "weights": {"auto": 1}}
         if weather is not None and not weather_stale:
             try:
                 comparison, candidates, mixed = _compare_weather(
-                    site, opts, starts_plan, pv_bundle, (pv_p10, pv_p50, pv_p90), pv_log, audit, issue, tz
+                    site, opts, starts_plan, pv_bundle, (pv_p10, pv_p50, pv_p90), pv_log, audit, issue, tz, frames
                 )
                 pv_p10, pv_p50, pv_p90 = mixed
             except Exception as exc:
@@ -4512,15 +4551,59 @@ def _forecast(
             mixed, corrected = pv_lab.predict(shadow, scores, recent, ceiling)
             # Keep the original curve even after promotion so rollback is scored fairly.
             shadow.update(baseline_kw=list(pv_p50), shadow_mix=mixed, shadow_nowcast=corrected)
-            decisions = pv_lab.select(pv_log, actual, issue, tz)
             blocked = weather_stale or pv_method != "model" or snow_loss_pct > 0
+            key = mppt.scope(opts, inverter_set)
+            curve = None
+            if key and not blocked:
+                curve = mppt.predict(models_dir, key, 1 + len(opts.get("extra_pv_arrays") or []),
+                                     weather, starts_plan)
+            if curve is not None:
+                # Score exactly the bounded curve that could be used by the planner.
+                curve = np.clip(curve, pv_p10, pv_p90).tolist()
+                candidates.update(mppt_key=key, shadow_mppt=curve)
+                shadow["shadow_mppt"] = curve
+            decisions = pv_lab.select(pv_log, actual, issue, tz, key if curve is not None else None)
             if blocked:
                 for decision in decisions.values():
                     decision["model"] = "base"
             else:
                 candidates["baseline_kw"] = list(pv_p50)
             selected = pv_lab.choose(shadow, decisions, pv_p10, pv_p90)
+            v3 = None
+            if not blocked:
+                if curve is not None:
+                    shadow["mppt_key"] = key
+                weather_dir = models_dir / PV_MODEL / "weather"
+                if (weather_dir / "bundle.json").exists():
+                    try:
+                        alternative = PvQuantileBundle.load(weather_dir).predict(inputs).pv_p50_kw
+                        if np.isfinite(alternative).all():
+                            candidates["weather_kw"] = shadow["weather_kw"] = alternative.round(4).tolist()
+                    except Exception as exc:
+                        print(f"Weather challenger unavailable: {exc}", flush=True)
+                if model == "auto":
+                    shadow["ecmwf_kw"] = None
+                    try:
+                        shadow["ecmwf_kw"] = _ecmwf_curve(
+                            models_dir / ECMWF_MODEL, frames.get("ecmwf"), opts, inverter_set
+                        )
+                    except Exception as exc:
+                        print(f"ECMWF prediction skipped: {exc}", flush=True)
+                try:
+                    selected, paired, v3 = ensemble_v3.apply(
+                        pv_log, shadow, actual, selected, pv_p10, pv_p90, site
+                    )
+                    candidates["v3_reference_kw"] = paired
+                    if model == "auto" and v3:
+                        selected, pure = ensemble_v3.blend_ecmwf(shadow, selected, paired, pv_p10, pv_p90, v3)
+                        candidates.update(v3_kw=pure, ecmwf_kw=shadow["ecmwf_kw"])
+                except Exception as exc:
+                    print(f"Ensemble V3 unavailable: {exc}", flush=True)
             summary = pv_lab.summary(shadow, selected, weather_stale)
+            if v3:
+                summary["v3"] = v3
+            if key:
+                summary["mppt"] = round(sum(curve[:24]), 2) if curve is not None else None
             summary.update(selection=decisions, weather_model="sun_fraction" in getattr(pv_bundle, "features", ()))
             pv_p50 = selected
             if opts.get("tariff_enabled"):

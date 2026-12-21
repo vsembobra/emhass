@@ -33,6 +33,7 @@ import data_store
 import discovery
 import hardware
 import learning
+import mppt
 import numpy as np
 import pandas as pd
 import pipeline
@@ -161,9 +162,7 @@ def _set_aside(final: Path, site: dict | None) -> None:
 def _swap_in(tmp: Path, final: Path) -> None:
     prev = final.with_name(final.name + ".prev")
     if prev.exists():
-        for old in prev.iterdir():
-            old.unlink()
-        prev.rmdir()
+        shutil.rmtree(prev)
     if final.exists():
         final.rename(prev)
     tmp.rename(final)
@@ -593,23 +592,7 @@ def _retrain_pv(audit: pd.DataFrame, site: dict, weather: pd.DataFrame | None = 
         raise
 
 
-def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame | None) -> dict:
-    champion = _try_load(PvQuantileBundle.load, final)
-    other_set = champion is not None and _other_set(final, site)
-    moved = champion is not None and not other_set and geometry_changed(champion.geometry, site)
-    if champion is not None and not moved and not other_set:
-        geometry = champion.geometry  # reuse confirmed site geometry
-        ratio_max = champion.ratio_max
-        min_clearsky = champion.min_clearsky_kw
-    else:
-        # Fresh install, the owner corrected the panels in the settings, or
-        # the model learned another inverter set: build on the settings'
-        # geometry. The old model is not a fair champion: the rebuilt one wins.
-        geometry = configured_geometry(site)
-        ratio_max = 1.2
-        min_clearsky = 0.1
-        champion = None
-    weather = _ensure_weather_history(site, audit.index[0]) if weather is None else weather
+def _pv_frames(geometry, weather, audit, site):
     # Indexed at mid-hour, inputs aligned to the measured hour (see
     # pipeline.pv_weather_frame).
     frame = pipeline.pv_weather_frame(geometry, weather, audit.index, "_previous_day1")
@@ -636,6 +619,43 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
     lower_bound = pd.Series(lower, index=frame.index)
     fit_frame = frame.copy()
     fit_frame["pv_measured_kw"] = np.where(lower, measured.to_numpy(), frame["pv_measured_kw"])
+    return frame, fit_frame, lower_bound
+
+
+def _fit_ecmwf(final, audit, site):
+    """Independent P50 for Auto, trained on ECMWF previous-day forecasts."""
+    weather = _ensure_weather_history(dict(site, open_meteo_model="ecmwf"), audit.index[0])
+    geometry = configured_geometry(site)
+    _, frame, lower = _pv_frames(geometry, weather, audit, site)
+    frame = frame.dropna(subset=["pv_measured_kw", "poa_forecast_kw"])
+    bundle = pv_lab.WeatherBundle.fit(
+        frame, geometry, sample_weight=recency_weights(frame.index), lower_bound=lower.loc[frame.index]
+    )
+    tmp = final.with_name(final.name + ".new")
+    bundle.save(tmp)
+    _write_inverter_set(tmp, site)
+    PvQuantileBundle.load(tmp).predict(frame.tail(24))
+    _swap_in(tmp, final)
+
+
+def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame | None) -> dict:
+    champion = _try_load(PvQuantileBundle.load, final)
+    other_set = champion is not None and _other_set(final, site)
+    moved = champion is not None and not other_set and geometry_changed(champion.geometry, site)
+    if champion is not None and not moved and not other_set:
+        geometry = champion.geometry  # reuse confirmed site geometry
+        ratio_max = champion.ratio_max
+        min_clearsky = champion.min_clearsky_kw
+    else:
+        # Fresh install, the owner corrected the panels in the settings, or
+        # the model learned another inverter set: build on the settings'
+        # geometry. The old model is not a fair champion: the rebuilt one wins.
+        geometry = configured_geometry(site)
+        ratio_max = 1.2
+        min_clearsky = 0.1
+        champion = None
+    weather = _ensure_weather_history(site, audit.index[0]) if weather is None else weather
+    frame, fit_frame, lower_bound = _pv_frames(geometry, weather, audit, site)
     weights = recency_weights(frame.index)
     start = _holdout_start(frame.index, champion.trained_until if champion else None)
     pre, holdout = frame.loc[: start - HOUR], frame.loc[start:]
@@ -658,6 +678,7 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
         and holdout["pv_measured_kw"].notna().sum() >= MIN_HOLDOUT_ROWS // 2
     )
     fit = {"ratio_max": ratio_max, "min_clearsky_kw": min_clearsky}
+    weather_model = None
     if not comparable:
         if champion is not None and not method_changed:
             return {**result, "status": "kept", "reason": "мало свежих данных для сравнения"}
@@ -712,7 +733,12 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
         except ValueError:
             pass
     tmp = final.with_name(final.name + ".new")
+    if (tmp / "weather").exists():
+        shutil.rmtree(tmp / "weather")
     bundle.save(tmp)
+    if weather_model is not None and selected is PvQuantileBundle and final.name == pipeline.PV_MODEL:
+        # Retain the independent weather challenger for the residual ensemble.
+        weather_model.save(tmp / "weather")
     _write_inverter_set(tmp, site)
     smoke = PvQuantileBundle.load(tmp)
     smoke.predict(frame.loc[frame.index[-24:]])
@@ -731,7 +757,7 @@ def _panel_key(site: dict) -> list:
     when set, then the site's coordinates."""
     key = [site.get(k) for k in ("panel_tilt_deg", "panel_azimuth_deg", "panel_kwp")]
     if site.get("extra_pv_arrays"):
-        key.append(site["extra_pv_arrays"])
+        key.append([{k: v for k, v in a.items() if k != "mppt"} for a in site["extra_pv_arrays"]])
     key.extend([site.get("latitude"), site.get("longitude")])
     return key
 
@@ -770,6 +796,8 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
             "latitude": opts["latitude"],
             "longitude": opts["longitude"],
             "panel_kwp": opts.get("panel_kwp", 7.0),
+            "panel_mppt": opts.get("panel_mppt"),
+            "entity_pv_power": opts.get("entity_pv_power"),
             "panel_tilt_deg": opts.get("panel_tilt_deg", 26.0),
             "panel_azimuth_deg": opts.get("panel_azimuth_deg", 195.0),
             "extra_pv_arrays": opts.get("extra_pv_arrays") or [],
@@ -792,6 +820,9 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     upgrade = upgrade or (
         state.get("pv_geometry_tried") != panels and pv_geometry_changed(models_dir, site)
     )
+    mppt_key = mppt.scope(site, site.get("inverter_set"))
+    if mppt_key and _enabled():
+        upgrade = upgrade or state.get("mppt_key") != mppt_key
     # So does a better fitting method: the old model keeps the errors it learned.
     upgrade = upgrade or (
         state.get("pv_method_tried") != TARGET_METHOD and pv_method_changed(models_dir)
@@ -874,6 +905,16 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
             hardware.save(DATA, hardware.identify(audit, opts))
     except Exception as error:  # hardware learning is advisory; never fail the retrain on it
         print(f"hardware identification skipped: {error!r}", flush=True)
+    if (model == "auto" and (only is None or "pv" in only)
+            and (models_dir / pipeline.PV_MODEL / "bundle.json").exists()
+            and result["models"]["pv"].get("status") in ("promoted", "kept")):
+        try:
+            _fit_ecmwf(models_dir / pipeline.ECMWF_MODEL, audit, site)
+        except Exception as exc:
+            print(f"ECMWF retrain skipped: {exc}", flush=True)
+    if mppt_key and weather is not None and (only is None or "pv" in only):
+        mppt.schedule(models_dir, mppt_key, site, audit, weather)
+        state["mppt_key"] = mppt_key
     # Stamp only once a model is live: until then every run retries, so a
     # site whose history is still too short trains the day it is not.
     if any((models_dir / name / "bundle.json").exists() for name in ("load_quantiles_v1", pipeline.PV_MODEL)):

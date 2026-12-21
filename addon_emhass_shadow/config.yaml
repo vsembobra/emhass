@@ -9,7 +9,7 @@ description: >-
   хуже, определяет ёмкость батареи и ориентацию панелей. По умолчанию
   только советует; с «Применять план к инвертору» пишет цели в инвертор.
 
-version: "0.45.0"
+version: "0.46.0"
 slug: emhass_shadow
 init: false
 arch:
@@ -85,12 +85,14 @@ schema:
       tilt_deg: float(0,90)
       azimuth_deg: float(0,360)
       inverter: str?
+      mppt: str?
   latitude: float(-90,90)?
   longitude: float(-180,180)?
   time_zone: str?
   capacity_kwh: float(1,200)?
   panel_tilt_deg: float(0,90)?
   panel_azimuth_deg: float(0,360)?
+  panel_mppt: str?
   panel_name: str?
   panel_inverter: str?
   max_soc_pct: float(50,100)?
@@ -165,6 +167,9 @@ translations:
       panel_tilt_deg:
         name: Наклон панелей, градусы
         description: 0 = лежат горизонтально, 90 = вертикально. Например 26.
+      panel_mppt:
+        name: Мощность MPPT основного массива
+        description: Датчик мощности sensor.* для карты затенения.
       panel_name:
         name: Название основного массива
         description: Имя массива на схеме и в отчётах.
@@ -368,6 +373,9 @@ translations:
       panel_tilt_deg:
         name: Panel tilt, degrees
         description: 0 = flat, 90 = vertical. E.g. 26.
+      panel_mppt:
+        name: Main array MPPT power
+        description: Power sensor (sensor.*) for the shading map.
       panel_name:
         name: Main array name
         description: Array name in the diagram and reports.

@@ -46,12 +46,13 @@ The live forecast and the historical forecasts used for training use the same
 weather model. No other weather services or API keys are needed for this setting.
 
 With `auto`, each run also computes the solar forecast from ECMWF, ICON and GFS
-and logs all four. The plan uses Open-Meteo's own selection until a blend proves
+and logs all four. The base forecast uses Open-Meteo's own selection until a blend proves
 itself on measured hours: at least 7 days and 24 daylight hours of the last 14
 days, weights fitted on the earlier half, and at least 2 % less error on the
 later half, better on most of its days. If any of the sources is missing or
-stale, the run uses Open-Meteo's own selection. The History tab shows each
-source's error and weight.
+stale, the base forecast uses Open-Meteo's own selection. The History tab shows each
+source's error and weight for this step. Ensemble V3 + ECMWF then refines P50
+when enough history is available.
 
 **Solcast (optional).** With a Solcast API key (`solcast_api_key`, the
 free Hobbyist plan is enough) and one or more rooftop site IDs
@@ -59,8 +60,8 @@ free Hobbyist plan is enough) and one or more rooftop site IDs
 location, power and orientation), each run also logs Solcast's P10/P50/P90 next
 to our own forecast. It is drawn as the dashed "Solar — Solcast" line on the day
 chart and as the "Solcast" column in History (the day as forecast the evening
-before), so the two can be compared against the measured PV. It reaches the plan only
-as a proven blend: once a week of clean measured hours carries both forecasts,
+before), so the two can be compared against the measured PV. Solcast can contribute
+to Ensemble V3 and to the base forecast. For the latter, once a week of clean measured hours carries both forecasts,
 a weight is chosen on the older half of those days and checked on the newer
 half, and `(1 - w) × ours + w × Solcast` replaces our band only if it lowers
 the P10/P50/P90 error there by at least 2 %, steadily from day to day (days in
@@ -344,8 +345,11 @@ training code read compressed files directly. To roll back to an older add-on ve
 does not yet support gzip, decompress these files first. Their contents
 still use the same JSON/JSONL format.
 
-Issued forecasts are retained for 21 days, metrics for 60 daily records,
-and the operational weather archive for 7 days. The latest weather snapshot
+The working forecast log covers 45 days. Older issues move to compressed
+UTC day files in `/data/forecast_archive/` before the working log is replaced.
+Issued forecasts and daily metrics have no age limit. Charts, history and
+diagnostic exports include archived forecasts. Disk usage and export size grow
+over time. The operational weather archive covers 7 days. The latest weather snapshot
 is always retained. Daily reports are compressed without deleting history.
 Restarting does not restore an outdated seed over an existing
 compressed file. At startup, old exported copies and seed data are checked against
@@ -865,6 +869,20 @@ array ("Поле 1", from the panel settings). The clear-sky production is summe
 an east plus west site gets a two-humped curve. Estimating the orientation from
 data is turned off while the site has several arrays or inverters.
 
+**MPPT power (optional).** Keep the station or inverter total in `entity_pv_power`.
+Assign one distinct power sensor with hourly Home Assistant statistics (W or kW)
+to each array. Use `panel_mppt` on the main array and `mppt` in each additional
+array. Two or more sensors enable a shading map in Forecast. A recurring
+difference can also reflect a fault or dirt. The map never subtracts power
+from the forecast.
+
+With all arrays linked, retraining fits a separate model per array in the
+background. The summed P50 competes within the station P10–P90 range on
+the 1–4 and 5–24 hour horizons separately. Each comparison uses up to 14 days
+of prior forecasts, at least 24 matched hours across seven days, a reduction
+in mean absolute error of more than 5% versus baseline and wins on a majority
+of days. If the set is unavailable, the other forecasts remain eligible.
+
 The report carries `data.topology`, `data.inverters` (availability, notes and the
 latest readings per inverter) and `data.pv_arrays`. The dashboard shows both
 lists in the settings and a status per inverter.
@@ -951,3 +969,26 @@ Select **Solar Reserve** in the Home Assistant sidebar.
 - Forecast accuracy improves with history: actual-based correction in
   the first days, full models after a few weeks, and seasonality after a
   year.
+
+### Ensemble V3 + ECMWF
+
+With fresh weather and a trained station model, the planner uses a ridge
+correction of solar P50 for leads of 1–4 and 5–24 hours. Each band needs 100
+clean daylight observations across 21 UTC days within the working log.
+The model uses irradiance, clouds, solar position and available forecasts
+from MPPT, the weather challenger and Solcast. No Solcast account is needed.
+Missing feeds are omitted per hour. The previous selector covers cold starts
+and unavailable inputs. The current hour and longer leads retain their existing
+forecasts. The correction stays within P10–P90. Snow and stale weather bypass V3.
+
+In Auto mode, the next scheduled or manual PV retraining also trains a separate
+solar model on historical ECMWF forecasts. It reuses the ECMWF weather feed
+already fetched for the source comparison. Where both forecasts are available,
+the planner blends V3 and ECMWF equally at first. After 30 matched daylight hours
+across at least 7 UTC days in a band, each forecast gets a weight proportional
+to `1 / (MAE in kW + 0.05)²` over the last 45 days. The result stays within
+P10–P90. Missing ECMWF hours retain V3. Manual weather choices skip this blend.
+
+The Forecast tab compares V3 and the issued blend by mean absolute error
+in watts. Each band counts only completed daylight hours with both forecasts
+and a usable measurement, using the latest matching issue for each hour.

@@ -96,7 +96,12 @@ def replay(path):
             raise ValueError("Previous-day weather belongs to another location")
         audit = p.clear_false_curtailment(table("hourly_audit"))
         weather = table("weather_previous_day1")
-        log = read("forecast_log.jsonl.gz")
+        by_issue = {}
+        for name in sorted(z.namelist()):
+            if name.startswith("data/forecast_archive/") and name.endswith(".jsonl.gz"):
+                by_issue.update({r["issue_utc"]: r for r in read(name[5:])})
+        by_issue.update({r["issue_utc"]: r for r in read("forecast_log.jsonl.gz")})
+        log = [by_issue[k] for k in sorted(by_issue)]
         site = [opts["latitude"], opts["longitude"], True, arrays]
         # Older versions omitted weather_site when a provider timed out.
         # Require the current model version and matching site report for that date.

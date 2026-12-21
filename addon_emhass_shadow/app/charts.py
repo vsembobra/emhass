@@ -318,9 +318,10 @@ def day_charts(
     now = now or datetime.now(UTC)
     current = pd.Timestamp(now).floor("h")
     try:
-        entries = learning.read_forecast_log(pipeline.DATA / "forecast_log.jsonl")
+        history = learning.ForecastHistory(pipeline.DATA)
+        earliest = history.earliest()
     except OSError:
-        entries = []
+        history, earliest = None, []
     try:
         audit = pipeline._read_audit()
     except (OSError, ValueError):
@@ -333,9 +334,13 @@ def day_charts(
         else pd.Series(dtype=bool)
     )
     today = pd.Timestamp(now).tz_convert(tz).normalize()
-    min_day = _min_day(entries, today, tz)
+    min_day = _min_day(earliest, today, tz)
     day = max(min_day, min(MAX_DAY, int(day)))
     start = today + pd.DateOffset(days=day)
+    try:
+        entries = history.for_day(start) if history else []
+    except OSError:
+        entries = history.recent
     past_day = day < 0
     try:
         archived = data_store.json_paths(pipeline.DATA / "shadow_reports")

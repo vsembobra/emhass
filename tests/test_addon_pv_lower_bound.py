@@ -188,3 +188,24 @@ def test_a_model_of_the_previous_method_still_anchors_its_band_to_p50():
     current = bundle.predict(frame)
     bundle.target_method = "lower-bound-p10-p50-v1"
     pd.testing.assert_frame_equal(bundle.predict(frame), current)
+
+
+def test_auto_ecmwf_bundle_trains_separately_and_checks_site(tmp_path, monkeypatch):
+    audit, weather = _site_history()
+    site = dict(SITE, inverter_set="first", open_meteo_model="auto")
+
+    def history(opts, start):
+        assert opts["open_meteo_model"] == "ecmwf"
+        return weather
+
+    monkeypatch.setattr(retrain, "_ensure_weather_history", history)
+    p = retrain.pipeline
+    folder = tmp_path / p.ECMWF_MODEL
+    retrain._fit_ecmwf(folder, audit, site)
+    inputs = p.pv_weather_frame(p.site_pv_geometry(site), weather, audit.index[:24], "_previous_day1")
+    inputs.iloc[10, inputs.columns.get_loc("poa_forecast_kw")] = np.nan
+    values = p._ecmwf_curve(folder, inputs, site, "first")
+    assert values[10] is None and max(v for v in values if v is not None) > 0
+    assert p._ecmwf_curve(folder, inputs, site, "second") is None
+    assert p._ecmwf_curve(folder, inputs, dict(site, panel_kwp=2), "first") is None
+    assert p._ecmwf_curve(folder, None, site, "first") is None

@@ -152,6 +152,12 @@ def extra_inverters(value, lang: str = "ru") -> list[dict]:
     return result
 
 
+def mppt_sensor(value, lang):
+    if not isinstance(value, str) or (value.strip() and not re.fullmatch(r"sensor\.[a-z0-9_]+", value.strip())):
+        raise ValueError("Expected sensor.* for MPPT" if lang == "en" else "Для MPPT нужен датчик sensor.*")
+    return value.strip()
+
+
 def extra_pv_arrays(value, lang: str = "ru") -> list[dict]:
     label = "Extra PV arrays" if lang == "en" else "Дополнительные поля панелей"
     if not isinstance(value, list):
@@ -161,11 +167,14 @@ def extra_pv_arrays(value, lang: str = "ru") -> list[dict]:
         error = f"{label}, {index}: "
         if (
             not isinstance(row, dict)
-            or set(row) - {"inverter"} != {"name", "kwp", "tilt_deg", "azimuth_deg"}
+            or set(row) - {"inverter", "mppt"} != {"name", "kwp", "tilt_deg", "azimuth_deg"}
             or not isinstance(row.get("inverter", ""), str)
         ):
             raise ValueError(error + ("invalid fields" if lang == "en" else "некорректные поля"))
         item = {"name": _name(row, error, lang)}
+        sensor = mppt_sensor(row.get("mppt", ""), lang)
+        if sensor:
+            item["mppt"] = sensor
         # The inverter the array is wired to (its name); none: the main one.
         if row.get("inverter", "").strip():
             item["inverter"] = row["inverter"].strip()
@@ -228,6 +237,11 @@ def check_topology(opts: dict, lang: str = "ru") -> None:
     topology = opts.get("inverter_topology", "single")
     extras = opts.get("extra_inverters") or []
     arrays = opts.get("extra_pv_arrays") or []
+    sensors = [opts.get("panel_mppt"), *(a.get("mppt") for a in arrays)]
+    sensors = [s for s in sensors if s]
+    if len(sensors) != len(set(sensors)):
+        raise WiringError("extra_pv_arrays", "Для каждого массива нужен отдельный MPPT" if ru
+                          else "Each array needs a different MPPT sensor")
     if topology == "single" and extras:
         raise ValueError(
             "Схема «Один инвертор» не допускает дополнительных инверторов: выберите другую схему или удалите их"

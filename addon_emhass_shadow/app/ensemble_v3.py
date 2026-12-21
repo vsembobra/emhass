@@ -1,0 +1,191 @@
+"""Residual PV ensemble shared by live planning and offline replay."""
+
+from itertools import combinations
+from math import isfinite
+
+import numpy as np
+import pandas as pd
+import pvlib
+
+DAY = pd.Timedelta(days=1)
+NEAR = pd.Timedelta(hours=4)
+CORE = ["P50", "physical", "cloud", "azimuth", "elevation"]
+OPTIONAL = ("mppt", "weather", "solcast")
+
+
+def meta_features(d, inputs):
+    # Predict the residual of P50 from disagreement, solar position and cloud.
+    x = d[inputs].to_numpy()
+    cloud = d.cloud.to_numpy()[:, None] / 100
+    sun = np.sin(np.deg2rad(d.elevation.to_numpy()))[:, None]
+    east = np.sin(np.deg2rad(d.azimuth.to_numpy()))[:, None]
+    gaps = x[:, 1:] - x[:, :1]
+    return np.column_stack(
+        [
+            gaps,
+            gaps * cloud,
+            gaps * east,
+            gaps * sun,
+            x[:, :1] * cloud,
+            x[:, :1] * east,
+            x[:, :1] * sun,
+        ]
+    )
+
+
+def ready(frame):
+    return len(frame) >= 100 and frame.index.normalize().nunique() >= 21
+
+
+def predict(past, day, inputs, issue):
+    features = meta_features(past, inputs)
+    age = np.asarray((issue - past.index) / DAY)
+    rhs = features.T * np.exp2(-age / 60)
+    coef = np.linalg.solve(
+        rhs @ features + 20 * np.eye(features.shape[1]), rhs @ (past.target - past.P50).to_numpy()
+    )
+    return day.P50.to_numpy() + meta_features(day, inputs) @ coef
+
+
+def _value(curve, i):
+    if curve and i < len(curve):
+        v = curve[i]
+        if isinstance(v, (int, float)) and isfinite(v) and v >= 0:
+            return v
+    return np.nan
+
+
+def _row(entry, i, key):
+    return {
+        "P50": _value(entry["pv"]["p50"], i),
+        "physical": _value(entry.get("physical_kw"), i),
+        "cloud": _value(entry.get("cloud_pct"), i),
+        "mppt": _value(entry.get("shadow_mppt"), i)
+        if key and key == entry.get("mppt_key")
+        else np.nan,
+        "weather": _value(entry.get("weather_kw"), i),
+        "solcast": _value((entry.get("solcast") or {}).get("p50"), i),
+    }
+
+
+def _groups(entry):
+    issue = pd.Timestamp(entry["issue_utc"])
+    for i, stamp in enumerate(entry["starts_utc"]):
+        t = pd.Timestamp(stamp)
+        lead = t - issue
+        if lead > DAY:
+            break
+        if lead > pd.Timedelta(0):
+            yield "near" if lead <= NEAR else "ahead", t, i
+
+
+def apply(log, entry, actual, reference, lower, upper, site):
+    """Use the latest advance issue per hour and lead band, never a revised actual."""
+    cutoff = pd.Timestamp(entry["issue_utc"]).floor("h")
+    key = entry.get("mppt_key")
+    targets = actual.loc[actual.index < cutoff].dropna().to_dict()
+    history = {"near": {}, "ahead": {}}
+    future = {"near": {}, "ahead": {}}
+    errors = {"near": {}, "ahead": {}}
+    for row in sorted(log, key=lambda e: e["issue_utc"]):
+        if not row.get("baseline_kw"):
+            continue  # stale weather, fallback, snow or pre-candidate logs
+        for group, t, i in _groups(row):
+            if t in targets:
+                history[group][t] = dict(
+                    _row(row, i, key),
+                    target=targets[t],
+                    previous=_value(row.get("v3_reference_kw"), i),
+                    used=_value(row.get("v3_kw", row.get("pv_p50_used")), i),
+                )
+                if row.get("ecmwf_kw") and cutoff - t <= 45 * DAY:
+                    forecasts = [
+                        _value(row.get(k), i) for k in ("v3_kw", "ecmwf_kw", "pv_p50_used")
+                    ]
+                    if all(map(isfinite, forecasts)):
+                        errors[group][t] = [abs(v - targets[t]) for v in forecasts]
+    for group, t, i in _groups(entry):
+        future[group][t] = dict(_row(entry, i, key), slot=i)
+    hours = pd.DatetimeIndex(sorted(set().union(*history.values(), *future.values())))
+    values = list(reference)
+    paired = [None] * len(values)
+    report = {}
+    if hours.empty:
+        return values, paired, report
+    position = pvlib.location.Location(site["latitude"], site["longitude"]).get_solarposition(
+        hours + pd.Timedelta(minutes=30)
+    )
+    sun = pd.DataFrame(
+        {"elevation": position.apparent_elevation.values, "azimuth": position.azimuth.values},
+        index=hours,
+    )
+    for group, rows in history.items():
+        past = pd.DataFrame.from_dict(rows, orient="index").reindex(
+            columns=[*CORE[:3], *OPTIONAL, "target", "previous", "used"]
+        )
+        if rows:
+            past = past.join(sun).dropna(subset=CORE)
+        matched = past.dropna(subset=["previous", "used"])
+        info = report[group] = {
+            "hours": len(past),
+            "days": past.index.normalize().nunique() if len(past) else 0,
+            "compared": len(matched),
+            "active": 0,
+            "inputs": [],
+        }
+        if "ecmwf_kw" in entry:
+            info["hybrid"] = _comparison(errors[group])
+        if len(matched):
+            for name in ("previous", "used"):
+                info[name] = round(1000 * (matched[name] - matched.target).abs().mean())
+        if not ready(past) or not future[group]:
+            continue
+        remaining = (
+            pd.DataFrame.from_dict(future[group], orient="index").join(sun).dropna(subset=CORE)
+        )
+        # Prefer the richest supported subset. A partial feed only affects its own hours.
+        for count in range(len(OPTIONAL), -1, -1):
+            for subset in combinations(OPTIONAL, count):
+                if remaining.empty:
+                    break
+                inputs = ["P50", *subset, "physical"]
+                day = remaining.dropna(subset=inputs)
+                train = past.dropna(subset=inputs)
+                if day.empty or not ready(train):
+                    continue
+                prediction = predict(train, day, inputs, cutoff)
+                for i, kw in zip(day.slot, prediction, strict=True):
+                    if isfinite(kw):
+                        values[i] = float(np.clip(kw, lower[i], upper[i]))
+                        paired[i] = reference[i]
+                        info["active"] += 1
+                info["inputs"] = sorted(set(info["inputs"]).union(subset))
+                remaining = remaining.drop(day.index)
+    return values, paired, report
+
+
+def _comparison(samples):
+    """Laboratory inverse-square MAE weights, with equal shares during warm-up."""
+    info = {"active": 0, "compared": len(samples), "weight": 0.5}
+    if samples:
+        base, source, used = np.mean(list(samples.values()), axis=0)
+        info.update(v3=round(base * 1000), used=round(used * 1000))
+        if len(samples) >= 30 and len({t.date() for t in samples}) >= 7:
+            info["weight"] = float((base + 0.05) ** 2 / ((base + 0.05) ** 2 + (source + 0.05) ** 2))
+    return info
+
+
+def blend_ecmwf(entry, v3, paired, lower, upper, report):
+    """Keep the unblended forecast for like-for-like scoring on closed hours."""
+    result = list(v3)
+    pure = [None] * len(v3)
+    for group, _, i in _groups(entry):
+        if paired[i] is None:
+            continue
+        pure[i] = v3[i]
+        value = _value(entry["ecmwf_kw"], i)
+        if isfinite(value):
+            info = report[group]["hybrid"]
+            result[i] = float(np.clip(v3[i] + info["weight"] * (value - v3[i]), lower[i], upper[i]))
+            info["active"] += 1
+    return result, pure

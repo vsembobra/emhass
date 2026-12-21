@@ -66,6 +66,11 @@ def test_log_append_dedupes_and_trims(tmp_path):
     learning.append_forecast_log(path, entry, now=NOW)
     entries = learning.read_forecast_log(path)
     assert [e["issue_utc"] for e in entries] == [entry["issue_utc"]]
+    archived = tmp_path / "forecast_archive" / (old["issue_utc"][:10] + ".jsonl")
+    assert learning.read_forecast_log(archived) == [old]
+    learning.append_forecast_log(path, old, now=NOW)
+    learning.append_forecast_log(path, entry, now=NOW)
+    assert learning.read_forecast_log(archived) == [old]
 
 
 def test_torn_line_is_skipped(tmp_path):

@@ -581,6 +581,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._stream_power(sensors)
             else:
                 self._json(200, sensors.snapshot())
+        elif path.endswith("/api/shading"):
+            try:
+                result = pipeline.shading_map()
+            except Exception:
+                traceback.print_exc()
+                result = {"status": "error"}
+            self._json(200, result)
         elif path.endswith("/api/day_charts") or path == "/api/day_charts":
             query = parse_qs(urlsplit(self.path).query)
             try:

@@ -89,10 +89,9 @@ def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[
         potential = _potential_pv(bundle, curtailed.index)
 
     try:
-        entries = learning.read_forecast_log(DATA / "forecast_log.jsonl")
+        history = learning.ForecastHistory(DATA)
     except OSError:
-        entries = []
-    issues = [pd.Timestamp(e["issue_utc"]) for e in entries]
+        history = None
 
     rows = []
     for day, chunk in audit.groupby(audit.index.tz_convert(tz).normalize()):
@@ -107,6 +106,11 @@ def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[
         pv_hours = valid_load & np.isfinite(pv) & (pv >= 0)
         autonomous = (load[grid_hours] - grid[grid_hours].clip(lower=0)).clip(lower=0)
         partial = len(chunk) != len(charts.day_hours(day)) or not (grid_hours & pv_hours).all()
+        try:
+            entries = history.for_day(day) if history else []
+        except OSError:
+            entries = []
+        issues = [pd.Timestamp(e["issue_utc"]) for e in entries]
         plan = charts.day_forecast(entries, day, pv[~pv.index.duplicated(keep="last")])
         cur_hours = chunk.index[chunk["pv_filter"] == "possible_curtailment"]
         lost = None

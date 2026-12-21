@@ -99,7 +99,7 @@ def dispatch(battery, soc, target, enabled, hours, surplus):
     return Dispatch(target)
 
 
-def run(data, initial=None, ignore_outages=False, scenarios=SCENARIOS):
+def run(data, initial=None, ignore_outages=False, scenarios=SCENARIOS, chooser=None):
     opts, zones = data["options"], data["zones"]
     if not opts["tariff_enabled"] or any(z["from"][3:5] != "00" for z in zones):
         raise ValueError("Requires two-rate tariff and hourly TOU boundaries")
@@ -164,11 +164,15 @@ def run(data, initial=None, ignore_outages=False, scenarios=SCENARIOS):
                 reserve = [min(high, low + k / opts["capacity_kwh"]) for k in fc["reserve_kwh_by_hour"]]
                 variant = policy.night_scenario(dict(opts, priority_mode=name), soc, reserve,
                                                 fc["outage"], fc["agreement"])["pv"]
-            settings, floors = targets(opts, zones, times, fc, soc, variant, bias)
+            if chooser is not None and name in ("adaptive", "guarded"):
+                variant, settings, floors = chooser(name, times, fc, soc, battery, prices)
+            else:
+                settings, floors = targets(opts, zones, times, fc, soc, variant, bias)
             result = {
                 "cost": 0.0,
                 "peak": 0.0,
                 "cheap": 0.0,
+                "night_charge": 0.0,
                 "spill": 0.0,
                 "unmet": 0.0,
                 "below": 0.0,
@@ -196,6 +200,11 @@ def run(data, initial=None, ignore_outages=False, scenarios=SCENARIOS):
                     result["cost"] += replay.net_cost
                     bucket = "cheap" if prices[i] == opts["tariff_cheap_price"] else "peak"
                     result[bucket] += replay.imported_kwh
+                    if bucket == "cheap":
+                        # Imported energy above direct demand is AC input to the battery.
+                        result["night_charge"] += max(
+                            0.0, replay.imported_kwh - max(0.0, load - solar) * hours
+                        )
                     result["spill"] += replay.curtailed_kwh
                     result["unmet"] += replay.unserved_critical_kwh
                     result["outage"] += replay.outage_hours

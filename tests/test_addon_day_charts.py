@@ -511,3 +511,20 @@ def test_outage_detail_unavailable_keeps_audit_without_inventing_times(site_tari
     assert charts._outage_seconds(pd.date_range(NOW, periods=2, freq="h") - pd.Timedelta(hours=2), NOW, "grid") == {}
     hour = charts.day_charts(site_tariff, now=NOW, live=False)["days"][0]["hours"][3]
     assert hour["outage"] and hour["outage_seconds"] is None
+
+
+def test_archived_forecast_available_in_chart_and_export(site, tmp_path):
+    import io
+    import zipfile
+
+    import diagnostics
+
+    later = NOW + timedelta(days=140)
+    learning.append_forecast_log(
+        tmp_path / "forecast_log.jsonl", _entry(later.replace(minute=0), 3.0), now=later
+    )
+    data = charts.day_charts(None, now=later, live=False, day=-140)
+    assert data["min_day"] == -140
+    assert data["days"][0]["forecast_kwh"] == 48.0
+    with zipfile.ZipFile(io.BytesIO(diagnostics.archive(tmp_path, None, later))) as z:
+        assert "data/forecast_archive/2026-11-20.jsonl.gz" in z.namelist()

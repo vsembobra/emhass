@@ -35,7 +35,7 @@ import data_store
 import numpy as np
 import pandas as pd
 
-LOG_RETENTION_DAYS = 21  # calibration and the replay tuner read 14 days
+LOG_RETENTION_DAYS = 45  # V3 requires 21 usable days even with gaps
 CALIBRATION_WINDOW_DAYS = 14
 DRIFT_WINDOW_DAYS = 7
 MIN_PAIRS = 48  # below this the load calibration is the identity
@@ -55,13 +55,32 @@ TARGETS = ("load", "pv")
 
 
 def append_forecast_log(path: Path, entry: dict, now: datetime | None = None) -> None:
-    """Append one issued forecast; drop entries older than the retention."""
+    """Archive expired UTC days before atomically replacing the working log."""
     now = now or datetime.now(UTC)
     entries = read_forecast_log(path)
     cutoff = now - timedelta(days=LOG_RETENTION_DAYS)
-    entries = [e for e in entries if datetime.fromisoformat(e["issue_utc"]) >= cutoff]
+    expired = {}
+    fresh = []
+    for row in entries:
+        stamp = datetime.fromisoformat(row["issue_utc"])
+        if stamp < cutoff:
+            day = stamp.astimezone(UTC).date().isoformat()
+            expired.setdefault(day, []).append(row)
+        else:
+            fresh.append(row)
+    for day, rows in expired.items():
+        dest = path.parent / "forecast_archive" / f"{day}.jsonl"
+        # Idempotent if the process stops between the two atomic writes.
+        by_issue = {r["issue_utc"]: r for r in read_forecast_log(dest)}
+        by_issue.update({r["issue_utc"]: r for r in rows})
+        _write_log(dest, by_issue.values())
+    entries = fresh
     entries = [e for e in entries if e["issue_utc"] != entry["issue_utc"]]
     entries.append(entry)
+    _write_log(path, entries)
+
+
+def _write_log(path, entries):
     data_store.write_text(path, "".join(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n" for e in entries))
 
 
@@ -77,6 +96,35 @@ def read_forecast_log(path: Path) -> list[dict]:
         except json.JSONDecodeError:
             continue  # a torn last line must not break the whole log
     return entries
+
+
+class ForecastHistory:
+    """Bounded working set for charts and sequential history requests."""
+
+    def __init__(self, root: Path):
+        self.archive = root / "forecast_archive"
+        self.recent = read_forecast_log(root / "forecast_log.jsonl")
+        self.paths = {p.name[:10]: p.with_suffix("") for p in self.archive.glob("????-??-??.jsonl.gz")}
+        self.cache = {}
+
+    def earliest(self):
+        if self.paths:
+            rows = read_forecast_log(self.paths[min(self.paths)])
+            if rows:
+                return rows[:1]
+        return self.recent[:1]
+
+    def for_day(self, day):
+        start = day.tz_convert("UTC") - pd.Timedelta(hours=48)
+        end = (day + pd.DateOffset(days=1)).tz_convert("UTC")
+        dates = {d.date().isoformat() for d in pd.date_range(start.normalize(), end.normalize(), freq="D")}
+        self.cache = {k: v for k, v in self.cache.items() if k in dates}
+        for date in dates & self.paths.keys():
+            if date not in self.cache:
+                self.cache[date] = read_forecast_log(self.paths[date])
+        by_issue = {e["issue_utc"]: e for rows in self.cache.values() for e in rows}
+        by_issue.update({e["issue_utc"]: e for e in self.recent if e["issue_utc"][:10] in dates})
+        return [by_issue[k] for k in sorted(by_issue)]
 
 
 def bundle_version(directory: Path) -> str | None:
