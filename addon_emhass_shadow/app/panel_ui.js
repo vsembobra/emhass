@@ -963,9 +963,24 @@ function restoreEdits(edits, selector) {
     else el.value = edit.value;
   }
 }
+function focusSettingError() {
+  const invalid = document.querySelector('#pv-editor :invalid,.invalid');
+  if (!invalid) return;
+  document.getElementById('settings-search').value = '';
+  filterSettings();
+  for (let parent=invalid.parentElement; parent; parent=parent.parentElement) {
+    if (parent.tagName==='DETAILS') parent.open = true;
+  }
+  invalid.focus();
+  invalid.scrollIntoView({block:'center'});
+}
 function updateSavebar() {
   document.getElementById('savebar').hidden = !document.querySelector('.optinput.changed,.entinput.changed');
-  if (!savingSettings) document.getElementById('save-settings').disabled = !!document.querySelector('.invalid,#pv-editor :invalid');
+  const invalid = document.querySelector('.invalid,#pv-editor :invalid');
+  const button = document.getElementById('settings-error');
+  button.hidden = !invalid;
+  button.textContent = copyFor('Показать ошибку ↑','Show error ↑');
+  if (!savingSettings) document.getElementById('save-settings').disabled = !!invalid;
 }
 function filterSettings() {
   const query = document.getElementById('settings-search').value.trim().toLocaleLowerCase();
@@ -975,7 +990,12 @@ function filterSettings() {
     const matches = !query || row.dataset.search.includes(query);
     row.hidden = !row.querySelector('.changed') && !(matches && (query || advanced || basicSettings.has(key)));
   });
-  document.querySelectorAll('.optgroup').forEach(group=>{group.hidden = ![...group.querySelectorAll('.optrow')].some(row=>!row.hidden);});
+  document.querySelectorAll('.optgroup').forEach(group=>{
+    const count = group.querySelectorAll('.optrow:not([hidden])').length;
+    group.hidden = !count;
+    group.querySelector('summary small').textContent = count;
+    if (query && count) group.open = true;
+  });
   document.querySelectorAll('#ents tr:not(.entitygroup)').forEach(row=>{
     row.hidden = !row.querySelector('.changed') && !!query && !row.dataset.search.includes(query);
   });
@@ -1022,7 +1042,10 @@ function showFieldErrors(errors) {
       el.parentElement.appendChild(note); el.setAttribute('aria-describedby',note.id);
     }
     if (note) { note.textContent = message; note.hidden = !message; }
-    if (message) el.closest('details.card')?.setAttribute('open','');
+    if (message) {
+      el.closest('details.card')?.setAttribute('open','');
+      el.closest('.optgroup')?.setAttribute('open','');
+    }
   });
   updateSavebar();
 }

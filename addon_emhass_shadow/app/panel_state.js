@@ -335,7 +335,21 @@
       : port === 'grid' ? (power > 0 ? 'import' : 'export') : (power > 0 ? 'discharge' : 'charge');
     return {kw:Math.abs(power), direction, reverse:power < 0 || (port === 'home' && power > 0)};
   }
-  const api = {powerPort, journalSummary, summary, plan, chartForecast, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily};
+  // Preview the draft against the last sensor check, using the same weighting as site_soc.
+  function bankSummary(banks) {
+    let capacity = 0, stored = 0;
+    const seen = new Set();
+    for (const {kwh, sensor, soc} of banks) {
+      if (!Number.isFinite(kwh) || kwh < 1 || kwh > 200) return {capacity:null, soc:null};
+      capacity += kwh;
+      if (!sensor || seen.has(sensor) || !Number.isFinite(soc) || soc < 0 || soc > 100) stored = NaN;
+      else stored += kwh * soc;
+      seen.add(sensor);
+    }
+    return {capacity, soc:capacity && Number.isFinite(stored) ? stored / capacity : null};
+  }
+
+  const api = {bankSummary, powerPort, journalSummary, summary, plan, chartForecast, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

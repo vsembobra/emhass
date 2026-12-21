@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {chartForecast, summary, plan, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily} = require('../addon_emhass_shadow/app/panel_state.js');
+const {bankSummary, chartForecast, summary, plan, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily} = require('../addon_emhass_shadow/app/panel_state.js');
 const now = Date.parse('2026-11-25T12:00:00Z');
 const report = () => ({
   issue_utc: '2026-11-25T11:30:00Z', apply_mode: true, battery_now_pct: 60,
@@ -413,4 +413,15 @@ test('outage totals count only seconds without power', () => {
   const hours = [[[0,19]], [[3052,3174]], [[918,3600]]].map(outage_seconds =>
     ({past:true, observed:true, outage:true, outage_seconds}));
   assert.equal(todayGridDown({hours}), 0.78);
+});
+
+test('settings weight separate batteries and never preview a partial charge', () => {
+  const first = {kwh:10, sensor:'sensor.main', soc:60};
+  const extra = {kwh:30, sensor:'sensor.extra', soc:20};
+  assert.deepEqual(bankSummary([first]), {capacity:10, soc:60});
+  assert.deepEqual(bankSummary([first,extra]), {capacity:40, soc:30});
+  assert.deepEqual(bankSummary([first,{...extra,soc:null}]), {capacity:40, soc:null});
+  assert.equal(bankSummary([first,first]).soc, null);
+  assert.equal(bankSummary([first,{...extra,soc:101}]).soc, null);
+  assert.equal(bankSummary([first,{...extra,kwh:0}]).capacity, null);
 });

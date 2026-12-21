@@ -583,6 +583,48 @@
     #why-reasons article + article { border-top:1px solid var(--border); }
     #why-reasons h3 { font-size:15px; }
   }
+  .settings-jump { display:flex; gap:6px; margin:0 0 16px; flex-wrap:wrap; }
+  .settings-jump button { background:transparent; color:#bfcede; padding:9px 12px; border:1px solid #394353; font-size:14px; min-height:42px; }
+  .settings-jump button:hover,.settings-jump button:focus-visible { background:#233b49; color:#91e9ff; }
+  #view-settings :is(.card, .pv-inverter, .optgroup, .pv-row) { scroll-margin-top:14px; }
+  #pv-editor { margin-bottom:14px; }
+  #pv-editor>.pv-head h3 { font-size:19px; letter-spacing:-.3px; }
+  .station { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1px; border-radius:14px; background:#2c3845; overflow:hidden; margin:14px 0; }
+  .station button { display:flex; gap:14px; align-items:center; border-radius:0; text-align:left; color:var(--tone); background:linear-gradient(110deg,color-mix(in srgb,var(--tone) 9%,#141b24),#141b24); padding:18px 20px; }
+  .station button:hover { background:#243442; }
+  .station svg { width:40px; height:40px; stroke:currentColor; stroke-width:1.5; stroke-linejoin:round; stroke-linecap:round; fill:none; }
+  .station b,.station small { display:block; }
+  .station b { font-size:21px; line-height:1.4; font-variant-numeric:tabular-nums; }
+  .station small { font-size:13px; color:#b7c3cf; font-weight:500; }
+  #pv-topology { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+  #pv-topology .optrow { grid-template-columns:minmax(0,1fr); align-items:start; border:0; align-content:start; }
+  #pv-topology select { width:100%; max-width:none; min-height:44px; }
+  #pv-topology .opthint { grid-column:1; }
+  .pv-quick { margin-bottom:12px; }
+  .pv-quick summary { cursor:pointer; color:#93dff4; padding:6px 0; font-size:13px; }
+  .pv-quick .bank-fields { grid-template-columns:minmax(0,1fr) minmax(0,1.5fr); }
+  .pv-quick p { font-size:13px; color:#b3c5d3; }
+  .bank-fields .reading { color:#78dbbe; margin-top:4px; font-size:12px; }
+  .bank-fields .reading.unknown { color:var(--muted); }
+  .bank-fields input:focus { outline:2px solid var(--accent); }
+  .bank-info { background:#182d30; border-left:3px solid #56d8b4; }
+  #shared-bank:not(:empty) { margin-top:10px; }
+  .pv-rows:empty::before { display:block; padding:18px 12px; margin-bottom:12px; border:1px dashed #405367; border-radius:10px; color:#a9b9c9; font-size:13px; content:attr(data-empty); }
+  #opts .optgroup { border-top:1px solid var(--border); margin-top:10px; }
+  #opts .optgroup>summary { color:#a2dcec; cursor:pointer; padding:14px 0 6px; font-weight:600; }
+  #opts .optgroup>summary small { float:right; color:var(--muted); font-weight:400; }
+  #settings-error { color:#ffb5a6; background:#432d32; padding:8px; font-size:13px; }
+  @media(max-width:710px) {
+    .settings-jump button { flex:1; font-size:13px; padding:7px 4px; }
+    .station button { flex-direction:column; gap:4px; padding:12px 2px; text-align:center; }
+    .station b { font-size:15px; }
+    .station small { font-size:11px; }
+    .station svg { width:28px; height:28px; }
+    #pv-topology,.pv-quick .bank-fields { grid-template-columns:minmax(0,1fr); gap:4px; }
+    #pv-editor>.pv-head h3 { font-size:17px; }
+    #pv-topology select { font-size:16px; }
+    #settings-error { flex-basis:100%; }
+  }
 </style>
 </head>
 <body>
@@ -954,6 +996,11 @@
   </div>
 </section>
 <section id="view-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+  <div class="settings-jump">
+    <button type="button" onclick="jumpSettings('pv-editor')" data-i18n="jump_site">Система</button>
+    <button type="button" onclick="jumpSettings('entscard')" data-i18n="jump_sensors">Датчики</button>
+    <button type="button" onclick="jumpSettings('optscard')" data-i18n="jump_options">Параметры</button>
+  </div>
   <div class="settings-tools"><label class="settings-search"><span data-i18n="settings_search">Поиск настроек</span><input id="settings-search" type="search" oninput="filterSettings()"></label><label><input type="checkbox" id="settings-advanced" onchange="filterSettings()"> <span data-i18n="settings_advanced">Расширенные</span></label></div>
   <p class="muted" data-i18n="settings_shared">Изменения сохраняются в общую конфигурацию аддона.</p>
   <div class="card full" id="addoncard" style="margin-bottom:14px" hidden>
@@ -962,7 +1009,7 @@
     <div class="sub" id="addon-instance"></div>
   </div>
   <div id="settings-no-results" class="notice" hidden data-i18n="settings_no_results">Настройки не найдены. Измените запрос.</div>
-<div id="pv-editor" class="card full" oninput="if(event.target.tagName==='INPUT') onOptionInput()"></div>
+<div id="pv-editor" class="card full" oninput="if(event.target.matches('input:not([data-link]):not([data-soc])')) onOptionInput()"></div>
 <details class="card full" id="entscard" style="display:none;margin-bottom:14px">
   <summary style="cursor:pointer;list-style:none">
     <h3 style="display:inline"><span data-i18n="ents_title">Проверка и настройка сущностей</span> <span class="muted" id="entssummary" style="text-transform:none"></span>
@@ -1010,7 +1057,7 @@
 <dialog id="chart-dialog" class="chart-dialog" aria-labelledby="chart-dialog-title">
   <div class="chart-dialog-head"><h2 id="chart-dialog-title"></h2><button type="button" id="chart-close" class="secondary" autofocus data-i18n="chart_close">Закрыть ✕</button></div>
 </dialog>
-<div id="savebar" class="savebar" hidden role="status"><span data-i18n="settings_unsaved">Есть несохранённые изменения</span><button id="save-settings" onclick="saveSettings()" data-i18n="btn_save">Сохранить</button><button id="cancel-settings" class="secondary" onclick="cancelSettings()" data-i18n="btn_cancel">Отменить</button></div>
+<div id="savebar" class="savebar" hidden role="status"><span data-i18n="settings_unsaved">Есть несохранённые изменения</span><button id="settings-error" type="button" hidden onclick="focusSettingError()"></button><button id="save-settings" onclick="saveSettings()" data-i18n="btn_save">Сохранить</button><button id="cancel-settings" class="secondary" onclick="cancelSettings()" data-i18n="btn_cancel">Отменить</button></div>
 
 <script src="vendor/echarts.min.js"></script>
 <script src="panel_state.js"></script>
@@ -1045,6 +1092,7 @@ const I18N = {
     fld_entity_load_power: "Нагрузка", fld_entity_critical_load_power: "Критичная нагрузка", fld_entity_pv_power: "PV",
     fld_entity_battery_power: "Батарея", fld_entity_grid_power: "Сеть", fld_entity_export_counter: "Счётчик экспорта",
     fld_entity_battery_soc: "SOC батареи",
+    jump_site:"Система", jump_sensors:"Датчики", jump_options:"Параметры",
     arr_total: "Всего {v} кВтп",
     inv_available: "доступен", inv_unavailable: "недоступен", inv_blocked: "запись заблокирована",
     entities_other: "Другие сущности",
@@ -1250,6 +1298,7 @@ const I18N = {
     fld_entity_load_power: "Load", fld_entity_critical_load_power: "Critical load", fld_entity_pv_power: "PV",
     fld_entity_battery_power: "Battery", fld_entity_grid_power: "Grid", fld_entity_export_counter: "Export counter",
     fld_entity_battery_soc: "Battery SOC",
+    jump_site:"System", jump_sensors:"Sensors", jump_options:"Options",
     arr_total: "Total {v} kWp",
     inv_available: "available", inv_unavailable: "unavailable", inv_blocked: "writes blocked",
     entities_other: "Other entities",
@@ -1868,7 +1917,8 @@ function onEntityInput() {
     const dirty = el.hasAttribute("data-new-name") || el.value.trim() !== el.dataset.original;
     el.classList.toggle("changed", dirty);
   });
-  if (pendingInverter) onOptionInput(); else updateArrayTotal();
+  if (pendingInverter) { onOptionInput(); return; }
+  updateArrayTotal();
   document.getElementById("entsave").style.display = "none";
   updateSavebar();
   scheduleValidation();
@@ -1986,7 +2036,11 @@ function inverterNames(checks = lastSetup.checks) {
 // (the server adds the inverter at the index right after the last one).
 function newInverterBlock(count) {
   const index = Math.max(0, count - 1);
-  const name = (LANG === "en" ? "Inverter " : "Инвертор ") + (index + 2);
+  const prefix = copyFor('Инвертор ', 'Inverter ');
+  let number = index + 2;
+  const taken = inverterNames();
+  while (taken.includes(prefix + number)) number++;
+  const name = prefix + number;
   return "<tr class='entitygroup inverter'><th colspan='4'>" + esc(t("inv_new")) + " <span class='muted'>" + esc(t("inv_new_note")) + "</span> " +
     "<button type='button' class='secondary' onclick='returnToArrays()'>↑ " + copyFor("К массивам", "Back to arrays") + "</button></th></tr>" +
     INVERTER_FIELDS.map(([key, labelKey]) => "<tr data-search='" + esc((t(labelKey) + " " + key).toLocaleLowerCase()) + "'><td>" + esc(t(labelKey)) +
@@ -2002,13 +2056,15 @@ function returnToArrays() {
 function addInverter() {
   if (pendingInverter) return;
   pendingInverter = true;
-  document.getElementById("entscard").open = true;
+  document.getElementById('settings-search').value = '';
   renderEntities(lastSetup.checks);
   renderOptions(lastSetup.groups);
   const topology = document.getElementById('opt-inverter_topology');
   if (topology?.value === 'single') topology.value = 'parallel';
   onOptionInput();
-  editSensors(inverterNames().length);
+  const name = document.querySelector('.pv-inverter:last-child [data-link$=".name"]');
+  name?.select();
+  name?.scrollIntoView({block:'center'});
 }
 async function removeInverter(index, button) {
   if (document.querySelector(".optinput.changed,.entinput.changed")) { alert(t("inv_unsaved")); return; }
@@ -2076,6 +2132,67 @@ function pvRow(item, order, owners, meta) {
     '</div></div>';
 }
 
+function jumpSettings(id) {
+  document.getElementById('settings-search').value = '';
+  filterSettings();
+  const target = document.getElementById(id);
+  if (target.tagName === 'DETAILS') target.open = true;
+  target.scrollIntoView({block:'start'});
+}
+
+function stationSummary() {
+  const tile = (color, path, title, id, target) =>
+    '<button type="button" style="--tone:'+color+'" onclick="jumpSettings(\''+target+'\')">'+
+    '<svg viewBox="0 0 40 40" aria-hidden="true"><path d="'+path+'"/></svg>'+
+    '<span><small>'+title+'</small><b id="'+id+'"></b></span></button>';
+  return '<div class="station">'+
+    tile('#ffca58','M8 15h24l4 15H4zM6 22h28M16 15l-2 15m10-15 2 15M20 30v5m-6 0h12M15 11a5 5 0 0 1 10 0M20 2v1M11 5l2 2m16-2-2 2',
+      copyFor('Панели','Panels'),'arrays-total','opt-extra_pv_arrays')+
+    tile('#73dbff','M11 4h18q3 0 3 3v24q0 3-3 3H11q-3 0-3-3V7q0-3 3-3ZM8 24h24M14 29h2m4 0h6M21 9l-5 7h7l-3 5M14 34v3m12-3v3',
+      copyFor('Инверторы','Inverters'),'station-inverters','pv-topology')+
+    tile('#6ee4be','M5 13h28v16H5zM36 18v6M10 18v6m5-6v6m5-6v6m5-6v6M14 8h10',
+      copyFor('Батареи','Batteries'),'station-banks','bank-summary')+'</div>';
+}
+
+function quickInverter(index, isNew) {
+  const prefix = index ? 'extra_inverters.'+(index-1)+'.' : '';
+  const field = (key,title) => '<label>'+title+'<input data-link="'+prefix+key+'" '+
+    (key==='name' ? '' : 'list="entity-ids" placeholder="sensor.…"')+
+    ' oninput="editLinkedField(this)"><small></small></label>';
+  return '<details class="pv-quick" '+(isNew?'open':'')+'><summary>'+
+    (index ? copyFor('Название и датчик панелей','Name and PV sensor') : copyFor('Датчики панелей и дома','PV and load sensors'))+
+    '</summary><div class="bank-fields">'+(index ? field('name',copyFor('Название','Name')) :
+    field('entity_load_power',copyFor('Нагрузка, Вт','Load, W')))+field('entity_pv_power',copyFor('Мощность панелей, Вт','PV power, W'))+
+    '</div><p>'+copyFor('Если датчик уже измеряет всю станцию, укажите его один раз. Остальные показания складываются.',
+      'Enter a site-wide meter only once. Readings from different inverters are added together.')+'</p></details>';
+}
+
+function updateQuickFields(card, names, index) {
+  const quick = card.querySelector('.pv-quick');
+  for (const input of quick.querySelectorAll('[data-link]')) {
+    const source = linkedField(input);
+    if (!source) continue;
+    if (input.value !== source.value) input.value = source.value;
+    const value = source.value.trim();
+    let message = '';
+    if (input.dataset.link.endsWith('.name')) {
+      if (!value) message = copyFor('Укажите название','Name required');
+      else if (names.some((name,i)=>i!==index && name===value)) message = copyFor('Название уже занято','Name already used');
+    } else if (index && document.getElementById('opt-battery_layout').value === 'shared') {
+      const prefix = 'extra_inverters.'+(index-1)+'.entity_';
+      const hasPower = ['pv','load','battery','grid'].some(role=>{
+        const field = document.querySelector('#ents [data-key="'+prefix+role+'_power"]');
+        return field && !['','none'].includes(field.value.trim().toLowerCase());
+      });
+      if (!hasPower) message = copyFor('Добавьте датчик панелей или другой датчик мощности в «Датчиках».',
+        'Choose a PV sensor or another power reading under Sensors.');
+    }
+    input.setCustomValidity(message);
+    input.nextElementSibling.textContent = message;
+    if (message) quick.open = true;
+  }
+}
+
 function renderArrays(items, pending) {
   const root = document.getElementById('pv-editor');
   const meta = Object.fromEntries(items.map(m=>[m.key,m]));
@@ -2089,17 +2206,18 @@ function renderArrays(items, pending) {
     main[key] = meta['panel_'+key]?.value ?? '';
   const arrays = meta.extra_pv_arrays.value || [];
   const original = arrays.map(a=>({name:a.name,inverter:a.inverter||'',kwp:a.kwp,tilt_deg:a.tilt_deg,azimuth_deg:a.azimuth_deg}));
-  root.innerHTML = '<div class="pv-head"><h3>'+copyFor('Инверторы и массивы','Inverters and arrays')+'</h3><b id="arrays-total"></b></div>'+
+  root.innerHTML = '<div class="pv-head"><h3>'+copyFor('Инверторы и массивы','Inverters and arrays')+'</h3></div>'+stationSummary()+
     '<p class="muted">'+copyFor('Добавляйте массив к тому инвертору, куда подключены панели. Для каждой ориентации создайте отдельный массив.',
       'Add each array to the inverter it connects to. Use a separate array for each orientation.')+'</p>'+
     '<div id="pv-topology"></div><div id="pv-topology-error" class="field-error" hidden></div><div id="bank-summary" class="bank-info"><b></b><span></span><div id="shared-bank"></div></div>'+
     '<div id="opt-extra_pv_arrays" class="optinput" data-key="extra_pv_arrays" data-type="arrays">'+
     owners.map((name,i)=>'<section class="pv-inverter"><div class="pv-head"><div><small>'+ (i===0?copyFor('Основной','Primary'):copyFor('Дополнительный','Additional'))+
-      '</small><h4>'+esc(name)+'</h4></div><b></b></div><div class="bank-slot"></div><div class="pv-rows"></div>'+
+      '</small><h4>'+esc(name)+'</h4></div><b></b></div>'+quickInverter(i,pendingInverter && i===owners.length-1)+
+      '<div class="bank-slot"></div><div class="pv-rows" data-empty="'+copyFor('Нет массивов. Добавьте панели, если они подключены к этому инвертору.','No arrays. Add panels if connected to this inverter.')+'"></div>'+
       '<button class="pv-add" type="button" onclick="addArray(this)">＋ '+esc(t('arr_add'))+'</button>'+
       '<button type="button" class="pv-sensors" onclick="editSensors('+i+')">'+copyFor('Датчики','Sensors')+' ↗</button></section>').join('')+'</div>'+
     '<div class="pv-foot"><span>'+copyFor('Наклон от горизонтали. Азимут от севера по часовой стрелке.','Tilt from horizontal. Azimuth clockwise from north.')+
-    '</span><button class="secondary" type="button" onclick="addInverter()" '+(pendingInverter?'disabled':'')+'>＋ '+esc(t('inv_add'))+'</button></div>';
+    '</span><button class="secondary" type="button" onclick="addInverter()" '+(pendingInverter?'disabled':'')+'>＋ '+(pendingInverter ? copyFor('Сначала сохраните инвертор','Save this inverter first') : esc(t('inv_add')))+'</button></div>';
   const topology = document.getElementById('opt-inverter_topology')?.closest('.optrow');
   if (topology) root.querySelector('#pv-topology').append(topology);
   const layout = document.getElementById('opt-battery_layout')?.closest('.optrow');
@@ -2112,7 +2230,7 @@ function renderArrays(items, pending) {
     slot.innerHTML = '<div class="bank-fields"><label>'+copyFor('АКБ, кВт·ч','Battery, kWh')+
       '<input class="optinput" id="opt-'+key+'" data-key="'+key+'" data-type="float" inputmode="decimal" data-original="'+esc(value)+'" value="'+esc(value)+'">'+
       '<small></small></label><label>'+copyFor('Датчик заряда, %','SOC sensor, %')+
-      '<input data-soc="'+prefix+'entity_battery_soc" list="entity-ids" oninput="editBankSensor(this)"><small></small></label></div>';
+      '<input data-soc="'+prefix+'entity_battery_soc" list="entity-ids" oninput="editLinkedField(this)"><small></small><small class="reading"></small></label></div>';
   });
   root.querySelector('#opt-extra_pv_arrays').dataset.original = JSON.stringify(original);
   const slots = root.querySelectorAll('.pv-rows');
@@ -2162,12 +2280,12 @@ function pointArray(select) {
   onOptionInput();
 }
 
-function bankSensor(input) {
-  return document.querySelector('#ents [data-key="'+input.dataset.soc+'"]');
+function linkedField(input) {
+  return document.querySelector('#ents [data-key="'+(input.dataset.soc || input.dataset.link)+'"]');
 }
 
-function editBankSensor(input) {
-  const original = bankSensor(input);
+function editLinkedField(input) {
+  const original = linkedField(input);
   if (original) {
     original.value = input.value;
     onEntityInput();
@@ -2185,7 +2303,7 @@ function updateBanks() {
   if (first.parentElement !== target) target.append(first);
   const summary = document.getElementById('bank-summary');
   const sensors = new Set();
-  let total = 0;
+  const banks = [];
   function error(input, message) {
     input.setCustomValidity(message);
     input.nextElementSibling.textContent = message;
@@ -2197,25 +2315,42 @@ function updateBanks() {
     const capacity = fields.querySelector('.optinput');
     const soc = fields.querySelector('[data-soc]');
     capacity.disabled = !active;
-    const source = bankSensor(soc);
+    const source = linkedField(soc);
     soc.disabled = !active || !source;
     if (source && soc.value !== source.value) soc.value = source.value;
     const raw = capacity.value.trim().replace(',','.');
     const valid = /^(?:\d+\.?\d*|\.\d+)$/.test(raw) && +raw>=1 && +raw<=200;
     error(capacity, active && !valid ? copyFor('От 1 до 200','From 1 to 200') : '');
-    if (active) total += valid ? +raw : NaN;
     const id = soc.value.trim();
     error(soc, separate && !/^[a-z_][a-z0-9_]*\.[a-z0-9_]+$/.test(id) ? copyFor('Выберите датчик SOC','Select SOC sensor') :
       separate && sensors.has(id) ? copyFor('Этот датчик уже выбран','Sensor already used') : '');
+    const reading = fields.querySelector('.reading');
+    const saved = lastSetup.checks.find(c=>c.key===soc.dataset.soc && c.entity===id);
+    const value = saved?.state;
+    const known = saved?.status==='ok' && value!=null && value!=='' && Number(value)>=0 && Number(value)<=100;
+    reading.classList.toggle('unknown', !known);
+    reading.textContent = !id ? '' : known ? copyFor('При проверке ','Last check ')+displayNumber(+value,1)+'%' :
+      saved ? copyFor('Нет показаний','No reading') : copyFor('Проверим после сохранения','Checked after saving');
+    if (active) banks.push({kwh:valid ? +raw : null, sensor:id, soc:known ? +value : null});
     sensors.add(id);
   });
-  summary.querySelector('b').textContent = (separate ? copyFor('Суммарная ёмкость','Total capacity') : copyFor('Общая АКБ','Shared battery'))+
-    ' · '+(Number.isFinite(total) ? displayNumber(total,3) : '—')+' '+copyFor('кВт·ч','kWh');
+  const {capacity:total, soc:charge} = PanelState.bankSummary(banks);
+  document.getElementById('station-banks').textContent = (Number.isFinite(total) ? displayNumber(total,3) : '—')+' '+copyFor('кВт·ч','kWh');
+  document.getElementById('station-inverters').textContent = slots.length;
+  summary.querySelector('b').textContent = (separate ? copyFor('Отдельные АКБ · общий план','Separate batteries · one plan') : copyFor('Общая АКБ','Shared battery'));
+  if (charge != null) summary.querySelector('b').textContent += copyFor(' · заряд ', ' · charge ')+displayNumber(charge,1)+'%';
   summary.querySelector('span').textContent = separate
     ? copyFor('Одна нагрузка и одинаковые цели заряда. Общий SOC учитывает ёмкость каждой АКБ. Для каждого инвертора укажите свой датчик.',
       'One load and common targets. SOC is weighted by capacity. Choose a different sensor for each battery.')
     : copyFor('Укажите ёмкость всей батареи один раз и выберите датчик основного инвертора.',
       'Enter the full capacity once and select the primary inverter’s SOC sensor.');
+  if (layout.value !== layout.dataset.original) {
+    summary.querySelector('span').textContent += separate
+      ? copyFor(' Проверьте ёмкость первой АКБ. Раньше здесь была ёмкость всей системы.',
+        ' Check the first pack capacity. This used to be the total for the site.')
+      : copyFor(' Проверьте общую ёмкость. Раньше здесь была ёмкость первой АКБ.',
+        ' Check the total capacity. This used to be the first pack capacity.');
+  }
 }
 
 function updateArrayTotal() {
@@ -2244,7 +2379,8 @@ function updateArrayTotal() {
   }
   let total = 0;
   document.querySelectorAll('.pv-inverter').forEach((card,i)=>{
-    card.querySelector('h4').textContent = names[i];
+    card.querySelector('h4').textContent = names[i] || t('inv_new');
+    updateQuickFields(card,names,i);
     let capacity = 0;
     for (const row of card.querySelectorAll('.pv-row')) {
       const label = row.querySelector('[data-field=name]');
@@ -2269,15 +2405,15 @@ function updateArrayTotal() {
         return valid ? value : null;
       });
       const [power,tilt,angle] = values;
-      capacity += power || 0;
+      capacity += power ?? NaN;
       row.querySelector('.pv-dir').value = angle == null ? '' : Math.round(angle/45)%8*45;
       row.querySelector('.needle').setAttribute('transform','rotate('+(angle||0)+' 22 22)');
       row.querySelector('.pv-tilt g').setAttribute('transform','rotate('+(-tilt)+' 10 36)');
     }
-    card.querySelector('b').textContent = displayNumber(capacity,3)+' '+copyFor('кВтп','kWp');
+    card.querySelector('b').textContent = (Number.isFinite(capacity) ? displayNumber(capacity,3) : '—')+' '+copyFor('кВтп','kWp');
     total += capacity;
   });
-  box.textContent = t('arr_total',{v:displayNumber(total,3)});
+  box.textContent = (Number.isFinite(total) ? displayNumber(total,3) : '—')+' '+copyFor('кВтп','kWp');
 }
 
 function optionValue(element) {
@@ -2294,7 +2430,8 @@ function optionSnapshot(element) {
 function renderOptions(groups) {
   // Don't clobber unsaved edits with the periodic refresh.
   const pending = captureEdits(".optinput");
-  const html = groups.map(g => '<div class="optgroup"><h4>' + esc(pick(g, "title")) + "</h4>" +
+  const expanded = new Set([...document.querySelectorAll('.optgroup[open]')].map(g=>g.dataset.group));
+  const html = groups.map((g,i) => '<details class="optgroup" data-group="'+i+'" '+(expanded.has(String(i))?'open':'')+'><summary>' + esc(pick(g, "title")) + "<small></small></summary>" +
     g.items.map(item => {
       let input;
       const attrs = "id='opt-" + item.key + "' class='optinput' data-key='" + item.key + "' data-type='" + item.type + "'";
@@ -2337,7 +2474,7 @@ function renderOptions(groups) {
       return "<div class='optrow' data-search='" + esc([item.key, pick(item, "label"), pick(item, "hint"), pick(g, "title")].join(" ").toLocaleLowerCase()) + "'>" + label +
         "<div>" + input + unitHtml + "</div>" +
         "<details class='opthint setting-help'><summary>" + esc(t("setting_help")) + "</summary><div>" + esc(pick(item, "hint")) + "</div></details></div>";
-    }).join("") + "</div>").join("");
+    }).join("") + "</details>").join("");
   document.getElementById("opts").innerHTML = html;
   renderArrays(groups.flatMap(g=>g.items),pending);
   restoreEdits(pending, ".optinput");
@@ -3078,7 +3215,7 @@ document.getElementById("entscard").addEventListener("toggle", e => {
   if (e.target.open) loadEntityIds();
 });
 document.getElementById("pv-editor").addEventListener("focusin", e => {
-  if (e.target.hasAttribute("data-soc")) loadEntityIds();
+  if (e.target.matches('[list="entity-ids"]')) loadEntityIds();
 });
 async function loadEntityIds() {
   if (entityIdsLoaded) return;
