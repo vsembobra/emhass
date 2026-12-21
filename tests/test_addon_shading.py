@@ -110,3 +110,16 @@ def test_ha_history_request(monkeypatch):
         pipeline, "ha_get", lambda *a, **kw: {"attributes": {"unit_of_measurement": "V"}}
     )
     assert pipeline.shading_map()["status"] == "unit"
+
+
+def test_shade_hours_show_local_deficits_only():
+    rows = pd.DataFrame({
+        "date": [1, 2, 3, 4, 5, 6],
+        "az": 90,
+        "el": 40,
+        "hour": [8, 9, 8, 9, 8, 10],
+        "loss": [0.3, 0.4, 0.25, 0.5, 0.4, 0.05],
+    })
+    sector = shading.cells(rows)[0]
+    assert sector["suspect"]
+    assert sector["hit_hours"] == [8, 9]

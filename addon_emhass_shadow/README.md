@@ -146,6 +146,20 @@ series memory after the grid is back.
 
 ## Installation
 
+[Настройка на русском языке](DOCS.md)
+
+**Solar Reserve works with [HA Solarman](https://github.com/davidrapan/ha-solarman)
+on Deye hybrid inverters.** Automatic search uses the Deye profile. Other
+integrations can be mapped manually. Available controls depend on the entities
+exposed by the inverter profile.
+
+On a fresh installation with no core sensors assigned, the dashboard opens
+the setup wizard. You can also open it from Settings. Review the station,
+arrays, battery and tariff, then choose **Save and check**. Discovery has
+its own save button. The compatibility check reads saved settings and sensor
+values without test writes. It cannot verify write permissions. Select a row
+to jump to its settings. The wizard does not change the control mode.
+
 **Via GitHub (recommended):**
 
 1. Settings → Add-ons → Add-on Store → ⋮ → “Repositories” →
@@ -178,8 +192,8 @@ The **“Automatic search”** button finds
 [ha-solarman](https://github.com/davidrapan/ha-solarman) entities in the Home Assistant registry using
 integration profile items (unique ID “entry_item”, for example
 `…_battery_power_sensor`), so renaming a device or its entities
-does not interfere. If there are multiple inverters, you must select one: their sensors,
-batteries, and zones are not mixed. A list of suggestions is shown
+does not interfere. Select one inverter or a group sharing a battery and its master.
+For separate batteries use the manual inverter cards. A list of suggestions is shown
 before saving. The selected inverter's settings provide suggested capacity (Battery Capacity, Ah
 × 51.2 V, or × the battery voltage for high-voltage batteries), charge limit (grid charging
 current × voltage), and discharge limit (Battery Max Discharging Current ×
@@ -872,8 +886,9 @@ data is turned off while the site has several arrays or inverters.
 **MPPT power (optional).** Keep the station or inverter total in `entity_pv_power`.
 Assign one distinct power sensor with hourly Home Assistant statistics (W or kW)
 to each array. Use `panel_mppt` on the main array and `mppt` in each additional
-array. Two or more sensors enable a shading map in Forecast. A recurring
-difference can also reflect a fault or dirt. The map never subtracts power
+array. Two or more sensors enable a shading map in Forecast. Each array tab shows the local hourly intervals in which flagged sectors
+had a deficit. These are historical observations. They do not predict the
+exact start or end of shade today. A recurring difference can also reflect a fault or dirt. The map never subtracts power
 from the forecast.
 
 With all arrays linked, retraining fits a separate model per array in the
@@ -944,8 +959,8 @@ Select **Solar Reserve** in the Home Assistant sidebar.
 
 - In shadow mode, the add-on writes only a notification to Home Assistant
   (and `sensor.emhass_shadow_*` sensors if you enabled them).
-- In apply mode, it writes only zone SOC, the lower threshold, and
-  grid-charge flags from your entity map. All SOC values are clamped to
+- In apply mode, it writes only zone SOC and configured grid-charge flags.
+  The lower threshold helper is read-only. All SOC values are clamped to
   `min_soc_pct`…`max_soc_pct` and rounded up to the inverter's step. The
   add-on verifies each write by reading the value back.
 - The add-on never switches loads on or changes other inverter settings.

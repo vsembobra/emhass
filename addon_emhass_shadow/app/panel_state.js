@@ -349,7 +349,44 @@
     return {capacity, soc:capacity && Number.isFinite(stored) ? stored / capacity : null};
   }
 
-  const api = {bankSummary, powerPort, journalSummary, summary, plan, chartForecast, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily};
+  const requiredSensors = ['entity_load_power','entity_critical_load_power','entity_pv_power','entity_battery_soc','entity_grid_status'];
+  // A read-only check of saved settings. A readable TOU program doesn't prove write access.
+  function stationCheck({checks, groups}) {
+    const options = Object.fromEntries(groups.flatMap(g=>g.items).map(item=>[item.key,item.value]));
+    const required = requiredSensors;
+    const readable = c=>c?.status==='ok' && (c.key==='entity_grid_status'
+      ? ['on','off'].includes(c.state)
+      : c.state!=null && c.state!=='' && Number.isFinite(Number(c.state)) &&
+        (!c.key?.endsWith('entity_battery_soc') || (c.state>=0 && c.state<=100)));
+    const missing = required.filter(key=>!readable(checks.find(c=>c.key===key)));
+    const location = ['latitude','longitude','time_zone'].filter(key=>!String(options[key]??'').trim());
+    const panels = [options.panel_mppt,...(options.extra_pv_arrays||[]).map(a=>a.mppt)];
+    const mppt = new Set(panels.filter(Boolean)).size;
+    const extras = checks.filter(c=>c.key?.startsWith('extra_inverters.') && c.key.endsWith('.name'));
+    const separate = options.battery_layout==='separate';
+    const packs = groups.flatMap(g=>g.items).find(i=>i.key==='battery_layout')?.capacities || [];
+    const battery = options.capacity_kwh>0 && !missing.includes('entity_battery_soc') &&
+      (!separate || extras.every((c,i)=>packs[i]>0 && readable(checks.find(s=>s.key===c.key.replace(/name$/,'entity_battery_soc')))));
+    const zones = checks.filter(c=>!c.key && !c.plain && c.entity);
+    const expected = Number(options.tou_zones)*(options.inverter_topology==='independent'?extras.length+1:1);
+    const tou = !!(expected && options.tou_soc_entity_template && options.tou_time_entity_template &&
+      zones.length>=expected*2 && zones.every(c=>c.status==='ok'));
+    return {options,required,missing,location,battery,tou,mppt,arrays:panels.length,
+      fresh:required.every(key=>!checks.find(c=>c.key===key)?.entity)};
+  }
+
+  function shadeHours(cells) {
+    const hours = [...new Set(cells.flatMap(c=>c.hit_hours ?? [c.hour]))].sort((a,b)=>a-b);
+    const ranges = [];
+    for (const h of hours) {
+      const last = ranges.at(-1);
+      if (last && last[1]===h) last[1]++;
+      else ranges.push([h,h+1]);
+    }
+    return ranges.map(pair=>pair.map(h=>String(h).padStart(2,'0')+':00').join('–')).join(', ');
+  }
+
+  const api = {requiredSensors, stationCheck, shadeHours, bankSummary, powerPort, journalSummary, summary, plan, chartForecast, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

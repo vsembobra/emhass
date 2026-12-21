@@ -967,7 +967,125 @@ function restoreEdits(edits, selector) {
     else el.value = edit.value;
   }
 }
+// Use the same controls, change tracking and server validation as full Settings.
+let setupStep = -1, offeredSetup = false;
+const setupFields = [
+  [], ['latitude','longitude','time_zone'],
+  ['inverter_topology','battery_layout','min_soc_pct','max_soc_pct','max_charge_kw','max_discharge_kw'],
+  ['priority_mode','tariff_enabled','tariff_normal_price','tariff_cheap_price','tariff_cheap_windows'], []
+];
+
+function showSetupStep(step) {
+  setupStep = step;
+  const view = document.getElementById('view-settings');
+  if (step<0) delete view.dataset.step;
+  else view.dataset.step = step;
+  document.getElementById('settings-search').value = '';
+  if (step===0) document.getElementById('entscard').open = true;
+  if (step>0) document.getElementById('optscard').open = true;
+  filterSettings();
+  renderGuide();
+  view.scrollIntoView({block:'start'});
+}
+
+function openSetting(key) {
+  showSetupStep(-1);
+  document.getElementById('settings-advanced').checked = true;
+  filterSettings();
+  const field = document.getElementById('opt-'+key) ||
+    [...document.querySelectorAll('.entinput')].find(el=>el.dataset.key===key);
+  if (!field) return;
+  for (let p=field.parentElement;p;p=p.parentElement) if (p.tagName==='DETAILS') p.open=true;
+  field.focus({preventScroll:true});
+  field.scrollIntoView({block:'center'});
+}
+
+async function advanceSetup(step) {
+  if (savingSettings) return;
+  const dirty = document.querySelector('.optinput.changed,.entinput.changed');
+  if (dirty && (setupStep<0 || (step===4 && setupStep!==3))) {
+    alert(copyFor('Сначала сохраните или отмените изменения.','Save or cancel changes first.'));
+    return;
+  }
+  if (step===4) {
+    if (document.querySelector('.invalid,#pv-editor :invalid')) { focusSettingError(); return; }
+    if (dirty) {
+      await saveSettings();
+      if (document.querySelector('.optinput.changed,.entinput.changed')) return;
+    } else await loadSetup();
+    if (setupError) { alert(t('settings_load_error')); return; }
+  }
+  showSetupStep(step);
+}
+
+function renderGuide() {
+  const root = document.getElementById('station-guide');
+  const tr = copyFor;
+  if (!lastSetup.groups.length) return;
+  const s = PanelState.stationCheck(lastSetup);
+  const o = s.options;
+  const steps = [tr('Станция','Station'),tr('Панели','Arrays'),tr('Батарея','Battery'),tr('Тариф','Tariff'),tr('Проверка','Check')];
+  const tips = [
+    tr('Для Deye с HA Solarman запустите поиск и сохраните найденные настройки. Для ручной привязки заполните пять показаний ниже.',
+       'For Deye with HA Solarman, run discovery and save the results. For manual setup, assign the five sensors below.'),
+    tr('Укажите мощность и направление каждого массива. Сверьте координаты и часовой пояс с местом установки.',
+       'Set the capacity and direction of each array. Check the site coordinates and time zone.'),
+    tr('Проверьте схему подключения, ёмкость и пределы заряда. Все инверторы работают на общую нагрузку.',
+       'Check battery layout, capacity and charge limits. All inverters must share the same load.'),
+    tr('Выберите приоритет резерва. Если цена не меняется в течение суток, оставьте ночной тариф выключенным.',
+       'Choose a reserve priority. For a flat rate, leave the night tariff off.'),
+    tr('Проверяем сохранённые настройки и доступность показаний. Пробных команд инвертору нет.',
+       'Checks saved settings and sensor readings. No test commands are sent to the inverter.')
+  ];
+  const title = tr('Совместимость станции','Station compatibility');
+  const action = (step,label)=>'<button type="button" onclick="advanceSetup('+step+')">'+label+'</button>';
+  root.hidden = false;
+  if (setupStep<0) {
+    root.innerHTML = '<div class="guide-entry"><div><strong>'+tr('Настройка станции','Station setup')+'</strong><small>'+
+      (s.missing.length ? tr('Обязательные датчики · ','Required sensors · ')+(s.required.length-s.missing.length)+'/'+s.required.length :
+       tr('Все пять основных датчиков доступны','All five core sensors available'))+'</small></div>'+
+      action(0,tr('Открыть мастер','Start setup'))+action(4,title)+'</div>';
+    return;
+  }
+  const nav = steps.map((name,i)=>'<button type="button" '+(i===setupStep?'aria-current="step" ':'')+
+    'onclick="advanceSetup('+i+')" '+(i===4 && setupStep!==4?'disabled':'')+'><b>'+(i+1)+'</b>'+name+'</button>').join('');
+  root.innerHTML = '<nav aria-label="'+tr('Шаги настройки','Setup steps')+'">'+nav+'</nav>';
+  const header = document.getElementById('guide-header');
+  header.innerHTML = '<div><h2>'+(setupStep===4?title:steps[setupStep])+'</h2>'+
+    '<button class="secondary" onclick="showSetupStep(-1)">'+tr('Все настройки','All settings')+'</button></div>'+
+    '<p>'+tips[setupStep]+'</p><small class="'+(o.apply_mode?'live':'')+'">'+ (o.apply_mode ?
+      tr('Управление включено. Сохранённые параметры влияют на следующий план.','Control is on. Saved settings affect the next plan.') :
+      tr('Режим рекомендаций · управление выключено','Recommendations only · control off'))+'</small>';
+  const footer = document.getElementById('guide-footer');
+  footer.innerHTML = (setupStep ? action(setupStep-1,tr('Назад','Back')) : '')+
+    action(setupStep===4?-1:setupStep+1,setupStep===4 ? tr('К настройкам','Return to settings') :
+      setupStep===3 ? tr('Сохранить и проверить','Save and check') : tr('Далее','Next'));
+  if (setupStep!==4) return;
+  const name = key=>pick(lastSetup.checks.find(c=>c.key===key) || lastSetup.groups.flatMap(g=>g.items).find(i=>i.key===key) || {},'label') || key;
+  const issue = keys=>keys.map(name).join(', ');
+  const rows = [
+    [tr('Показания станции','Station readings'), !s.missing.length, s.missing.length ? issue(s.missing) :
+      tr('Дом, резервный выход, панели, заряд и сеть','Home, backup load, solar, SOC and grid'),s.missing[0] || 'entity_load_power'],
+    [tr('Данные для прогноза','Forecast inputs'), !s.location.length && !s.missing.includes('entity_pv_power') && o.panel_kwp>0,
+      s.location.length ? issue(s.location) : tr('Массивов · ','Arrays · ')+s.arrays+' · '+o.time_zone,
+      s.location[0] || (s.missing.includes('entity_pv_power')?'entity_pv_power':'panel_kwp')],
+    [tr('Батарея','Battery'),s.battery,s.battery ? tr('Ёмкость и SOC доступны','Capacity and SOC available') :
+      tr('Проверьте ёмкость и датчики SOC','Check capacity and SOC sensors'),'capacity_kwh'],
+    [tr('Программы TOU','TOU programs'),s.tou,s.tou ? tr('Зоны читаются. Запись не проверялась.','Zones readable. Writes untested.') :
+      tr('Нужны время и цель SOC каждой зоны','Each zone needs a start time and SOC target'),'tou_soc_entity_template'],
+    [tr('Карта затенения','Shading map'),s.mppt>=2,
+      tr('Назначено MPPT · ','MPPT sensors assigned · ')+s.mppt+'/'+s.arrays+
+      (s.mppt<2?tr(' · нужно два',' · two required'):tr(' · нужна общая история',' · shared history required')),'panel_mppt'],
+    [tr('Ночной тариф','Night tariff'),o.tariff_enabled?true:null,o.tariff_enabled?o.tariff_cheap_windows:tr('Выключен','Off'),'tariff_enabled']
+  ];
+  document.getElementById('guide-check').innerHTML = rows.map(([label,ok,note,key])=>
+    '<button type="button" data-target="'+esc(key)+'" onclick="openSetting(this.dataset.target)">'+
+    '<b class="'+(ok?'pass':ok===null?'neutral':'review')+'">'+(ok?'✓':'–')+'</b><span>'+label+'<small>'+esc(note)+'</small></span><i>›</i></button>').join('')+
+    '<button class="secondary" onclick="advanceSetup(4)">'+tr('Проверить снова','Check again')+'</button>';
+}
+
 function focusSettingError() {
+  if (setupStep>=0) showSetupStep(-1);
   const invalid = document.querySelector('#pv-editor :invalid,.invalid');
   if (!invalid) return;
   document.getElementById('settings-search').value = '';
@@ -988,20 +1106,21 @@ function updateSavebar() {
 }
 function filterSettings() {
   const query = document.getElementById('settings-search').value.trim().toLocaleLowerCase();
+  const guided = setupStep>=0;
   const advanced = document.getElementById('settings-advanced').checked;
   document.querySelectorAll('.optrow').forEach(row=>{
     const key = row.querySelector('.optinput').dataset.key;
     const matches = !query || row.dataset.search.includes(query);
-    row.hidden = !row.querySelector('.changed') && !(matches && (query || advanced || basicSettings.has(key)));
+    row.hidden = guided ? !setupFields[setupStep].includes(key) : !row.querySelector('.changed') && !(matches && (query || advanced || basicSettings.has(key)));
   });
   document.querySelectorAll('.optgroup').forEach(group=>{
     const count = group.querySelectorAll('.optrow:not([hidden])').length;
     group.hidden = !count;
     group.querySelector('summary small').textContent = count;
-    if (query && count) group.open = true;
+    if ((guided || query) && count) group.open = true;
   });
   document.querySelectorAll('#ents tr:not(.entitygroup)').forEach(row=>{
-    row.hidden = !row.querySelector('.changed') && !!query && !row.dataset.search.includes(query);
+    row.hidden = guided ? !PanelState.requiredSensors.includes(row.querySelector('.entinput')?.dataset.key) : !row.querySelector('.changed') && !!query && !row.dataset.search.includes(query);
   });
   document.querySelectorAll('#ents .entitygroup').forEach(head=>{
     let row = head.nextElementSibling, shown = false;
@@ -1540,8 +1659,8 @@ function renderShadeMap(data) {
   const ranked = a=>a.cells.filter(c=>c.suspect).sort((a,b)=>b.days-a.days);
   root.innerHTML += '<p class="muted">'+tr('За последние 365 дней · сравнение мощности массивов с учётом ориентации. Одновременную тень на всех массивах карта может пропустить.',
     'Last 365 days · power compared across arrays accounting for orientation. Shared shade may go undetected.')+'</p>'+
-    '<div class="shade-tabs">'+data.arrays.map(a=>'<button type="button" class="secondary">'+esc(a.name)+' · '+ranked(a).length+'</button>').join('')+'</div>'+
-    '<p class="shade-info"></p><div class="shade-scroll"><div class="shade-grid"></div></div>'+
+    '<div class="shade-tabs">'+data.arrays.map(a=>'<button type="button" class="secondary">'+esc(a.name)+' · '+(a.cells.some(c=>c.days>=data.min_days)?ranked(a).length:'—')+'</button>').join('')+'</div>'+
+    '<p class="shade-info"></p><div class="shade-hours" aria-live="polite"></div><div class="shade-scroll"><div class="shade-grid"></div></div>'+
     '<div class="shade-key">'+tr('↑ Высота · Азимут →','↑ Elevation · Azimuth →')+
     '<span style="color:#54ddbd">● '+tr('Нет устойчивой просадки','No persistent deficit')+'</span>'+
     '<span style="color:#ffbd59">● '+tr('Возможная тень','Possible shade')+'</span>'+
@@ -1555,7 +1674,12 @@ function renderShadeMap(data) {
   function show(index) {
     const a = data.arrays[index], suspects = ranked(a);
     tabs.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
-    root.querySelector('.shade-info').textContent = a.sensor+' · '+a.days+tr(' дн. · ',' days · ')+a.hours+tr(' ч · ',' h · ')+
+    root.dataset.activeArray = a.sensor || a.name;
+    const tab = tabs[index];
+    tab.parentElement.scrollLeft = tab.offsetLeft+(tab.offsetWidth-tab.parentElement.clientWidth)/2;
+    root.querySelector('.shade-hours').textContent = suspects.length ?
+      tr('Возможная тень по истории · ','Historical shade indications · ')+PanelState.shadeHours(suspects)+tr(' по местному времени станции',' site local time') : '';
+    root.querySelector('.shade-info').textContent = !a.sensor ? tr('Назначьте датчик MPPT в настройках массива.','Assign an MPPT sensor in array settings.') : a.sensor+' · '+a.days+tr(' дн. · ',' days · ')+a.hours+tr(' ч · ',' h · ')+
       (a.cells.some(c=>c.days>=data.min_days) ? tr('Секторов с просадкой · ','Flagged sectors · ')+suspects.length :
         tr('Недостаточно наблюдений','Insufficient observations'));
     grid.replaceChildren();
@@ -1576,7 +1700,8 @@ function renderShadeMap(data) {
         button.type='button';
         button.className=c.suspect?'risk':c.days>=data.min_days?'normal':'';
         button.textContent=c.suspect?'−'+c.deficit+'%':c.days>=data.min_days?'·':'';
-        const text=tr('Азимут ','Azimuth ')+x+'–'+(x+15)+'° · '+tr('высота ','elevation ')+y+'–'+(y+10)+'° · ~'+String(c.hour).padStart(2,'0')+':00 · '+
+        const text=tr('Азимут ','Azimuth ')+x+'–'+(x+15)+'° · '+tr('высота ','elevation ')+y+'–'+(y+10)+'° · '+
+          (c.hits ? PanelState.shadeHours([c]) : '~'+String(c.hour).padStart(2,'0')+':00')+' · '+
           tr('медианное отставание ','median deficit ')+c.deficit+'% · '+tr('просадка в ','deficit on ')+c.hits+tr(' из ',' of ')+c.days+tr(' дн.',' days')+' · '+c.first+' — '+c.last;
         button.setAttribute('aria-label',text);
         button.onclick=()=>{
@@ -1594,5 +1719,5 @@ function renderShadeMap(data) {
     grid.parentElement.scrollLeft=first.offsetLeft-grid.parentElement.clientWidth/2;
   }
   tabs.forEach((b,i)=>b.onclick=()=>show(i));
-  show(0);
+  show(Math.max(0,data.arrays.findIndex(a=>(a.sensor || a.name)===root.dataset.activeArray)));
 }

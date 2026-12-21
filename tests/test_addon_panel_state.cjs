@@ -478,3 +478,36 @@ test('wiring joins each array to its inverter and uses one or multiple battery n
   assert.equal(lines()[2],'M150 50H175V50H200');
   assert.equal(lines()[4],'M150 140H175V140H200');
 });
+
+test('setup distinguishes missing bindings, broken sensors and optional features', () => {
+  const {stationCheck} = require('../addon_emhass_shadow/app/panel_state.js');
+  const values = {latitude:45, longitude:30, time_zone:'Europe/Kyiv', capacity_kwh:12,
+    panel_mppt:'sensor.mppt1',extra_pv_arrays:[{mppt:'sensor.mppt1'}],
+    tou_zones:1,tou_soc_entity_template:'number.z{n}',tou_time_entity_template:'time.z{n}'};
+  const groups = [{items:Object.entries(values).map(([key,value])=>({key,value}))}];
+  const checks = [];
+  const check = ()=>stationCheck({checks,groups});
+  assert.equal(check().fresh,true);
+  assert.equal(check().missing.length,5);
+  for (const key of check().required)
+    checks.push({key,entity:'sensor.'+key,status:'ok',state:key==='entity_grid_status'?'off':'0'});
+  assert.deepEqual(check().missing,[]);
+  assert.equal(check().fresh,false);
+  assert.equal(check().mppt,1);
+  assert.equal(check().battery,true);
+  assert.equal(check().tou,false);
+  checks.push({entity:'number.z1',status:'ok',state:'60'},{entity:'time.z1',status:'ok',state:'09:00'});
+  assert.equal(check().tou,true);
+  checks.at(-1).status='missing';
+  checks.find(c=>c.key==='entity_battery_soc').state='101';
+  assert.equal(check().tou,false);
+  assert.equal(check().battery,false);
+  assert.deepEqual(check().missing,['entity_battery_soc']);
+});
+
+test('shade hours join adjacent local observations without inventing missing hours', () => {
+  const {shadeHours} = require('../addon_emhass_shadow/app/panel_state.js');
+  assert.equal(shadeHours([{hit_hours:[9,10]},{hit_hours:[9,14]}]), '09:00–11:00, 14:00–15:00');
+  assert.equal(shadeHours([{hour:8}]),'08:00–09:00');
+  assert.equal(shadeHours([]),'');
+});

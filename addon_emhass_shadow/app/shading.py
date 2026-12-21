@@ -22,6 +22,7 @@ def arrays(opts):
 def cells(samples):
     """One vote per local date per 15° azimuth × 10° elevation bin."""
     daily = samples.groupby(["az", "el", "date"]).median().reset_index()
+    hit_hours = samples.loc[samples.loss >= DEFICIT].groupby(["az", "el"]).hour.unique()
     result = []
     for (az, el), group in daily.groupby(["az", "el"]):
         days = len(group)
@@ -34,6 +35,7 @@ def cells(samples):
                 "hits": hits,
                 "deficit": round(100 * group.loss.median()),
                 "hour": int(group.hour.median()),
+                "hit_hours": sorted(map(int, hit_hours.get((az, el), []))),
                 "first": str(group.date.min()),
                 "last": str(group.date.max()),
                 "suspect": days >= MIN_DAYS and hits >= REPEAT * days,
@@ -73,12 +75,13 @@ def analyze(opts, audit, stats, parse_hour):
     power = hourly_power(stats, ids, audit.index, parse_hour)
     limited = audit.get("possible_pv_curtailment", pd.Series(False, index=audit.index))
     valid = learning.pv_target_mask(audit) & ~limited.astype("boolean").fillna(True)
-    if len(wired) == len(configured):
-        # Also rejects stale history from a different installation.
-        valid &= (power.sum(axis=1, min_count=len(ids)) - audit.pv_measured_kw).abs() <= (
-            0.1 + 0.1 * audit.pv_measured_kw
-        )
-    power = power.loc[valid & power.ge(0).all(axis=1)]
+    power = power.where(np.isfinite(power) & power.ge(0))
+    count = power.count(axis=1)
+    delta = power.sum(axis=1) - audit.pv_measured_kw
+    tolerance = 0.1 + 0.1 * audit.pv_measured_kw
+    # Partial sums may fall below the site total when a sensor is missing.
+    valid &= (delta <= tolerance) & ((count < len(configured)) | (delta >= -tolerance))
+    power = power.loc[valid & (count >= 2)]
     if power.empty:
         return {"status": "empty"}
     mid = power.index + pd.Timedelta(minutes=30)
@@ -122,6 +125,11 @@ def analyze(opts, audit, stats, parse_hour):
                 "cells": cells(samples),
             }
         )
+    by_sensor = {row["sensor"]: row for row in result}
+    result = [
+        by_sensor.get(a.get("mppt"), {"name": a["name"], "sensor": None, "cells": [], "days": 0, "hours": 0})
+        for a in configured
+    ]
     return {
         "status": "ok",
         "arrays": result,

@@ -678,6 +678,76 @@
     #pv-topology select { font-size:16px; }
     #settings-error { flex-basis:100%; }
   }
+  #station-guide { margin-bottom:16px; min-width:0 }
+  #station-guide button,#guide-footer button,#guide-check button { min-height:44px }
+  .guide-entry { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:16px; border-radius:16px; background:linear-gradient(105deg,#183441,#1c232e); border:1px solid #324958 }
+  .guide-entry div { flex:1 1 230px }
+  .guide-entry strong { font-size:18px }
+  .guide-entry button:last-child,#guide-footer button:first-child:not(:only-child) { background:#2c3744; color:var(--text) }
+  .guide-entry small,#guide-check small { display:block; font-size:13px; color:#b0becf; margin-top:3px; font-weight:400 }
+  #view-settings:not([data-step]) :is(#guide-header,#guide-check,#guide-footer),
+  #view-settings[data-step] > :is(.settings-tools,.settings-jump,.muted,#addoncard,#settings-no-results),
+  #view-settings[data-step]:not([data-step="0"]) #entscard,
+  #view-settings[data-step]:not([data-step="4"]) #guide-check,
+  #view-settings:is([data-step="0"],[data-step="3"],[data-step="4"]) #pv-editor,
+  #view-settings:is([data-step="0"],[data-step="4"]) #optscard,
+  #view-settings[data-step] :is(#optscard,#entscard) > summary,
+  #view-settings[data-step] .optgroup > summary,
+  #view-settings[data-step] :is(.pv-quick,.pv-sensors,.wire-foot,.pv-foot button,#inverter-add),
+  #view-settings[data-step="1"] :is(.bank-slot,#bank-summary,#pv-topology),
+  #view-settings[data-step="2"] #pv-editor > p,
+  #view-settings[data-step="2"] :is(.pv-rows,.pv-add,.pv-foot),
+  #view-settings[data-step="2"] #pv-editor:has(#shared-bank .bank-fields) #opt-extra_pv_arrays { display:none !important }
+  #view-settings[data-step] { display:grid; grid-template-columns:200px minmax(0,1fr); column-gap:22px; align-items:start }
+  #view-settings[data-step] > * { grid-column:2; min-width:0 }
+  #view-settings[data-step] #station-guide { grid-column:1; grid-row:1 / span 6; position:sticky; top:12px }
+  #station-guide nav { display:flex; flex-direction:column; gap:5px }
+  #station-guide nav button { display:flex; align-items:center; gap:10px; padding:10px; background:none; color:var(--muted) }
+  #station-guide nav button[aria-current] { color:#9eeaff; background:#193342 }
+  #station-guide nav b,#guide-check b { display:grid; place-items:center; border-radius:50%; width:28px; height:28px; background:#2a3341 }
+  #station-guide nav [aria-current] b { background:var(--accent); color:#102330 }
+  #guide-header { display:block; margin-bottom:14px; border-radius:16px; padding:18px;
+    background:radial-gradient(ellipse at 0 100%,#174151 0,transparent 70%),#1d2733; border:1px solid #314452 }
+  #guide-header button { background:#ffffff0c; border:1px solid #ffffff18; min-height:42px }
+  #guide-header small { display:flex; align-items:center; gap:7px }
+  #guide-header small::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; flex:none }
+  #guide-header small.live { color:#ffd389 }
+  #guide-header p { font-size:14px }
+  #view-settings[data-step="0"] #entscard [data-i18n="discovery_note"] { display:block; margin:4px 0 12px }
+  #view-settings[data-step="0"] #entscard .entinput { min-height:38px }
+  #view-settings[data-step] #guide-check .neutral { background:#2c3441; color:#bfcddd }
+  #guide-header>div,#guide-footer { display:flex; align-items:center; justify-content:space-between; gap:10px }
+  #guide-header h2 { font-size:23px; line-height:1.2 }
+  #guide-header p { margin:8px 0; max-width:72ch; color:#c2cedd }
+  #guide-header small { color:#87d7e8 }
+  #guide-footer { margin:10px 0 20px }
+  #guide-footer button:last-child { margin-left:auto }
+  #guide-check { background:var(--card); padding:6px 16px 16px; border-radius:16px }
+  #guide-check button[data-target] { display:grid; width:100%; grid-template-columns:28px minmax(0,1fr) 12px; gap:12px; align-items:center; text-align:left; color:var(--text); background:none; padding:14px 0; border-bottom:1px solid var(--border); border-radius:0; overflow-wrap:anywhere }
+  #guide-check button:hover { background:#25303b }
+  #guide-check .pass { color:#64e3bf; background:#173b38 }
+  #guide-check .review { color:#ffc268; background:#423622 }
+  #guide-check i { font-size:22px; font-style:normal; color:var(--muted) }
+  #guide-check .secondary { margin-top:14px }
+  #view-settings[data-step] .optgroup { padding:0; margin:0 }
+  #view-settings[data-step] #optscard { margin-top:12px }
+  #view-settings[data-step] #discover { margin-bottom:8px; background:var(--accent); color:#08222f }
+  #view-settings[data-step] .pv-inverter { grid-column:1/-1 }
+  .shade-hours:not(:empty) { color:#ffca77; background:#392f24; padding:10px 14px; border-radius:10px; font-weight:600; margin:10px 0 }
+  #shade-map .shade-tabs { position:relative; flex-wrap:nowrap; overflow-x:auto; padding-bottom:4px }
+  #shade-map .shade-tabs button { flex:none; max-width:80%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  @media(max-width:900px) {
+    #view-settings[data-step] { display:block }
+    #view-settings[data-step] #station-guide { position:static }
+    #station-guide nav { flex-direction:row; gap:2px }
+    #station-guide nav button { flex:1; min-width:0; flex-direction:column; padding:6px 0; font-size:clamp(10px,2.95vw,13px); gap:4px }
+    #guide-header { padding:13px }
+    #guide-header h2 { font-size:19px }
+    #guide-header button { flex:none; padding:8px; font-size:12px }
+    .guide-entry button { flex:auto; padding:8px 10px }
+    #view-settings[data-step] .optrow { grid-template-columns:minmax(0,1fr) }
+    #guide-footer button { padding:9px 12px }
+  }
 </style>
 </head>
 <body>
@@ -1048,6 +1118,9 @@
   </div>
 </section>
 <section id="view-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+  <div id="station-guide" hidden></div>
+  <header id="guide-header"></header>
+  <div id="guide-check"></div>
   <div class="settings-jump">
     <button type="button" onclick="jumpSettings('pv-editor')" data-i18n="jump_site">Система</button>
     <button type="button" onclick="jumpSettings('entscard')" data-i18n="jump_sensors">Датчики</button>
@@ -1104,6 +1177,7 @@
 </details>
 
 
+<div id="guide-footer"></div>
 </section>
 </main>
 <dialog id="chart-dialog" class="chart-dialog" aria-labelledby="chart-dialog-title">
@@ -2188,6 +2262,7 @@ function pvRow(item, order, owners, meta) {
 }
 
 function jumpSettings(id) {
+  if (setupStep>=0 && id!=='wiring') showSetupStep(-1);
   document.getElementById('settings-search').value = '';
   filterSettings();
   const target = document.getElementById(id);
@@ -2296,6 +2371,10 @@ function renderConnections(banks) {
     const button=event.target.closest('[data-port]');
     if (!button) return;
     const target=targets[button.dataset.port];
+    if (setupStep>=0) {
+      if (target.matches('.pv-quick')) { showSetupStep(0); return; }
+      if (!target.getClientRects().length) showSetupStep(target.matches('.bank-fields') ? 2 : 1);
+    }
     if (target.matches('.pv-add')) { target.click(); return; }
     document.querySelector('.wire-edit')?.classList.remove('wire-edit');
     document.querySelector('.wire-back')?.remove();
@@ -2404,6 +2483,7 @@ function renderArrays(items, pending) {
 }
 
 function editSensors(index) {
+  if (setupStep>=0) showSetupStep(-1);
   document.getElementById('settings-search').value = '';
   filterSettings();
   document.getElementById('entscard').open = true;
@@ -3371,6 +3451,14 @@ async function loadSetup() {
     renderEntities(lastSetup.checks);
     renderOptions(lastSetup.groups);
     setupError = false;
+    renderGuide();
+    if (!offeredSetup && lastSetup.groups.length && lastSetup.checks.length) {
+      offeredSetup = true;
+      if (PanelState.stationCheck(lastSetup).fresh && !document.getElementById('view-now').hidden) {
+        selectTab('settings');
+        showSetupStep(0);
+      }
+    }
     renderOverview();
   } catch (e) { console.error(e); setupError = true; renderOverview(); }
 }
