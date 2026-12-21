@@ -160,7 +160,9 @@ def test_a_proven_blend_reaches_the_plan(fake_site, monkeypatch):  # noqa: F811
     entry = learning.read_forecast_log(fake_site["data"] / "forecast_log.jsonl")[-1]
     assert entry["pv_stages"]["solcast"]["on"] is True
     raw = entry["pv"]["p50"]
-    assert entry["pv_stages"]["solcast"]["p50"] == [round(0.5 * v + 4.5, 3) for v in raw]
+    # The log rounds the input to 4 decimals and the blended result to 3 independently.
+    np.testing.assert_allclose(entry["pv_stages"]["solcast"]["p50"], np.array(raw) * 0.5 + 4.5,
+                               rtol=0, atol=0.0005251)
     assert sum(report["hourly"]["pv_p50_kw"]) > sum(plain["hourly"]["pv_p50_kw"])
     assert any("Solcast" in line for line in report["notification"].splitlines())
 

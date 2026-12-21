@@ -19,6 +19,7 @@ ADDON = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ADDON / "app"), str(ADDON / "src")]
 import adapter  # noqa: E402
 import optimize  # noqa: E402
+import policy  # noqa: E402
 
 from emhass.battery_backtest import Battery, Dispatch, ReplayStep, simulate  # noqa: E402
 
@@ -40,7 +41,12 @@ def select_forecast(log, start):
     if len(times) < 24 or not times.equals(pd.date_range(start, periods=len(times), freq="h")):
         return None
     keys = ("pv_p10_used", "pv_p50_used", "pv_p90_used", "load_p50_used", "reserve_kwh_by_hour")
-    return times, {key: run[key][i:] for key in keys}, run["issue_utc"]
+    if "pv_adaptive_used" in run:
+        keys += ("pv_adaptive_used",)
+    fc = {key: run[key][i:] for key in keys}
+    if "agreement" in run:
+        fc.update(agreement=run["agreement"], outage=run["outage_regime"])
+    return times, fc, run["issue_utc"]
 
 
 def split_hour(start, outages):
@@ -93,7 +99,7 @@ def dispatch(battery, soc, target, enabled, hours, surplus):
     return Dispatch(target)
 
 
-def run(data, initial=None, ignore_outages=False):
+def run(data, initial=None, ignore_outages=False, scenarios=SCENARIOS):
     opts, zones = data["options"], data["zones"]
     if not opts["tariff_enabled"] or any(z["from"][3:5] != "00" for z in zones):
         raise ValueError("Requires two-rate tariff and hourly TOU boundaries")
@@ -133,7 +139,7 @@ def run(data, initial=None, ignore_outages=False):
         if not socs:
             if initial is None:
                 initial = float(audit.loc[start - HOUR, "soc_mean"])
-            socs = dict.fromkeys(SCENARIOS, initial)
+            socs = dict.fromkeys(scenarios, initial)
         elif start != previous_end:
             raise ValueError("Cannot carry charge across a gap in the replay")
         previous_end = start + 24 * HOUR
@@ -153,7 +159,12 @@ def run(data, initial=None, ignore_outages=False):
             "variants": {},
         }
         for name, soc in socs.items():
-            settings, floors = targets(opts, zones, times, fc, soc, name, bias)
+            variant = name
+            if name in policy.PRIORITIES:
+                reserve = [min(high, low + k / opts["capacity_kwh"]) for k in fc["reserve_kwh_by_hour"]]
+                variant = policy.night_scenario(dict(opts, priority_mode=name), soc, reserve,
+                                                fc["outage"], fc["agreement"])["pv"]
+            settings, floors = targets(opts, zones, times, fc, soc, variant, bias)
             result = {
                 "cost": 0.0,
                 "peak": 0.0,
@@ -166,6 +177,7 @@ def run(data, initial=None, ignore_outages=False):
                 "throughput": 0.0,
                 "trace": [],
                 "target": settings[0][0],
+                "scenario": variant,
             }
             for i, (stamp, row) in enumerate(part.iterrows()):
                 solar, load = row.pv_measured_kw, row.load_kw

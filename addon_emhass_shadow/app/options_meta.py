@@ -356,8 +356,8 @@ OPTION_META = {
         "type": "select", "choices": ["resilience", "balanced", "economy"],
         "label": "Приоритет",
         "label_en": "Priority",
-        "hint": "Насколько осторожно считать план. economy — на солнечный день: ночной заряд рассчитан на солнце P90, резерв под 80% отключений серии; balanced — среднее солнце (P50), резерв под 90%; resilience — на пасмурный день (солнце P10), резерв под 95% и запас 1–2 ч. Нагрузка во всех режимах — медианная (P50). Автонастройка выбирает только среди вариантов, которые разрешает приоритет.",
-        "hint_en": "How cautious the plan is. economy: a sunny day — the night charge is sized for sun P90, the reserve for 80% of the series' outages; balanced: median sun (P50), reserve for 90%; resilience: a gloomy day (sun P10), reserve for 95% plus 1–2 h. The load scenario is the median (P50) in every mode. Autotune only picks among the options the priority allows.",
+        "hint": "Надёжность — P10 и резерв под 95% отключений серии с запасом 1–2 ч. Баланс — P50 и резерв под 90%, при сочетании рисков — P10. Экономия — P90 и резерв под 80%, при риске — P50. Учитываются серия отключений, заряд около резерва и расхождение прогнозов. Ночной сценарий применяется при включённом тарифе. Нагрузка всегда P50.",
+        "hint_en": "Resilience uses P10 and reserves for 95% of outages plus 1–2 h. Balanced uses P50 and 90%, moving to P10 for combined risks. Economy uses P90 and 80%, moving to P50 for any risk. Risks include an outage series, low charge and uncertain forecasts. Night scenarios require a tariff. Load stays at P50.",
     },
     # --- Tariff -------------------------------------------------------------
     "tariff_enabled": {

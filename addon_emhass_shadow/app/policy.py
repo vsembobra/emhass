@@ -13,9 +13,9 @@ against outages of a live series:
 
 The priority is how cautious the owner wants the plan to be, in two places:
 
-* the forecast scenario the night charge is sized for: economy counts on the
-  optimistic sun (P90), balanced on the median (P50), resilience on the
-  pessimistic one (P10). The load scenario is always the median: its spread
+* the starting scenario for overnight charging. Economy starts at P90,
+  balanced at P50, resilience at P10. Risk signals can move the first two
+  one step toward less solar. The load scenario is always the median: its spread
   is far narrower than the sun's, and letting it swing the night charge
   overshoots;
 * a live outage series: which quantile of the series' outage durations the
@@ -266,3 +266,21 @@ def outage_in_progress(
         "shortfall_kwh": round(shortfall, 2),
         "cut_kw": round(shortfall / cautious, 2) if shortfall > 0 else 0.0,
     }
+
+
+def night_scenario(opts, soc, floors, outage, agreement):
+    """Only move toward more reserve within the owner's allowed PV scenarios."""
+    base = priority(opts)["forecast"]
+    if not opts.get("tariff_enabled") or base["pv"] == "p10":
+        return dict(base)
+    # Compare stored energy with the highest required floor over the next day.
+    low = soc <= max(floors[:24], default=0) + 0.10
+    uncertain = agreement in ("low", "unknown")
+    if base["pv"] == "p90":
+        cautious = uncertain or low or outage
+    else:
+        cautious = (outage and (uncertain or low)) or (uncertain and low)
+    if not cautious:
+        return dict(base)
+    risks = [k for k, on in (("outage", outage), ("low_soc", low), ("uncertain", uncertain)) if on]
+    return {"pv": "p50" if base["pv"] == "p90" else "p10", "load": "p50", "risks": risks}

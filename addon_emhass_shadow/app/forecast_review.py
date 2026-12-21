@@ -52,7 +52,7 @@ def weather_weights(log, audit, now, tz):
     return result
 
 
-def horizons(log, audit, now, tz):
+def horizons(log, audit, now, tz, pv_scope=None):
     """Average absolute errors within each measured hour before averaging across hours."""
     actual = {k: learning.actual_series(audit, k).dropna().to_dict() for k in ("load", "pv")}
     groups = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
@@ -79,6 +79,8 @@ def horizons(log, audit, now, tz):
             if window and window <= start < window + timedelta(hours=24):
                 labels.append("night")
             for target, measured in actual.items():
+                if target == "pv" and pv_scope and entry.get("pv_scope") != pv_scope:
+                    continue
                 values = entry.get(f"{target}_p50_used") or []
                 if start in measured and i < len(values) and values[i] is not None:
                     for label in labels:

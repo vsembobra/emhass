@@ -276,6 +276,12 @@ class PvQuantileBundle:
         )
         features["sun_elevation_deg"] = sun["apparent_elevation"].to_numpy()
         features["sun_azimuth_deg"] = sun["azimuth"].to_numpy()
+        # The persisted feature list also drives inference on old weather archives.
+        if "sun_fraction" in self.features:
+            features["sun_fraction"] = features["poa_forecast_kw"] / clearsky.clip(lower=0.1)
+            for key in self.features:
+                if key not in features:
+                    features[key] = frame.get(key, np.nan)
         return features, clearsky
 
     @classmethod

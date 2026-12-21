@@ -48,6 +48,7 @@ def test_single_report_matches_baseline(fake_site):  # noqa: F811
     report.pop("replay")  # added in 0.43.0
     report["data"].pop("weather_comparison")  # added in 0.43.0
     report["data"].pop("forecast_horizons")
+    report["data"].pop("pv_sources")
     report.pop("outage_stats")  # added in 0.42.0
     got = _normalised(json.loads(json.dumps(report, default=str)), str(fake_site["data"]))
     baseline = json.loads(BASELINE.read_text(encoding="utf-8"))

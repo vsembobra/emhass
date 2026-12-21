@@ -44,6 +44,7 @@ import optimize
 import options_meta
 import pandas as pd
 import policy
+import pv_lab
 import settings_lists
 import snow
 import solcast
@@ -1491,7 +1492,14 @@ def archive_weather(site) -> tuple[pd.DataFrame, str, bool]:
     archive.mkdir(parents=True, exist_ok=True)
     stale = False
     try:
-        with urllib.request.urlopen(url, timeout=30, context=TLS_CONTEXT) as response:
+        extended = url.replace(variables, variables + ",cloud_cover_low,cloud_cover_mid,cloud_cover_high")
+        try:
+            response = urllib.request.urlopen(extended, timeout=30, context=TLS_CONTEXT)
+        except urllib.error.HTTPError as error:
+            if error.code != 400:
+                raise
+            response = urllib.request.urlopen(url, timeout=30, context=TLS_CONTEXT)
+        with response:
             body = response.read().decode("utf-8")
         received = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         data_store.write_text(archive / f"{received}.json", body)
@@ -3220,7 +3228,7 @@ def pv_weather_frame(
         at("direct_normal_irradiance", after),
         at("diffuse_radiation", after),
     )
-    return pd.DataFrame(
+    frame = pd.DataFrame(
         {
             "pv_measured_kw": np.nan,
             "poa_forecast_kw": poa,
@@ -3229,6 +3237,10 @@ def pv_weather_frame(
         },
         index=middle,
     )
+    for name in pv_lab.WEATHER_FEATURES:
+        if name + suffix in weather:
+            frame[name] = mean_of_ends(name) if name.startswith("cloud") else at(name, after)
+    return frame
 
 
 def site_pv_geometry(opts: dict, estimated_from_data: bool = False) -> PvGeometry | PvArrays:
@@ -4154,6 +4166,13 @@ class RunFacts:
     writes: Writes
 
 
+def pv_scope(site, opts, inverter_set, method):
+    geometry = sorted((a["kwp"], a["tilt_deg"], a["azimuth_deg"]) for a in pv_arrays_report(opts))
+    config = [site["latitude"], site["longitude"], weather_models.selected(site), geometry,
+              inverter_set, opts.get("entity_pv_power"), opts.get("solcast_rooftop_id"), method]
+    return hashlib.sha256(json.dumps(config).encode()).hexdigest()[:20]
+
+
 def _compare_weather(site, opts, starts, bundle, auto, log, audit, issue, tz):
     """Pass all fresh weather inputs through the same site PV predictor."""
     alternatives = [m for m in weather_models.MODEL_IDS if m != "auto"]
@@ -4181,8 +4200,7 @@ def _compare_weather(site, opts, starts, bundle, auto, log, audit, issue, tz):
     if any(b.shape != (3, len(starts)) or not np.isfinite(b).all() for b in bands.values()):
         raise ValueError("invalid weather prediction")
     sites = [site["latitude"], site["longitude"], bool(bundle is not None), pv_arrays_report(opts)]
-    prior = [e for e in log if e.get("weather_site") == sites]
-    comparison = review.weather_weights(prior, audit, issue, tz)
+    comparison = review.weather_weights(log, audit, issue, tz)  # already scoped by physical configuration
     candidates = {"weather_site": sites, "weather_p50": {m: b[1].round(4).tolist() for m, b in bands.items()}}
     mixed = sum(bands[m] * w for m, w in comparison["weights"].items())
     return comparison, candidates, mixed.tolist()
@@ -4299,19 +4317,22 @@ def _forecast(
         load_prediction[f"load_{q}_kw"].to_numpy(dtype=float).tolist() for q in ("p10", "p50", "p90")
     )
     log = learning.read_forecast_log(DATA / "forecast_log.jsonl")
+    scope = pv_scope(site, opts, inverter_set, pv_method)
+    pv_log = [e for e in log if e.get("pv_scope") == scope]
+    changed_site = bool(log and log[-1].get("pv_scope") != scope)
     comparison, candidates = None, {}
     if model == "auto":
         comparison = {"status": "unavailable", "weights": {"auto": 1}}
         if weather is not None and not weather_stale:
             try:
                 comparison, candidates, mixed = _compare_weather(
-                    site, opts, starts_plan, pv_bundle, (pv_p10, pv_p50, pv_p90), log, audit, issue, tz
+                    site, opts, starts_plan, pv_bundle, (pv_p10, pv_p50, pv_p90), pv_log, audit, issue, tz
                 )
                 pv_p10, pv_p50, pv_p90 = mixed
             except Exception as exc:
                 print(f"Weather comparison skipped: {exc}", flush=True)
     try:
-        horizons = review.horizons(log, audit, issue, tz)
+        horizons = review.horizons(log, audit, issue, tz, pv_scope=scope)
     except (TypeError, KeyError, ValueError) as exc:
         print(f"Forecast metrics skipped: {exc}", flush=True)
         horizons = {}
@@ -4332,7 +4353,7 @@ def _forecast(
         except (OSError, ValueError):
             previous_checks = {}
         pv_checks = learning.stage_checks(
-            learning.read_forecast_log(DATA / "forecast_log.jsonl"), audit, issue, previous_checks
+            pv_log, audit, issue, {} if changed_site else previous_checks
         )
         checks_path.parent.mkdir(parents=True, exist_ok=True)
         checks_path.write_text(json.dumps(pv_checks, ensure_ascii=False), encoding="utf-8")
@@ -4383,11 +4404,11 @@ def _forecast(
         blend_state = DATA / "solcast_blend_state.json"
         try:
             try:
-                was_on = data_store.read_json(blend_state).get(pv_method) is True
+                was_on = not changed_site and data_store.read_json(blend_state).get(pv_method) is True
             except (OSError, ValueError, AttributeError):
                 was_on = False
             pv_solcast = solcast_blend.learn(
-                learning.read_forecast_log(DATA / "forecast_log.jsonl"),
+                pv_log,
                 audit,
                 issue,
                 pv_method,
@@ -4414,7 +4435,7 @@ def _forecast(
     pv_ensemble: dict | None = None
     try:
         pv_spread = ensemble.spread(fetch_ensemble(site), starts_plan)
-        pv_ensemble = ensemble.learn(learning.read_forecast_log(DATA / "forecast_log.jsonl"), audit, issue)
+        pv_ensemble = ensemble.learn(pv_log, audit, issue)
         pv_ensemble["available"] = bool(np.isfinite(pv_spread).any())
         pv_stage(
             "ensemble",
@@ -4458,8 +4479,8 @@ def _forecast(
     pv_nowcast = None
     try:
         pv_nowcast = learning.nowcast_state(
-            weather_models.scoped(DATA / "pv_nowcast.json", model),
-            learning.read_forecast_log(DATA / "forecast_log.jsonl"),
+            weather_models.scoped(DATA / f"pv_nowcast_{scope}.json", model),
+            pv_log,
             audit,
             issue,
         )
@@ -4474,6 +4495,46 @@ def _forecast(
     except Exception as exc:
         pv_nowcast = None
         self_learning_error = self_learning_error or _failure(exc)
+
+    candidates["pv_scope"] = scope
+    if weather is not None:
+        try:
+            geometry = pv_bundle.geometry if pv_bundle else site_pv_geometry({**opts, **site})
+            inputs = pv_weather_frame(geometry, weather, starts_plan)
+            shadow = dict(candidates, issue_utc=issue.isoformat(), starts_utc=[t.isoformat() for t in starts_plan],
+                          pv={"p50": raw_pv[1]}, solcast=solcast_block)
+            for name, col in (("physical_kw", "poa_forecast_kw"), ("cloud_pct", "cloud_cover_pct")):
+                shadow[name] = [round(v, 4) if np.isfinite(v) else None for v in inputs[col]]
+            actual = learning.actual_series(audit, "pv").where(~pv_sink_limited_mask(audit, opts.get("max_charge_kw")))
+            scores = pv_lab.weights(pv_log, actual, issue)
+            ceiling = np.minimum(geometry.kwp, 1.2 * clear_sky_power_kw(geometry, starts_plan + HALF_HOUR).to_numpy())
+            recent = pv_lab.recent_mix(pv_log, actual, issue)
+            mixed, corrected = pv_lab.predict(shadow, scores, recent, ceiling)
+            # Keep the original curve even after promotion so rollback is scored fairly.
+            shadow.update(baseline_kw=list(pv_p50), shadow_mix=mixed, shadow_nowcast=corrected)
+            decisions = pv_lab.select(pv_log, actual, issue, tz)
+            blocked = weather_stale or pv_method != "model" or snow_loss_pct > 0
+            if blocked:
+                for decision in decisions.values():
+                    decision["model"] = "base"
+            else:
+                candidates["baseline_kw"] = list(pv_p50)
+            selected = pv_lab.choose(shadow, decisions, pv_p10, pv_p90)
+            summary = pv_lab.summary(shadow, selected, weather_stale)
+            summary.update(selection=decisions, weather_model="sun_fraction" in getattr(pv_bundle, "features", ()))
+            pv_p50 = selected
+            if opts.get("tariff_enabled"):
+                windows = optimize.cheap_runs(starts_plan, tz, optimize._cheap_windows(opts))
+                if windows and windows[0][0] < HORIZON_HOURS:
+                    # At noon the next 24 h still contain today's sun. Compare from the charge window.
+                    offset = windows[0][0]
+                    summary["night_agreement"] = pv_lab.summary(shadow, selected, weather_stale, offset)["agreement"]
+            summary.update(mix=round(sum(mixed[:24]), 2), adaptive=round(sum(corrected[:24]), 2),
+                           solcast_weight=(pv_solcast or {}).get("weight", 0) if solcast_block else None)
+            candidates.update(physical_kw=shadow["physical_kw"], cloud_pct=shadow["cloud_pct"],
+                              shadow_mix=mixed, shadow_nowcast=corrected, source_summary=summary)
+        except (KeyError, TypeError, ValueError, IndexError) as exc:
+            print(f"PV experiment skipped: {exc}", flush=True)
 
     pv_day = pv_day2 = None
     if weather is not None:
@@ -4870,10 +4931,13 @@ def _optimize(
                 float(forecast.load_prediction["load_p50_kw"].iloc[i]) for i in range(PLAN_HOURS)
             ]
             opt_opts = dict(opts, capacity_kwh=float(opts["capacity_kwh"]) * reserve.soh)
-            # The night charge is sized for the owner's sun scenario:
-            # optimistic, median or pessimistic (priority_mode); the load
-            # scenario is always the median.
-            scenario = policy.priority(opts)["forecast"]
+            # Risk may shift the solar scenario but never reduces the reserve floor.
+            summary = forecast.candidates.get("source_summary", {})
+            scenario = policy.night_scenario(
+                opts, float(inverter.battery_now) / 100, reserve.reserve_floors_plan,
+                bool(reserve.regime["active"] or reserve.grid_down),
+                summary.get("night_agreement", summary.get("agreement", "unknown")),
+            )
             pv_by_q = {"p10": forecast.pv_p10, "p50": forecast.pv_p50, "p90": forecast.pv_p90}
             optimizer_plan = optimize.run_plan(
                 starts_plan, forecast.pv_p50, load_p50, bms.floors_plan,
@@ -5220,7 +5284,7 @@ def _detail_lines(facts: RunFacts) -> list[str]:
         scenario = facts.optimizer_plan.get("night_scenario")
         if facts.optimizer_plan.get("tariff_enabled") and scenario:
             mode = str(facts.opts.get("priority_mode", policy.DEFAULT_PRIORITY))
-            day = {"economy": "оптимистичный", "balanced": "средний"}.get(mode, "пессимистичный")
+            day = {"p90": "оптимистичный", "p50": "средний"}.get(scenario["pv"], "пессимистичный")
             lines.append(
                 f"• Ночной заряд рассчитан на {day} день: солнце {scenario['pv'].upper()}, "
                 f"нагрузка {scenario['load'].upper()} (приоритет {mode})"
@@ -5478,6 +5542,7 @@ def _build_report(facts: RunFacts, lines: list[str], summary: list[str]) -> dict
             "weather_archive": forecast.weather_name,
             "weather_model": forecast.model,
             **({"weather_comparison": forecast.comparison} if forecast.comparison else {}),
+            **({"pv_sources": forecast.candidates["source_summary"]} if "source_summary" in forecast.candidates else {}),
             "forecast_horizons": forecast.horizons,
             "weather_stale": forecast.weather_stale,
             "models_learning": forecast.models_learning,

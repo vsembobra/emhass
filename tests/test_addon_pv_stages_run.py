@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
+import time_machine
 
 ADDON = Path(__file__).resolve().parent.parent / "addon_emhass_shadow"
 sys.path.insert(0, str(ADDON / "src"))
@@ -43,6 +44,8 @@ def test_stages_and_ensemble_spread_are_logged_and_reported(fake_site, monkeypat
     assert entry["pv_stages"]["ensemble"] == {"on": False}
 
 
+# The simulated snowfall must occur at night. Daylight readings prove the panels clear.
+@time_machine.travel(datetime(2026, 12, 21, 2, tzinfo=UTC), tick=False)
 def test_a_switched_off_snow_closure_is_logged_but_not_applied(fake_site, monkeypatch):  # noqa: F811
     clear_sky = pipeline.archive_weather
 

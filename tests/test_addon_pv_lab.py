@@ -1,0 +1,205 @@
+"""Forecast candidates cannot change a live inverter plan."""
+
+import sys
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "addon_emhass_shadow" / "tools"))
+import pv_replay as lab  # noqa: E402
+
+from tests.test_addon_pipeline_run import fake_site  # noqa: E402,F401
+
+pv = lab.pv_lab
+p = lab.p
+
+
+def entry():
+    hours = pd.date_range("2026-12-21T06:00Z", periods=24, freq="h")
+    return {
+        "starts_utc": [t.isoformat() for t in hours],
+        "issue_utc": "2026-12-21T05:00:00+00:00",
+        "pv": {"p50": [1.0] * 24},
+        "shadow_mix": [2.0] * 24,
+        "physical_kw": [3.0] * 24,
+    }
+
+
+def test_shadow_uses_only_completed_hours_and_never_exceeds_ceiling():
+    row = entry()
+    actual = pd.Series([4.0, 6.0, 100.0], index=pd.to_datetime(row["starts_utc"][:3]))
+    issue = actual.index[-1]
+    recent = pv.recent_mix([row], actual, issue)
+    assert recent["actual_kwh"] == 10 and recent["forecast_kwh"] == 4
+    scores = pv.weights([row], actual, issue)
+    assert scores[(None, True), "physical"] > scores[(None, True), "model"]
+    assert pv.weights([row], actual.iloc[:2], issue) == scores
+    mix, corrected = pv.predict(row, {}, recent, [3.0] * 24)
+    assert mix[0] == 2 and corrected[0] == 3 and corrected[4] == 2
+    assert row["pv"]["p50"] == [1.0] * 24
+
+
+def test_incomplete_sources_cannot_create_false_agreement():
+    row = entry()
+    row["physical_kw"][0] = None
+    assert pv.summary(row, [1] * 24, False)["agreement"] == "unknown"
+    row["solcast"] = {"p50": [3] * 24}
+    assert pv.summary(row, [1] * 24, False)["agreement"] == "low"
+    assert pv.summary(row, [1] * 24, True)["agreement"] == "unknown"
+
+
+def test_identity_tracks_location_and_geometry_but_not_name():
+    opts = {"panel_kwp": 7, "panel_tilt_deg": 26, "panel_azimuth_deg": 195}
+    site = {"latitude": 45, "longitude": 34}
+    key = p.pv_scope(site, opts, None, "model")
+    assert p.pv_scope(site, dict(opts, panel_name="East"), None, "model") == key
+    assert p.pv_scope(dict(site, latitude=47), opts, None, "model") != key
+    assert p.pv_scope(site, dict(opts, panel_kwp=4), None, "model") != key
+    assert p.pv_scope(site, opts, "second", "model") != key
+
+
+def test_shadow_roundtrip_and_location_change(fake_site, monkeypatch):  # noqa: F811
+    seen = []
+
+    def spy(log, *args):
+        seen.append(len(log))
+        return {}
+
+    monkeypatch.setattr(pv, "weights", spy)
+    report = p.run()
+    [saved] = lab.learning.read_forecast_log(fake_site["data"] / "forecast_log.jsonl")
+    assert len(saved["shadow_nowcast"]) == len(saved["starts_utc"])
+    assert report["data"]["pv_sources"]["plan"] == pytest.approx(
+        sum(saved["pv_p50_used"][:24]), abs=0.02
+    )
+    p.run()
+    fake_site["setup"](latitude=49.8)
+    p.run()
+    assert seen == [0, 1, 0]
+
+
+def test_weather_features_include_layers_when_present():
+    geometry = p.PvGeometry(45, 34, 26, 195, 7)
+    times = pd.date_range("2026-12-21T09:30Z", periods=2, freq="h")
+    frame = pd.DataFrame(
+        {
+            "pv_measured_kw": [0.0, 0.0],
+            "poa_forecast_kw": [2.0, 3.0],
+            "cloud_cover_pct": [80.0, 85.0],
+            "temp_air_c": [6.0, 7.0],
+            "cloud_cover_low": [0.0, 70.0],
+            "cloud_cover_mid": [30.0, 40.0],
+            "cloud_cover_high": [80.0, 15.0],
+            "direct_normal_irradiance": [105.0, 90.0],
+            "diffuse_radiation": [100.0, 150.0],
+        },
+        index=times,
+    )
+    model = pv.WeatherBundle(geometry, 1.2, 0.1, boosters={})
+    features, clear = model._features(frame)
+    for key in (
+        "cloud_cover_low",
+        "cloud_cover_mid",
+        "cloud_cover_high",
+        "direct_normal_irradiance",
+        "diffuse_radiation",
+    ):
+        assert features[key].equals(frame[key])
+    assert (features.sun_fraction == frame.poa_forecast_kw / clear).all()
+
+
+def test_history_retries_without_unsupported_cloud_layers(monkeypatch):
+    import urllib.error
+    from io import BytesIO
+
+    requests = []
+
+    def fetch(request, **kwargs):
+        requests.append(request.full_url)
+        if len(requests) == 1:
+            raise urllib.error.HTTPError(request.full_url, 400, "Unsupported field", {}, None)
+        return BytesIO(b'{"hourly":{"time":["2026-12-20T09:00"],"cloud_cover_previous_day1":[65]}}')
+
+    monkeypatch.setattr(lab.retrain.urllib.request, "urlopen", fetch)
+    day = pd.Timestamp("2026-12-20")
+    weather = lab.retrain._fetch_weather_chunk({"latitude": 45, "longitude": 34}, day, day)
+    assert "cloud_cover_low_previous_day1" in requests[0]
+    assert "cloud_cover_low_previous_day1" not in requests[1]
+    assert weather.cloud_cover_previous_day1.tolist() == [65]
+
+
+def test_selection_is_causal_and_rolls_back():
+    hours = pd.date_range("2026-12-01T00:00Z", periods=24 * 10, freq="h")
+    actual = pd.Series(2.0, index=hours)
+    log = []
+    for issue in hours[::24]:
+        log.append(
+            {
+                "issue_utc": issue.isoformat(),
+                "starts_utc": [t.isoformat() for t in pd.date_range(issue, periods=24, freq="h")],
+                "baseline_kw": [1.0] * 24,
+                "shadow_mix": [2.0] * 24,
+                "shadow_nowcast": [3.0] * 24,
+            }
+        )
+    early = pv.select(log, actual, hours[24 * 6], "UTC")
+    assert early["near"]["model"] == early["ahead"]["model"] == "base"
+    picks = pv.select(log, actual, hours[-1], "UTC")
+    assert picks["near"]["model"] == picks["ahead"]["model"] == "mix"
+    chosen = pv.choose(log[-1], picks, [0.0] * 24, [1.5] * 24)
+    assert chosen == [1.0] + [1.5] * 23
+    worse = pv.select(log, actual - 1, hours[-1], "UTC")
+    assert worse["near"]["model"] == worse["ahead"]["model"] == "base"
+
+
+@pytest.mark.parametrize(
+    ("mode", "normal", "risk"),
+    [("resilience", "p10", "p10"), ("balanced", "p50", "p10"), ("economy", "p90", "p50")],
+)
+def test_night_scenario_respects_owner(mode, normal, risk):
+    opts = {"priority_mode": mode, "tariff_enabled": True}
+    assert p.policy.night_scenario(opts, 0.8, [0.3], False, "high")["pv"] == normal
+    cautious = p.policy.night_scenario(opts, 0.35, [0.3], True, "low")
+    assert cautious["pv"] == risk and cautious["load"] == "p50"
+    assert (
+        p.policy.night_scenario(dict(opts, tariff_enabled=False), 0.35, [0.3], True, "low")["pv"]
+        == normal
+    )
+    assert p.policy.priority(opts)["forecast"]["pv"] == normal
+
+
+def test_weather_candidate_roundtrip(tmp_path):
+    geometry = p.PvGeometry(45, 34, 26, 195, 7)
+    times = pd.date_range("2026-12-01T00:00Z", periods=24 * 10, freq="h")
+    frame = pd.DataFrame(
+        {
+            "pv_measured_kw": 1.0,
+            "poa_forecast_kw": 2.0,
+            "cloud_cover_pct": 30.0,
+            "temp_air_c": 10.0,
+            "cloud_cover_low": 20.0,
+        },
+        index=times,
+    )
+    model = pv.WeatherBundle.fit(frame, geometry, params={"n_jobs": 1, "n_estimators": 3})
+    model.save(tmp_path)
+    loaded = p.PvQuantileBundle.load(tmp_path)
+    assert "sun_fraction" in loaded.features
+    pd.testing.assert_frame_equal(model.predict(frame), loaded.predict(frame))
+    assert loaded.predict(frame.drop(columns="cloud_cover_low")).notna().all().all()
+
+
+def test_night_risk_uses_sun_after_cheap_window_begins():
+    forecast = {"pv": {"p50": [1.0] * 48}, "physical_kw": [1.0] * 24 + [4.0] * 24}
+    assert pv.summary(forecast, [1.0] * 48, False)["agreement"] == "high"
+    assert pv.summary(forecast, [1.0] * 48, False, 12)["agreement"] == "low"
+
+
+def test_priority_controls_live_plan(fake_site, monkeypatch):  # noqa: F811
+    fake_site["setup"](tariff_enabled=True, priority_mode="economy")
+    monkeypatch.setattr(pv, "summary", lambda *args: {"agreement": "low"})
+    result = p.run()
+    scenario = result["advisory"]["optimizer"]["night_scenario"]
+    assert scenario["pv"] == "p50"
+    assert "uncertain" in scenario["risks"]

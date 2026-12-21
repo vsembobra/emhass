@@ -582,17 +582,44 @@ price, it **does not charge from the grid at all** (a charge/discharge cycle
 loses about 10%). By sunrise, the battery **discharges to the reserve** to
 make room for solar.
 
-**Overnight charging for the priority scenario.** The plan uses the central
-forecast, while the overnight zone holds enough energy until the next
-cheap night under the scenario selected by `priority_mode`. Load uses the
-median P50 in all modes because its uncertainty is much narrower than
-solar's:
+**Automatic solar forecast selection.** At retraining, the extended weather
+model competes with the standard model on held-out measurements. It needs
+at least 24 hours across seven days, over 5% less mean absolute error, a win
+on a majority of days and no increase in quantile loss. The winner still
+has to pass the existing comparison with the installed model.
 
-| Priority | Solar | Overnight charging |
+Between retraining runs, the add-on compares the original forecast, the
+weighted blend and the corrected blend for 1–4 h and 5–24 h separately.
+It scores each measured hour once per horizon over the last 14 days.
+The same minimum sample, daily majority and error improvement apply.
+When evidence disappears, the original forecast takes over. A blend can
+only change P50 within the existing P10–P90 band. Stale weather, fallback
+operation and snow losses keep the original forecast. Historical errors
+from another location or panel configuration do not qualify.
+
+**Overnight charging for the priority scenario.** With a cheap tariff window,
+the owner’s priority determines the solar scenarios available for charging.
+Load stays at P50. The risk signals are an active outage series or current
+outage, charge within 10 percentage points of the highest required reserve
+in the next 24 hours or lower, and uncertain solar input. The latter means
+stale or insufficient data, or a spread above 50% of the source mean
+(with a 1 kWh denominator floor). These are policy thresholds, not probabilities.
+
+| Priority | Normal | More cautious |
 |---|---|---|
-| `economy` | P90 | Buy less overnight to leave more room for solar. If the day is cloudy, buy the shortfall during the day. |
-| `balanced` | P50 | For an average day |
-| `resilience` | P10 | For a cloudy day: almost no daytime purchases, even with little solar |
+| `economy` | P90 | P50 for any risk signal |
+| `balanced` | P50 | P10 for two or more signals |
+| `resilience` | P10 | P10 throughout |
+
+The reserve floor and BMS calibration remain separate constraints.
+To compare archived forecasts and simulate charging offline, run
+`python addon_emhass_shadow/tools/pv_replay.py output/*.zip` from the
+repository root. The 14-day replay uses historical load forecasts and
+reserve floors, the current array geometry, hourly grid status and
+previous-day weather. For sites with tariffs disabled, the night test
+alone assumes a 23:00–07:00 window and import prices of 1 and 2.
+Matched days reset SOC to the preceding hour's measured mean. Continuous
+runs carry it forward. The report lists infeasible days separately.
 
 For the hours until the next cheap night, the difference between the
 scenario and the central forecast is subtracted from the central plan.
@@ -740,8 +767,7 @@ Groups:
   `00:00-07:00`, with commas between multiple windows),
   `tariff_cheap_price`, `tariff_normal_price`.
 - **Priority:** `priority_mode` (`economy` / `balanced` / `resilience`) —
-  the scenario used for overnight charging (optimistic, central, or
-  pessimistic solar and load forecasts) and the reserve held during an
+  the allowed solar scenarios for overnight charging and the reserve held during an
   outage series (covering 80 / 90 / 95% of outage durations).
 - **Outages and reliability:** `outage_memory_days`,
   `reserve_cold_start_hours`, `reserve_pv_aware`.

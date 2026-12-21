@@ -22,6 +22,7 @@ import math
 import os
 import shutil
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import replace
@@ -35,6 +36,7 @@ import learning
 import numpy as np
 import pandas as pd
 import pipeline
+import pv_lab
 import weather_models
 
 from emhass.load_quantiles import (
@@ -444,12 +446,15 @@ def _fit_load(
     return {**result, "status": "promoted", "trained_until": grid.index[-1].isoformat()}
 
 
-def _fetch_weather_chunk(site: dict, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+def _fetch_weather_chunk(site: dict, start: pd.Timestamp, end: pd.Timestamp, *, layers=True) -> pd.DataFrame:
+    variables = list(WEATHER_VARIABLES)
+    if layers:
+        variables.extend(f"cloud_cover_{level}_previous_day1" for level in ("low", "mid", "high"))
     query = urllib.parse.urlencode(
         {
             "latitude": site["latitude"],
             "longitude": site["longitude"],
-            "hourly": ",".join(WEATHER_VARIABLES),
+            "hourly": ",".join(variables),
             "start_date": str(start.date()),
             "end_date": str(end.date()),
             "timezone": "UTC",
@@ -458,8 +463,13 @@ def _fetch_weather_chunk(site: dict, start: pd.Timestamp, end: pd.Timestamp) -> 
     )
     url = f"https://previous-runs-api.open-meteo.com/v1/forecast?{query}"
     request = urllib.request.Request(url, headers={"User-Agent": "emhass-shadow-addon"})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        payload = json.loads(response.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        if layers and error.code == 400:
+            return _fetch_weather_chunk(site, start, end, layers=False)
+        raise
     frame = pd.DataFrame(payload["hourly"])
     frame["start_utc"] = pd.to_datetime(frame.pop("time"), utc=True)
     return frame.set_index("start_utc").sort_index()
@@ -660,13 +670,23 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
         except ValueError:
             pass  # too few usable calibration rows: keep zero offsets
     else:
-        challenger = PvQuantileBundle.fit(
-            fit_frame.loc[pre.index],
-            geometry,
-            **fit,
-            sample_weight=weights.loc[pre.index],
-            lower_bound=lower_bound.loc[pre.index],
-        )
+        train = fit_frame.loc[pre.index]
+        training = dict(**fit, sample_weight=weights.loc[pre.index], lower_bound=lower_bound.loc[pre.index])
+        challenger = PvQuantileBundle.fit(train, geometry, **training)
+        selected = PvQuantileBundle
+        measured = holdout[holdout.pv_measured_kw.notna() & (holdout.poa_forecast_kw > 0)]
+        if len(measured) >= 24 and measured.index.normalize().nunique() >= 7:
+            weather_model = pv_lab.WeatherBundle.fit(train, geometry, **training)
+            errors = pd.DataFrame({
+                k: b.predict(measured).pv_p50_kw - measured.pv_measured_kw
+                for k, b in (("base", challenger), ("weather", weather_model))
+            })
+            result["pv_mae_kw"] = errors.abs().mean().round(4).to_dict()
+            if pv_lab.winner(errors) == "weather" and (
+                pv_holdout_score(weather_model, measured)[0] <= pv_holdout_score(challenger, measured)[0]
+            ):
+                challenger, selected = weather_model, pv_lab.WeatherBundle
+        result["candidate"] = "weather" if selected is pv_lab.WeatherBundle else "base"
         try:
             challenger.calibrate(
                 pre.loc[pre.index[-1] - pd.Timedelta(days=CALIBRATION_DAYS) + HOUR :]
@@ -681,7 +701,7 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
         reason = _decide(result, score_challenger, score_champion, champion)
         if reason:
             return {**result, "status": "kept", "reason": reason}
-        bundle = PvQuantileBundle.fit(
+        bundle = selected.fit(
             fit_frame, geometry, **fit, sample_weight=weights, lower_bound=lower_bound
         )
         try:

@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+import time_machine
 
 ADDON = Path(__file__).resolve().parent.parent / "addon_emhass_shadow"
 sys.path.insert(0, str(ADDON / "src"))
@@ -179,6 +180,8 @@ import pipeline  # noqa: E402
 from tests.test_addon_pipeline_run import fake_site  # noqa: E402, F401
 
 
+# The simulated snowfall must occur at night. Daylight readings prove the panels clear.
+@time_machine.travel(datetime(2026, 12, 21, 2, tzinfo=UTC), tick=False)
 def test_a_run_under_fresh_snow_plans_without_sun(fake_site, monkeypatch):  # noqa: F811
     clear_sky = pipeline.archive_weather
 

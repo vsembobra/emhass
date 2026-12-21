@@ -754,6 +754,10 @@ function renderPlan(s) {
   if (s.calibrationWindow) document.getElementById('night-when').textContent += ' · '+t('night_calibration',{v:s.calibrationWindow});
   const base = night.costDay != null && night.savingsDay != null ? night.costDay + night.savingsDay : null;
   const scenario = night.scenario && night.state !== 'no_plan' && night.state !== 'no_tariff' ? t('night_scenario_'+night.scenario)+'. ' : '';
+  const riskLabels = {outage:copyFor('серия отключений','outage series'),low_soc:copyFor('заряд близок к резерву','charge near reserve'),
+    uncertain:copyFor('неопределённый прогноз','uncertain forecast')};
+  const risks = (r.advisory?.optimizer?.night_scenario?.risks || []).map(k=>riskLabels[k]).filter(Boolean);
+  if (risks.length) document.getElementById('night-why').textContent += ' · '+scenario+risks.join(', ');
   setInfo('night', [nightWhy,scenario + (base == null ? ''
     : t('night_cost',{cost:displayNumber(night.costDay), base:displayNumber(base), save:displayNumber(night.savingsDay)}))]);
 
@@ -1453,4 +1457,39 @@ function renderZoneTrack(zones) {
   const selected = zones[index] ? index : active;
   select(selected);
   if (focused) track.children[selected].focus({preventScroll:true});
+}
+
+function renderPvSources(data) {
+  const root = document.getElementById('pv-sources');
+  root.hidden = !data;
+  if (!data) return;
+  const text = copyFor;
+  const labels = {auto:'Open-Meteo Auto',model:'Solar Reserve',ecmwf:'ECMWF',icon:'ICON',gfs:'GFS',
+    solcast:'Solcast',physical:text('По излучению','Irradiance estimate')};
+  const levels = {high:text('Высокое','High'),medium:text('Среднее','Moderate'),
+    low:text('Низкое','Low'),unknown:text('Мало данных','Insufficient data')};
+  const values = Object.entries(data.sources).filter(([k,v])=>labels[k] && Number.isFinite(v));
+  const max = Math.max(0.1,...values.map(([,v])=>v));
+  const color = {low:'#ffa87e',medium:'#ffd267',high:'#41dbb5',unknown:'#a5b2c4'}[data.agreement];
+  const hint = data.stale ? text('Погода из кэша.','Cached weather.') :
+    data.agreement==='low' ? text('Источники расходятся. Возможна большая ошибка.','Sources disagree. Expect greater uncertainty.') :
+    text('Согласие источников не гарантирует точность.','Agreement does not guarantee accuracy.');
+  const unit = text(' кВт·ч',' kWh');
+  const experiment = Number.isFinite(data.mix) && Number.isFinite(data.adaptive)
+    ? '<div class="sub">'+text('Смесь ','Blend ')+displayNumber(data.mix,2)+unit+
+      text(' · с коррекцией ',' · corrected ')+displayNumber(data.adaptive,2)+unit+'</div>' : '';
+  const weight = data.solcast_weight == null ? '' : text(' · Доля Solcast в базовом прогнозе ',' · Base Solcast share ')+
+    displayNumber(100*data.solcast_weight,0)+'%';
+  const models = {base:data.weather_model ? text('погодная модель','weather model') : text('базовая модель','base model'),
+    mix:text('смесь','blend'),adaptive:text('смесь с коррекцией','corrected blend')};
+  const decision = (hours,pick) => '<div class="sub">'+hours+text(' ч · ',' h · ')+models[pick.model]+
+    text(' · проверено часов ',' · hours checked ')+displayNumber(pick.hours,0)+'</div>';
+  const auto = data.selection ? decision('1–4',data.selection.near)+decision('5–24',data.selection.ahead) : '';
+  root.innerHTML = '<div class="source-head"><h3>'+text('Прогнозы на ближайшие 24 часа','Next 24 hours')+
+    '</h3><b style="color:'+color+'">'+text('Согласие · ','Agreement · ')+levels[data.agreement]+'</b></div>'+
+    '<div class="sub">'+text('По плану · ','Plan · ')+displayNumber(data.plan,2)+unit+weight+'</div>'+
+    '<div class="source-bars">'+values.map(([key,v])=>'<div>'+labels[key]+'<b>'+displayNumber(v,2)+
+    text(' кВт·ч',' kWh')+'</b><i style="--fill:'+100*v/max+'%;--bar:'+
+    (key==='physical'?'#a695fc':key==='solcast'?'#53c9fa':'#ffcb58')+'"></i></div>').join('')+
+    '</div>'+auto+experiment+'<div class="sub">'+hint+'</div>';
 }
