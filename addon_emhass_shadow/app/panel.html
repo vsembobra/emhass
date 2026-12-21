@@ -105,7 +105,6 @@
   .pv-row { background:#141b24; border-radius:12px; padding:14px; margin-bottom:10px; }
   .pv-identity,.pv-geometry,.pv-facing { display:grid; gap:10px; align-items:start; }
   .pv-identity { grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; }
-  .pv-identity strong { align-self:center; font-size:14px; }
   .pv-row label { color:#afbaca; min-width:0; font-size:13px; }
   .pv-row input,.pv-row select { display:block; width:100%; max-width:none; min-height:42px; background:#202935; font-size:15px; color:var(--text); border:1px solid #344251; border-radius:8px; padding:7px; margin-top:4px; }
   .pv-row :focus-visible { outline:2px solid var(--accent); }
@@ -2141,7 +2140,7 @@ function readArrays() {
 function pvRow(item, order, owners, meta) {
   const main = order == null;
   const field = (key, value) => main
-    ? 'class="optinput" id="opt-panel_'+key+'" data-key="panel_'+key+'" data-type="'+(key==='inverter'?'str':'float')+'" data-original="'+esc(value)+'"'
+    ? 'class="optinput" id="opt-panel_'+key+'" data-key="panel_'+key+'" data-type="'+(key==='inverter'||key==='name'?'str':'float')+'" data-original="'+esc(value)+'"'
     : 'data-field="'+key+'"';
   const numeric = (key, label, low, high) => {
     const m = meta['panel_'+key];
@@ -2159,8 +2158,8 @@ function pvRow(item, order, owners, meta) {
   const dirs = copyFor(['Север','Северо-восток','Восток','Юго-восток','Юг','Юго-запад','Запад','Северо-запад'],
     ['North','Northeast','East','Southeast','South','Southwest','West','Northwest']);
   return '<div class="pv-row" '+(main?'':'data-order="'+order+'"')+'>'+
-    '<div class="pv-identity">'+(main?'<strong>'+copyFor('Основной массив','Main array')+'</strong>':
-      '<label>'+esc(t('arr_name'))+'<input data-field="name" value="'+esc(item.name)+'" required><small class="pv-error"></small></label>')+
+    '<div class="pv-identity"><label>'+(main?copyFor('Основной массив','Main array'):esc(t('arr_name')))+
+    '<input data-array-name '+field('name',item.name)+' value="'+esc(item.name)+'" required><small class="pv-error"></small></label>'+
     select+(main?'':'<button type="button" class="pv-remove" onclick="removeArray(this)" aria-label="'+esc(t('arr_remove'))+'">×</button>')+'</div>'+
     '<div class="pv-geometry">'+numeric('kwp','arr_kwp',main?0.5:0.1,100)+numeric('tilt_deg','arr_tilt',0,90)+
     numeric('azimuth_deg','arr_azimuth',0,360)+'</div>'+
@@ -2246,7 +2245,7 @@ function renderConnections(banks) {
   const rows=cards.map((card,i)=>{
     const panels=[...card.querySelectorAll('.pv-row')];
     const arrays=panels.map(row=>{
-      const title=row.querySelector('[data-field=name]')?.value ?? copyFor('Основной','Main');
+      const title=row.querySelector('[data-array-name]').value.trim() || '—';
       const [power,tilt,angle]=[...row.querySelectorAll('[data-min]')].map(input=>input.validity.valid ? displayNumber(Number(input.value.trim().replace(',','.')),3) : '—');
       const direction=row.querySelector('.pv-dir').selectedOptions[0]?.textContent || '—';
       const detail=direction+' '+angle+'°\n'+copyFor('Наклон ','Tilt ')+tilt+'°';
@@ -2350,7 +2349,7 @@ function renderArrays(items, pending) {
   root.dataset.search = 'инверторы и массивы inverters and arrays аккумулятор батарея батареи акб battery soc capacity_kwh солнечные панели solar panels panel_kwp panel_tilt_deg panel_azimuth_deg panel_inverter extra_pv_arrays';
   const owners = pvOwners();
   const edits = Object.fromEntries(pending.map(e=>[e.key,e.value]));
-  const main = {};
+  const main = {name:meta.panel_name?.value || 'Поле 1'};
   for (const key of ['kwp','tilt_deg','azimuth_deg','inverter'])
     main[key] = meta['panel_'+key]?.value ?? '';
   const arrays = meta.extra_pv_arrays.value || [];
@@ -2401,7 +2400,7 @@ function addArray(button) {
   const slot = button.previousElementSibling;
   const owners = pvOwners();
   const rows = pvRows();
-  const names = readArrays().map(a=>a.name);
+  const names = [document.getElementById('opt-panel_name').value.trim(), ...readArrays().map(a=>a.name)];
   let n = 2;
   const name = () => copyFor('Массив ','Array ')+n;
   while (names.includes(name())) n++;
@@ -2520,8 +2519,7 @@ function updateArrayTotal() {
     note.hidden = !mismatch;
   }
   const names = owners.map((name,i)=>document.querySelector('#ents [data-key="extra_inverters.'+(i-1)+'.name"]')?.value.trim() || name);
-  const rows = pvRows();
-  const labels = rows.map(row=>row.querySelector('[data-field=name]').value.trim());
+  const labels = [...document.querySelectorAll('#pv-editor [data-array-name]')].map(el=>el.value.trim());
   function check(el, message) {
     el.setCustomValidity(message);
     el.nextElementSibling.textContent = message;
@@ -2533,11 +2531,11 @@ function updateArrayTotal() {
     updateQuickFields(card,names,i);
     let capacity = 0;
     for (const row of card.querySelectorAll('.pv-row')) {
-      const label = row.querySelector('[data-field=name]');
+      const label = row.querySelector('[data-array-name]');
       if (label) {
         const name = label.value.trim();
         check(label,!name ? copyFor('Укажите название','Name required') :
-          name === 'Поле 1' || labels.filter(n=>n===name).length>1 ? copyFor('Название уже занято','Name already used') : '');
+          labels.filter(n=>n===name).length>1 ? copyFor('Название уже занято','Name already used') : '');
       }
       const select = row.querySelector('[data-owner]');
       for (const opt of select.options) {
@@ -2586,7 +2584,7 @@ function renderOptions(groups) {
     g.items.map(item => {
       let input;
       const attrs = "id='opt-" + item.key + "' class='optinput' data-key='" + item.key + "' data-type='" + item.type + "'";
-      if (["capacity_kwh","panel_inverter","panel_kwp","panel_azimuth_deg","panel_tilt_deg","extra_pv_arrays"].includes(item.key)) return "";
+      if (["capacity_kwh","panel_name","panel_inverter","panel_kwp","panel_azimuth_deg","panel_tilt_deg","extra_pv_arrays"].includes(item.key)) return "";
       if (item.type === "loads") {
         const loads = (item.value || []).map(normalizedLoad);
         input = "<div " + attrs + " role='group' aria-labelledby='label-opt-" + item.key + "' data-original='" + esc(JSON.stringify(loads)) + "'>" +

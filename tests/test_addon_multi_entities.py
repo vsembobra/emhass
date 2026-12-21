@@ -384,3 +384,19 @@ def test_stale_index_cannot_overwrite_another_inverter(monkeypatch):
     monkeypatch.setattr(pipeline, "_post_options", lambda opts: pytest.fail("unexpected write"))
     with pytest.raises(pipeline.OptionErrors, match="обновите"):
         pipeline.update_options({"extra_inverters.0.capacity_kwh": 20})
+
+
+def test_rename_main_array_with_existing_extra(monkeypatch):
+    opts = default_options()
+    opts["extra_pv_arrays"] = [{"name": "Запад", "kwp": 3, "tilt_deg": 25, "azimuth_deg": 270}]
+    posted = []
+    monkeypatch.setattr(pipeline, "options", lambda: opts)
+    monkeypatch.setattr(pipeline, "supervisor_options", lambda: opts)
+    monkeypatch.setattr(pipeline, "_post_options", posted.append)
+    monkeypatch.setattr(pipeline, "_write_options", opts.update)
+    for invalid in ("  ", "Запад"):
+        assert "panel_name" in pipeline.validate_options({"panel_name": invalid})
+    before = pipeline.pv_arrays_report(opts)
+    pipeline.update_options({"panel_name": "  Юг  "})
+    assert posted[-1]["panel_name"] == "Юг"
+    assert pipeline.pv_arrays_report(opts) == [dict(before[0], name="Юг"), before[1]]

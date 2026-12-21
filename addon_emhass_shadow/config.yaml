@@ -9,7 +9,7 @@ description: >-
   хуже, определяет ёмкость батареи и ориентацию панелей. По умолчанию
   только советует; с «Применять план к инвертору» пишет цели в инвертор.
 
-version: "0.44.7"
+version: "0.44.8"
 slug: emhass_shadow
 init: false
 arch:
@@ -91,6 +91,7 @@ schema:
   capacity_kwh: float(1,200)?
   panel_tilt_deg: float(0,90)?
   panel_azimuth_deg: float(0,360)?
+  panel_name: str?
   panel_inverter: str?
   max_soc_pct: float(50,100)?
   discharge_efficiency: float(0.5,1)?
@@ -164,9 +165,12 @@ translations:
       panel_tilt_deg:
         name: Наклон панелей, градусы
         description: 0 = лежат горизонтально, 90 = вертикально. Например 26.
+      panel_name:
+        name: Название основного массива
+        description: Имя массива на схеме и в отчётах.
       panel_inverter:
         name: Инвертор основного поля панелей
-        description: "К какому инвертору подключено основное поле панелей (Поле 1): его название. Нужно только при нескольких инверторах; пусто = основной инвертор (Инвертор 1)."
+        description: "К какому инвертору подключено основное поле панелей: его название. Нужно только при нескольких инверторах; пусто = основной инвертор (Инвертор 1)."
       panel_azimuth_deg:
         name: Азимут панелей, градусы
         description: "Куда смотрят панели: 180 = строго на юг, 90 = восток, 270 = запад. 15° западнее юга = 195. Проверка по часу пика: при 180° пик в солнечный полдень, а он по местным часам часто не в 12:00; пик раньше полудня — панели восточнее юга. После изменения модель солнца переобучается на новой ориентации."
@@ -364,9 +368,12 @@ translations:
       panel_tilt_deg:
         name: Panel tilt, degrees
         description: 0 = flat, 90 = vertical. E.g. 26.
+      panel_name:
+        name: Main array name
+        description: Array name in the diagram and reports.
       panel_inverter:
         name: Inverter of the main PV array
-        description: "Which inverter the main PV array (Array 1) is wired to: its name. Needed only with several inverters; empty = the main inverter (Inverter 1)."
+        description: "Which inverter the main PV array is wired to: its name. Needed only with several inverters; empty = the main inverter (Inverter 1)."
       panel_azimuth_deg:
         name: Panel azimuth, degrees
         description: "Facing direction: 180 = due south, 90 = east, 270 = west. 15 degrees west of south = 195. Check against the hour of peak output: at 180 it peaks at solar noon, which on local clocks is often not 12:00; a peak before solar noon means the panels face east of south. A change retrains the PV model on the new orientation."

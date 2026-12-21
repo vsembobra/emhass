@@ -241,7 +241,7 @@ def check_topology(opts: dict, lang: str = "ru") -> None:
             else "Parallel and independent topologies need at least one extra inverter"
         )
     known = {str(opts.get("inverter_name", MASTER_INVERTER_NAME)), *(str(e.get("name") or "") for e in extras)}
-    main = {"name": MASTER_ARRAY_NAME, "inverter": str(opts.get("panel_inverter") or "").strip()}
+    main = {"name": opts.get("panel_name") or MASTER_ARRAY_NAME, "inverter": str(opts.get("panel_inverter") or "").strip()}
     for array in (main, *arrays):
         if array.get("inverter") and array["inverter"] not in known:
             raise WiringError(
@@ -306,7 +306,7 @@ def check_topology(opts: dict, lang: str = "ru") -> None:
             seen.add(text)
     for key, names, what_ru, what_en in (
         ("extra_inverters", [i["name"] for i in inverters], "инверторов", "inverter"),
-        ("extra_pv_arrays", [MASTER_ARRAY_NAME, *(a.get("name") for a in arrays)], "полей панелей", "PV array"),
+        ("extra_pv_arrays", [main["name"], *(a.get("name") for a in arrays)], "полей панелей", "PV array"),
     ):
         if len(set(names)) != len(names):
             raise WiringError(

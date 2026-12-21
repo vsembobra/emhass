@@ -3029,7 +3029,7 @@ def inverter_report(
 
 def pv_arrays_report(opts: dict) -> list[dict]:
     first = {
-        "name": settings_lists.MASTER_ARRAY_NAME,
+        "name": opts.get("panel_name") or settings_lists.MASTER_ARRAY_NAME,
         "kwp": float(opts["panel_kwp"]),
         "tilt_deg": float(opts["panel_tilt_deg"]),
         "azimuth_deg": float(opts["panel_azimuth_deg"]),
@@ -3573,7 +3573,7 @@ def _validate_wiring(opts: dict, changes: dict, lang: str) -> None:
             raise OptionErrors({error.key: str(error)}) from error
         keys = [k for k in changes if _INVERTER_EDIT.match(k)]
         related = ("battery_layout", "entity_battery_soc", "capacity_kwh", "extra_inverters",
-                   "extra_pv_arrays", "panel_inverter", "inverter_topology")
+                   "extra_pv_arrays", "panel_name", "panel_inverter", "inverter_topology")
         keys.extend(k for k in related if k in changes)
         if not keys:
             raise
@@ -3583,7 +3583,7 @@ def _validate_wiring(opts: dict, changes: dict, lang: str) -> None:
 def validate_options(changes: dict, lang: str = "ru") -> dict[str, str]:
     """Errors the panel shows next to each field while typing; nothing is saved."""
     filtered, cleared, _, errors = _check_changes(changes, lang)
-    wiring = {"extra_pv_arrays", "panel_inverter", "extra_inverters", "inverter_topology", "battery_layout", "entity_battery_soc"}
+    wiring = {"extra_pv_arrays", "panel_name", "panel_inverter", "extra_inverters", "inverter_topology", "battery_layout", "entity_battery_soc"}
     if not errors and (filtered.keys() | set(cleared)) & wiring:
         opts = {**options(), **filtered}
         for key in cleared:
