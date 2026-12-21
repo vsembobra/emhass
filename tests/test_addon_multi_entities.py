@@ -351,3 +351,36 @@ def test_save_separate_batteries_and_new_array_together(monkeypatch):
     pipeline.update_options({"extra_inverters.0": None})
     assert opts["battery_layout"] == "shared" and opts["capacity_kwh"] == 10
     assert not pipeline.resolve_entities(opts)["banks"]
+
+
+def test_nested_save_preserves_fresher_supervisor_capacity_and_bindings(monkeypatch):
+    local = multi_options(capacity_kwh=10)
+    current = multi_options(capacity_kwh=20)
+    current["panel_inverter"] = EXTRA["name"]
+    current["extra_pv_arrays"] = [
+        {"name": "West", "kwp": 4, "tilt_deg": 20, "azimuth_deg": 270, "inverter": EXTRA["name"]}
+    ]
+    posted = []
+    monkeypatch.setattr(pipeline, "options", lambda: local)
+    monkeypatch.setattr(pipeline, "supervisor_options", lambda: current)
+    monkeypatch.setattr(pipeline, "_post_options", posted.append)
+    monkeypatch.setattr(pipeline, "_write_options", local.update)
+    pipeline.update_options({"extra_inverters.0.name": "Garage"})
+    assert posted[0]["extra_inverters"][0]["capacity_kwh"] == 20
+    assert posted[0]["panel_inverter"] == posted[0]["extra_pv_arrays"][0]["inverter"] == "Garage"
+
+
+def test_unknown_field_cannot_create_phantom_inverter(monkeypatch):
+    monkeypatch.setattr(pipeline, "options", multi_options)
+    changes = {"extra_inverters.0.name": "Garage", "extra_inverters.1.typo": 100}
+    filtered, _, rejected, _ = pipeline._check_changes(changes, "ru")
+    assert rejected == ["extra_inverters.1.typo"]
+    assert len(filtered["extra_inverters"]) == 1
+
+
+def test_stale_index_cannot_overwrite_another_inverter(monkeypatch):
+    monkeypatch.setattr(pipeline, "options", multi_options)
+    monkeypatch.setattr(pipeline, "supervisor_options", lambda: multi_options(name="Replacement"))
+    monkeypatch.setattr(pipeline, "_post_options", lambda opts: pytest.fail("unexpected write"))
+    with pytest.raises(pipeline.OptionErrors, match="обновите"):
+        pipeline.update_options({"extra_inverters.0.capacity_kwh": 20})

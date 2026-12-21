@@ -328,3 +328,13 @@ def test_failed_model_retrains_daily_not_after_the_whole_interval(monkeypatch, t
     ran.clear()
     retrain.retrain_if_due()
     assert not ran  # at most once a day
+
+
+def test_new_array_stops_old_pv_model_before_successful_retrain(fake_site, monkeypatch):  # noqa: F811
+    _live_bundles(fake_site, monkeypatch, "missing")
+    fake_site["setup"](extra_pv_arrays=[{"name": "East", "kwp": 3, "tilt_deg": 25, "azimuth_deg": 90}])
+    data = pipeline.run()["data"]
+    assert data["load_method"] == "model"
+    assert data["models_learning"] and "панел" in data["pv_fallback_reason"]
+    log = json.loads(pipeline.data_store.read_text(fake_site["data"] / "forecast_log.jsonl").splitlines()[-1])
+    assert log["pv"]["method"] == "fallback"

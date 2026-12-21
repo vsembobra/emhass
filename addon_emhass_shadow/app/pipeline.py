@@ -3440,13 +3440,13 @@ class OptionErrors(ValueError):
         self.errors = errors
 
 
-def _check_changes(changes: dict, lang: str) -> tuple[dict, list[str], list[str], dict[str, str]]:
+def _check_changes(changes: dict, lang: str, stored: dict | None = None) -> tuple[dict, list[str], list[str], dict[str, str]]:
     """Coerce panel edits: (saved values, cleared keys, unknown keys, errors by key)."""
     filtered: dict = {}
     cleared: list[str] = []
     rejected: list[str] = []
     errors: dict[str, str] = {}
-    changes, nested = _fold_inverter_edits(changes)
+    changes, nested = _fold_inverter_edits(changes, stored)
     for key, value in changes.items():
         try:
             if key in discovery.AUTO_KEYS and not str(value if value is not None else "").strip():
@@ -3478,7 +3478,7 @@ _INVERTER_FIELDS = (
 )
 
 
-def _fold_inverter_edits(changes: dict) -> tuple[dict, list[str]]:
+def _fold_inverter_edits(changes: dict, stored: dict | None = None) -> tuple[dict, list[str]]:
     """Edits of the extra inverters made in the entities card, folded into the
     whole extra_inverters list (the one in this save when it is there, the
     stored one otherwise):
@@ -3497,7 +3497,8 @@ def _fold_inverter_edits(changes: dict) -> tuple[dict, list[str]]:
     if not edits:
         return changes, []
     rest = {k: v for k, v in changes.items() if k not in edits}
-    stored = options()
+    if stored is None:
+        stored = options()
     base = rest.get("extra_inverters")
     if not isinstance(base, list):
         base = stored.get("extra_inverters") or []
@@ -3514,6 +3515,9 @@ def _fold_inverter_edits(changes: dict) -> tuple[dict, list[str]]:
             else:
                 folded.append("!" + key)
             continue
+        if field not in _INVERTER_FIELDS:
+            folded.append("!" + key)
+            continue
         if index == len(rows):
             taken = {str(stored.get("inverter_name", settings_lists.MASTER_INVERTER_NAME)), *before}
             number = len(rows) + 2  # the master is inverter 1
@@ -3521,7 +3525,7 @@ def _fold_inverter_edits(changes: dict) -> tuple[dict, list[str]]:
                 number += 1
             rows.append({"name": f"Инвертор {number}", **dict.fromkeys(_INVERTER_FIELDS[1:], "")})
             before.append("")
-        if field not in _INVERTER_FIELDS or index >= len(rows) or not isinstance(rows[index], dict):
+        if index >= len(rows) or not isinstance(rows[index], dict):
             folded.append("!" + key)
             continue
         rows[index][field] = "" if value is None else value
@@ -3603,16 +3607,32 @@ def update_options(changes: dict, lang: str = "ru") -> dict:
     restart and would silently undo edits made in the add-on settings —
     and the local file is updated at once, so the next run uses them.
     """
-    filtered, cleared, rejected, errors = _check_changes(changes, lang)
-    if errors:
-        raise OptionErrors(errors)
-    if not filtered and not cleared:
-        return {"saved": {}, "rejected": rejected}
-    # Serialize saves with refreshes: a late sync must not overwrite a new
-    # sensor binding or race another writer's temporary options file.
+    nested = next((key for key in changes if _INVERTER_EDIT.match(key)), None)
+    if not nested:
+        filtered, cleared, rejected, errors = _check_changes(changes, lang)
+        if errors:
+            raise OptionErrors(errors)
+        if not filtered and not cleared:
+            return {"saved": {}, "rejected": rejected}
+    # Fold indexed edits against the same snapshot that will be written.
     with _OPTIONS_LOCK:
         stored = supervisor_options()
-        opts = {**(stored_options() if stored is None else stored), **filtered}
+        if stored is None:
+            stored = stored_options()
+        if nested:
+            local = options()
+            if [r.get("name") for r in local.get("extra_inverters") or []] != [
+                r.get("name") for r in stored.get("extra_inverters") or []
+            ]:
+                message = ("Inverter list changed. Reload settings before saving." if lang == "en"
+                           else "Список инверторов изменился, обновите настройки перед сохранением.")
+                raise OptionErrors({nested: message})
+            filtered, cleared, rejected, errors = _check_changes(changes, lang, stored)
+            if errors:
+                raise OptionErrors(errors)
+            if not filtered and not cleared:
+                return {"saved": {}, "rejected": rejected}
+        opts = {**stored, **filtered}
         for key in cleared:
             opts.pop(key, None)
         _validate_wiring(opts, changes, lang)
@@ -4229,6 +4249,15 @@ def _forecast(
         pv_bundle = None
         models_learning = True
         pv_fallback_reason = OTHER_SET_REASON
+    if pv_bundle is not None:
+        # A failed or deferred retrain leaves the previous bundle on disk.
+        # Use the same tolerances as retraining, even on manual replans.
+        from retrain import geometry_changed
+
+        if geometry_changed(pv_bundle.geometry, opts):
+            pv_bundle = None
+            models_learning = True
+            pv_fallback_reason = "модель обучена на другой конфигурации панелей"
     if weather is None:
         # No internet and no archived vintage at all: assume zero solar, the
         # conservative direction for battery planning, and say so in the report.
