@@ -60,7 +60,7 @@ def _evening_solcast_kwh(
     return round(sum(p50), 2) if p50 else None
 
 
-def daily_stats(days: int = 14, now: pd.Timestamp | None = None) -> list[dict]:
+def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[dict]:
     audit_path = DATA / "hourly_audit.jsonl"
     if not data_store.exists(audit_path):
         return []
@@ -74,8 +74,11 @@ def daily_stats(days: int = 14, now: pd.Timestamp | None = None) -> list[dict]:
     today = (pd.Timestamp.now(tz) if now is None else now.tz_convert(tz)).normalize()
     # Calendar days, not 24 h steps: across a clock change a Timedelta lands
     # at 01:00 or 23:00 and then no day would match its hours.
-    first_day = today - pd.DateOffset(days=days - 1)
-    audit = audit[audit.index >= first_day.tz_convert("UTC")]
+    if days is not None:
+        first_day = today - pd.DateOffset(days=days - 1)
+        audit = audit[audit.index >= first_day.tz_convert("UTC")]
+    audit = audit[audit.index < (today + pd.DateOffset(days=1)).tz_convert("UTC")]
+    audit = audit[~audit.index.duplicated(keep="last")]
     if audit.empty:
         return []
 
@@ -92,14 +95,18 @@ def daily_stats(days: int = 14, now: pd.Timestamp | None = None) -> list[dict]:
     issues = [pd.Timestamp(e["issue_utc"]) for e in entries]
 
     rows = []
-    for day in pd.date_range(first_day, today, freq="D", tz=tz):
-        chunk = audit[audit.index.tz_convert(tz).normalize() == day]
-        if chunk.empty:
-            continue
+    for day, chunk in audit.groupby(audit.index.tz_convert(tz).normalize()):
         load = pd.to_numeric(chunk["load_kw"], errors="coerce")
         pv = pd.to_numeric(chunk["pv_measured_kw"], errors="coerce")
         batt = pd.to_numeric(chunk["battery_power_kw_raw_sign"], errors="coerce")
         grid = pd.to_numeric(chunk["grid_power_kw_raw_sign"], errors="coerce")
+        # Estimate direct grid use per hour. Imports above the load (e.g.
+        # charging at night) cannot offset autonomy in a different hour.
+        valid_load = np.isfinite(load) & (load >= 0)
+        grid_hours = valid_load & np.isfinite(grid)
+        pv_hours = valid_load & np.isfinite(pv) & (pv >= 0)
+        autonomous = (load[grid_hours] - grid[grid_hours].clip(lower=0)).clip(lower=0)
+        partial = len(chunk) != len(charts.day_hours(day)) or not (grid_hours & pv_hours).all()
         plan = charts.day_forecast(entries, day, pv[~pv.index.duplicated(keep="last")])
         cur_hours = chunk.index[chunk["pv_filter"] == "possible_curtailment"]
         lost = None
@@ -115,6 +122,11 @@ def daily_stats(days: int = 14, now: pd.Timestamp | None = None) -> list[dict]:
             {
                 "date": day.date().isoformat(),
                 "today": bool(day == today),  # still running: its sums are partial
+                "partial": bool(partial),
+                "autonomous_kwh": float(autonomous.sum()),
+                "autonomy_load_kwh": float(load[grid_hours].sum()),
+                "generation_kwh": float(pv[pv_hours].sum()),
+                "generation_load_kwh": float(load[pv_hours].sum()),
                 "load_kwh": round(float(load.sum(min_count=1)), 2)
                 if load.notna().any()
                 else None,
@@ -128,7 +140,9 @@ def daily_stats(days: int = 14, now: pd.Timestamp | None = None) -> list[dict]:
                 "pv_curtailment_loss_kwh": round(lost, 2) if lost is not None else None,
                 "battery_charge_kwh": round(abs(float(batt[batt < 0].sum())), 2),
                 "battery_discharge_kwh": round(float(batt[batt > 0].sum()), 2),
-                "grid_import_kwh": round(float(grid[grid > 0].sum()), 2),
+                "grid_import_kwh": round(float(grid.clip(lower=0).sum()), 2)
+                if grid.notna().any()
+                else None,
                 "min_soc_pct": round(float(pd.to_numeric(chunk["soc_mean"], errors="coerce").min() * 100), 1)
                 if chunk["soc_mean"].notna().any()
                 else None,

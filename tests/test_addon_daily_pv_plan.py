@@ -168,3 +168,35 @@ def test_each_day_shows_solcast_from_the_evening_before(site, tmp_path):
     yesterday = (site - pd.Timedelta(days=1)).date().isoformat()
     assert rows[yesterday]["pv_solcast_kwh"] == 36.0 and rows[yesterday]["pv_plan_kwh"] == 48.0
     assert all(r["pv_solcast_kwh"] is None for d, r in rows.items() if d != yesterday)
+
+
+def test_all_history_separates_direct_import_and_production(site, tmp_path):
+    path = tmp_path / "hourly_audit.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()][:4]
+    for row, (load, grid, solar) in zip(
+        rows, [(1, 8, 0), (3, -1, 6), (2, None, 1), (2, 1, None)], strict=True
+    ):
+        row.update(load_kw=load, grid_power_kw_raw_sign=grid, pv_measured_kw=solar)
+    path.write_text("\n".join(json.dumps(r) for r in rows))
+    later = site + pd.Timedelta(days=30)
+    assert daily.daily_stats(14, now=later) == []
+    day, = daily.daily_stats(None, now=later)
+    assert day["grid_import_kwh"] == 9
+    assert day["autonomous_kwh"] == 4
+    assert day["autonomy_load_kwh"] == 6
+    assert day["generation_kwh"] == 7
+    assert day["generation_load_kwh"] == 6
+    assert day["partial"]
+
+
+def test_archive_api_is_opt_in(monkeypatch):
+    from types import SimpleNamespace
+
+    import main
+
+    calls = []
+    monkeypatch.setattr(main.daily, "daily_stats", lambda days: calls.append(days) or [])
+    for path in ("/api/daily", "/api/daily?all=1"):
+        handler = SimpleNamespace(path=path, _json=lambda code, data: None)
+        main.Handler.do_GET(handler)
+    assert calls == [14, None]

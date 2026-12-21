@@ -270,17 +270,20 @@
   // evening's one beside it, and it has no miss to show until it is over.
   function daily(days) {
     const list = Array.isArray(days) ? days : [];
-    const own = (load, grid) => load > 0 && grid != null
-      ? Math.round(Math.min(1, Math.max(0, 1 - grid / load)) * 100) : null;
+    const ratio = (energy, load) => number(load) > 0 && number(energy) != null
+      ? Math.round(1000 * energy / load) / 10 : null;
+    const shares = d => ({
+      autonomyPct: ratio(d.autonomous_kwh, d.autonomy_load_kwh),
+      generationPct: ratio(d.generation_kwh, d.generation_load_kwh),
+    });
     const total = key => {
       const values = list.map(d => number(d[key])).filter(v => v != null);
       return values.length ? Math.round(values.reduce((a, b) => a + b, 0) * 10) / 10 : null;
     };
-    const both = list.filter(d => number(d.load_kwh) != null && number(d.grid_import_kwh) != null);
-    const sum = (rows, key) => rows.reduce((a, d) => a + d[key], 0);
+    // Sum matched hourly energy before rounding, not daily percentages.
+    const sum = key => list.reduce((a, d) => a + (number(d[key]) ?? 0), 0);
     return {
-      rows: list.map(d => Object.assign({}, d, {
-        ownPct: own(number(d.load_kwh), number(d.grid_import_kwh)),
+      rows: list.map(d => Object.assign({}, d, shares(d), {
         // A forecast made during the day already holds its measured hours.
         pvDiffPct: d.today || d.pv_plan_from ? null : diffPct(d.pv_plan_kwh, d.pv_measured_kwh),
       })),
@@ -289,7 +292,8 @@
         days: list.length, loadKwh: total('load_kwh'), pvKwh: total('pv_measured_kwh'),
         gridKwh: total('grid_import_kwh'), lostKwh: total('pv_curtailment_loss_kwh'),
         gridDownHours: total('grid_down_hours'),
-        ownPct: own(sum(both, 'load_kwh'), both.length ? sum(both, 'grid_import_kwh') : null),
+        autonomyPct: ratio(sum('autonomous_kwh'), sum('autonomy_load_kwh')),
+        generationPct: ratio(sum('generation_kwh'), sum('generation_load_kwh')),
       },
     };
   }

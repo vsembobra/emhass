@@ -591,7 +591,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"days": [], "error": traceback.format_exc(limit=3)})
         elif path.endswith("/api/daily") or path == "/api/daily":
             try:
-                self._json(200, {"days": daily.daily_stats(14)})
+                archive = parse_qs(urlsplit(self.path).query).get("all") == ["1"]
+                self._json(200, {"days": daily.daily_stats(None if archive else 14)})
             except Exception:
                 self._json(200, {"days": [], "error": traceback.format_exc(limit=3)})
         elif path.endswith("/api/metrics") or path == "/api/metrics":

@@ -258,19 +258,22 @@ test('the full report is grouped by subject and loses no line', () => {
   assert.deepEqual(reportGroups(''), {title: null, groups: []});
 });
 
-test('daily rows carry the own-energy share and the solar miss; totals skip gaps', () => {
+test('daily shares use matched hourly sums and permit generation above consumption', () => {
   const data = daily([
-    {date: '2026-12-10', load_kwh: 20, grid_import_kwh: 5, pv_plan_kwh: 10, pv_measured_kwh: 12, grid_down_hours: 0},
-    {date: '2026-12-11', load_kwh: 10, grid_import_kwh: 15, pv_plan_kwh: 8, pv_measured_kwh: 4,
+    {autonomous_kwh:15, autonomy_load_kwh:20, generation_kwh:12, generation_load_kwh:20,
+     date: '2026-12-10', load_kwh: 20, grid_import_kwh: 5, pv_plan_kwh: 10, pv_measured_kwh: 12, grid_down_hours: 0},
+    {autonomous_kwh:7, autonomy_load_kwh:10, generation_kwh:4, generation_load_kwh:3,
+     date: '2026-12-11', load_kwh: 10, grid_import_kwh: 15, pv_plan_kwh: 8, pv_measured_kwh: 4,
       pv_curtailment_loss_kwh: 1.5, grid_down_hours: 3},
     {date: '2026-12-12', load_kwh: null, grid_import_kwh: 2, pv_plan_kwh: null, pv_measured_kwh: null},
   ]);
-  assert.deepEqual(data.rows.map(r => r.ownPct), [75, 0, null]);
+  assert.deepEqual(data.rows.map(r => r.autonomyPct), [75, 70, null]);
+  assert.deepEqual(data.rows.map(r => r.generationPct), [60, 133.3, null]);
   assert.deepEqual(data.rows.map(r => r.pvDiffPct), [20, -50, null]);
   assert.equal(data.pvMaxKwh, 12);
   assert.deepEqual(data.totals, {days: 3, loadKwh: 30, pvKwh: 16, gridKwh: 22, lostKwh: 1.5,
-    gridDownHours: 3, ownPct: 33});
-  assert.deepEqual(daily(null).totals.ownPct, null);
+    gridDownHours: 3, autonomyPct: 73.3, generationPct: 69.6});
+  assert.deepEqual(daily(null).totals.autonomyPct, null);
 });
 
 test('the sun tile and the daily table show the one forecast of the day', () => {

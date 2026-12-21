@@ -247,6 +247,23 @@
   .tile { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; color: var(--muted); min-width: 120px; }
   .tile b { display: block; font-size: 17px; color: var(--text); font-variant-numeric: tabular-nums; }
   .tile.t-sun b { color: #ffd54f; } .tile.t-grid b { color: #ff8a65; } .tile.t-own b { color: var(--good); } .tile.t-home b { color: #4fc3f7; } .tile.t-warn b { color: var(--warn); }
+  .daily-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+  .daily-head h3 { margin:0; }
+  .daily-scroll { overflow:auto; max-height:62vh; margin-top:10px; }
+  .daily-scroll table { margin:0; }
+  .daily-scroll thead { position:sticky; top:0; background:var(--card); z-index:2; }
+  .daily-scroll tr > :first-child { position:sticky; left:0; background:var(--card); white-space:nowrap; z-index:1; }
+  .daily-scroll th { white-space:normal; letter-spacing:0; text-transform:none; }
+  .daily-scroll td:nth-child(2) { color:var(--good); }
+  .daily-scroll td:nth-child(3) { color:var(--sun); }
+  @media(max-width:640px) {
+    .daily-scroll th, .daily-scroll td { padding:7px 5px; }
+    .daily-scroll .daycell span { display:none; }
+    .daily-scroll tr > :first-child { width:1%; }
+    .daily-scroll th { font-size:11px; }
+    #daily-totals { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+    #daily-totals .tile { min-width:0; padding:7px; }
+  }
   table.grouped td { font-variant-numeric: tabular-nums; }
   table.grouped .groups th { text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 600; border-bottom-width: 2px; }
   .g-home { color: #4fc3f7; border-bottom-color: #4fc3f7; } .g-sun { color: #ffd54f; border-bottom-color: #ffd54f; }
@@ -833,15 +850,22 @@
   </div>
 
   <div class="card full">
-    <h3 data-i18n="daily_title" data-hint="hint_daily">Как прошли последние дни</h3>
+    <div class="daily-head">
+      <h3 data-i18n="daily_title" data-hint="hint_daily"></h3>
+      <button id="daily-range" class="secondary" onclick="toggleArchive()" data-i18n="daily_all"></button>
+    </div>
+    <div id="daily-error" role="status" class="sub" data-i18n="daily_error" hidden></div>
     <div class="tiles" id="daily-totals"></div>
+    <div class="sub" id="daily-partial" data-i18n="daily_partial" hidden></div>
+    <div class="daily-scroll">
     <table class="grouped">
       <thead>
-        <tr class="groups"><th></th><th colspan="3" class="g-home" data-i18n="grp_home">Дом</th><th colspan="3" id="th-sun-group" class="g-sun" data-i18n="grp_sun">Солнце</th><th colspan="3" class="g-batt" data-i18n="grp_battery">Батарея</th><th class="g-grid" data-i18n="grp_grid">Сеть</th></tr>
-        <tr><th data-i18n="th_day">День</th><th data-i18n="th_consumption">Потребление</th><th data-i18n="th_from_grid">Из сети</th><th data-i18n="th_own" data-hint="hint_own">Своя энергия</th><th data-i18n="th_pv_plan" data-hint="hint_pv_plan">Прогноз</th><th id="th-pv-solcast" data-i18n="th_pv_solcast" data-hint="hint_pv_solcast" style="display:none">Solcast</th><th data-i18n="th_pv_fact" data-hint="hint_pv_fact">Факт</th><th data-i18n="th_curtailment_loss" data-hint="hint_curt_loss">Не использовано</th><th data-i18n="th_batt_charge">Заряд</th><th data-i18n="th_batt_discharge">Разряд</th><th data-i18n="th_min_soc" data-hint="hint_min_soc">Мин. заряд</th><th data-i18n="th_grid_down" data-hint="hint_grid_down">Без сети</th></tr>
+        <tr class="groups"><th></th><th colspan="2" class="g-home" data-i18n="daily_shares"></th><th colspan="2" class="g-home" data-i18n="grp_home">Дом</th><th colspan="3" id="th-sun-group" class="g-sun" data-i18n="grp_sun">Солнце</th><th colspan="3" class="g-batt" data-i18n="grp_battery">Батарея</th><th class="g-grid" data-i18n="grp_grid">Сеть</th></tr>
+        <tr><th data-i18n="th_day">День</th><th data-i18n="th_autonomy" data-hint="hint_autonomy"></th><th data-i18n="th_generation" data-hint="hint_generation"></th><th data-i18n="th_consumption">Потребление</th><th data-i18n="th_from_grid">Из сети</th><th data-i18n="th_pv_plan" data-hint="hint_pv_plan">Прогноз</th><th id="th-pv-solcast" data-i18n="th_pv_solcast" data-hint="hint_pv_solcast" style="display:none">Solcast</th><th data-i18n="th_pv_fact" data-hint="hint_pv_fact">Факт</th><th data-i18n="th_curtailment_loss" data-hint="hint_curt_loss">Не использовано</th><th data-i18n="th_batt_charge">Заряд</th><th data-i18n="th_batt_discharge">Разряд</th><th data-i18n="th_min_soc" data-hint="hint_min_soc">Мин. заряд</th><th data-i18n="th_grid_down" data-hint="hint_grid_down">Без сети</th></tr>
       </thead>
       <tbody id="daily"></tbody>
     </table>
+    </div>
   </div>
 
   <div class="card full">
@@ -981,21 +1005,25 @@ const I18N = {
     th_load: "Нагрузка", th_window: "Окно", th_on_sun: "На солнце", th_from_curtailment: "Из усечения",
     gc_title: "Заряд из сети по зонам",
     th_now: "Сейчас", th_needed: "Нужно", th_why: "Почему",
-    daily_title: "Как прошли последние дни (кВт·ч)",
+    daily_title: "Энергия по дням (кВт·ч)",
     th_consumption: "Потребление", th_pv_plan: "Прогноз", th_pv_solcast: "Solcast", th_pv_fact: "Факт",
     th_curtailment_loss: "Не использовано", th_batt_charge: "Заряд",
     th_batt_discharge: "Разряд", th_from_grid: "Из сети",
     th_min_soc: "Мин. заряд", th_grid_down: "Без сети",
-    th_day: "День", th_own: "Своя энергия", th_delta: "Изменение",
+    th_day: "День", th_autonomy: "Автономность", th_generation: "Генерация / потребление", th_delta: "Изменение",
     grp_home: "Дом", grp_sun: "Солнце", grp_battery: "Батарея", grp_grid: "Сеть",
-    hint_own: "Какую часть потребления дом покрыл сам — солнцем и батареей, без покупки из сети.",
+    daily_shares: "Баланс", daily_all: "Вся история", daily_recent: "Последние 14 дней",
+    daily_error: "Не удалось загрузить архив. Попробуйте ещё раз.",
+    daily_partial: "* Неполный день. Каждый процент рассчитан по часам, где есть оба показания.",
+    hint_autonomy: "Оценка доли потребления дома без прямого питания от сети. За каждый час учитываем импорт только в пределах нагрузки дома. Разряд АКБ учитывается независимо от источника заряда.",
+    hint_generation: "Выработка панелей, делённая на потребление дома. Может превышать 100%, если панели произвели больше, чем потребил дом.",
     hint_pv_fact: "Сколько панели выработали на самом деле; рядом — отличие от прогноза, для сегодняшнего дня — когда он закончится. Полоска — выработка относительно лучшего дня периода.",
     hint_err: "На сколько кВт·ч за день ожидаемый прогноз разошёлся с фактом. Меньше — лучше.",
     hint_band: "Доля часов, когда факт оказался между пессимистичным и оптимистичным прогнозом. Хорошо — около 80 %.",
     hint_reserve_kwh: "Сколько энергии аддон держал в батарее на случай отключения сети.",
     hint_raised_until: "До какого времени нижний предел оставался повышенным из-за серии отключений.",
     tile_days: "За {n} дн.", tile_load: "потребление", tile_pv: "солнце дало", tile_grid: "куплено из сети",
-    tile_own: "своя энергия", tile_lost: "солнца не использовано", tile_down: "без сети", hours_short: "ч",
+    tile_lost: "солнца не использовано", tile_down: "без сети", hours_short: "ч",
     tile_load_err: "потребление: средний промах в день", tile_pv_err: "солнце: средний промах в день", tile_band: "факт в коридоре",
     metrics_explain: "Промах за 24 часа от расчёта учитывает разницу сумм прогноза и факта только за пригодные часы. В коридоре — доля часов, когда факт оказался между пессимистичным и оптимистичным прогнозом; хорошо, когда около 80 %.",
     history_explain: "Нижний предел заряда — процент, ниже которого батарея не разряжается, чтобы остался запас на отключение.",
@@ -1182,21 +1210,25 @@ const I18N = {
     th_load: "Load", th_window: "Window", th_on_sun: "On solar", th_from_curtailment: "From clipping",
     gc_title: "Grid charging by zone",
     th_now: "Now", th_needed: "Needed", th_why: "Why",
-    daily_title: "How the last days went (kWh)",
+    daily_title: "Daily energy (kWh)",
     th_consumption: "Consumption", th_pv_plan: "Forecast", th_pv_solcast: "Solcast", th_pv_fact: "Actual",
     th_curtailment_loss: "Unused", th_batt_charge: "Charge",
     th_batt_discharge: "Discharge", th_from_grid: "From grid",
     th_min_soc: "Lowest charge", th_grid_down: "No grid",
-    th_day: "Day", th_own: "Own energy", th_delta: "Change",
+    th_day: "Day", th_autonomy: "Autonomy", th_generation: "Generation / consumption", th_delta: "Change",
     grp_home: "House", grp_sun: "Solar", grp_battery: "Battery", grp_grid: "Grid",
-    hint_own: "The share of consumption the house covered itself — from the sun and the battery, without buying from the grid.",
+    daily_shares: "Balance", daily_all: "All history", daily_recent: "Last 14 days",
+    daily_error: "Could not load the archive. Try again.",
+    daily_partial: "* Partial day. Each percentage uses hours with both readings available.",
+    hint_autonomy: "Estimated share of home demand without direct grid supply. Hourly imports are capped at home demand. Battery discharge counts regardless of charging source.",
+    hint_generation: "Panel production divided by home consumption. Can exceed 100% when generation exceeds demand.",
     hint_pv_fact: "What the panels really produced; beside it, the difference from the forecast, for today once the day is over. The bar is the production relative to the best day of the period.",
     hint_err: "How many kWh over the day the expected forecast was off. Lower is better.",
     hint_band: "The share of hours when the actual value fell between the pessimistic and the optimistic forecast. About 80 % is good.",
     hint_reserve_kwh: "How much energy the add-on kept in the battery for a grid outage.",
     hint_raised_until: "Until when the lower limit stayed raised because of an outage series.",
     tile_days: "Over {n} d.", tile_load: "consumption", tile_pv: "solar produced", tile_grid: "bought from the grid",
-    tile_own: "own energy", tile_lost: "solar left unused", tile_down: "without grid", hours_short: "h",
+    tile_lost: "solar left unused", tile_down: "without grid", hours_short: "h",
     tile_load_err: "consumption: average miss per day", tile_pv_err: "solar: average miss per day", tile_band: "actual inside the corridor",
     metrics_explain: "The 24-hour error compares forecast and measured totals over eligible hours following the run. Inside the corridor: the share of hours when the actual value fell between the pessimistic and the optimistic forecast; about 80 % is good.",
     history_explain: "The lower charge limit is the percentage the battery is not discharged below, so that a reserve stays for an outage.",
@@ -1450,7 +1482,10 @@ async function load() {
     renderMetrics(metrics);
     renderReview(latest?.data || {}, metrics.days || [], status.write_journal || []);
     renderSolarReview(dailyData.days || []);
-    renderDaily(dailyData.days || []);
+    recentDays = dailyData.days || [];
+    if (archiveDays && recentDays.length)
+      archiveDays = archiveDays.filter(d => d.date < recentDays[0].date).concat(recentDays);
+    renderDaily(archiveDays || recentDays);
     renderHistory(history);
     if (latest) render(latest);
   } catch (e) {
@@ -1496,10 +1531,10 @@ function renderStatus(s) {
 }
 
 // Weekday and date ("Fri, 11.12" in English) from an ISO date; the date as given when it is not one.
-function dayCell(iso) {
+function dayCell(iso, year=false) {
   const d = new Date(iso + "T12:00:00Z");
   if (Number.isNaN(d.getTime())) return esc(iso);
-  return "<span class='daycell'><b>" + esc(d.toLocaleDateString(locale(), {timeZone: "UTC", day: "2-digit", month: "2-digit"})) +
+  return "<span class='daycell'><b>" + esc(d.toLocaleDateString(locale(), {timeZone: "UTC", day: "2-digit", month: "2-digit", year: year ? "2-digit" : undefined})) +
     "</b><span>" + esc(d.toLocaleDateString(locale(), {timeZone: "UTC", weekday: "short"})) + "</span></span>";
 }
 const tile = (cls, value, label) => "<div class='tile " + cls + "'><b>" + esc(value) + "</b>" + esc(label) + "</div>";
@@ -1526,7 +1561,33 @@ function renderMetrics(m) {
   ).join("");
 }
 
+let recentDays = [], archiveDays = null;
+async function toggleArchive() {
+  const button = document.getElementById("daily-range");
+  const error = document.getElementById("daily-error");
+  button.disabled = true;
+  error.hidden = true;
+  try {
+    if (archiveDays) archiveDays = null;
+    else {
+      const response = await fetch("api/daily?all=1");
+      const data = await response.json();
+      if (!response.ok || data.error || !Array.isArray(data.days)) throw new Error();
+      archiveDays = data.days;
+    }
+    renderDaily(archiveDays || recentDays);
+    document.querySelector(".daily-scroll").scrollTop = 0;
+  } catch {
+    error.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function renderDaily(days) {
+  const pct = x => x == null ? "—" : displayNumber(x, 1) + "%";
+  document.getElementById("daily-range").textContent = t(archiveDays ? "daily_recent" : "daily_all");
+  document.getElementById("daily-partial").hidden = !days.some(d => d.partial);
   const v = x => x == null ? "—" : x;
   const data = PanelState.daily(days), sum = data.totals;
   const solcast = days.some(d => d.pv_solcast_kwh != null);
@@ -1534,13 +1595,14 @@ function renderDaily(days) {
   document.getElementById("th-sun-group").colSpan = solcast ? 4 : 3;
   const kwh = x => displayNumber(x) + " " + t("unit_kwh");
   const tiles = [];
-  if (sum.days) tiles.push("<div class='tile'><b>" + esc(t("tile_days", {n: sum.days})) + "</b></div>");
+  if (sum.autonomyPct != null) tiles.push(tile("t-own", pct(sum.autonomyPct), t("th_autonomy")));
+  if (sum.generationPct != null) tiles.push(tile("t-sun", pct(sum.generationPct), t("th_generation")));
   if (sum.loadKwh != null) tiles.push(tile("t-home", kwh(sum.loadKwh), t("tile_load")));
   if (sum.pvKwh != null) tiles.push(tile("t-sun", kwh(sum.pvKwh), t("tile_pv")));
   if (sum.gridKwh != null) tiles.push(tile("t-grid", kwh(sum.gridKwh), t("tile_grid")));
-  if (sum.ownPct != null) tiles.push(tile("t-own", sum.ownPct + "%", t("tile_own")));
   if (sum.lostKwh) tiles.push(tile("t-warn", kwh(sum.lostKwh), t("tile_lost")));
   if (sum.gridDownHours) tiles.push(tile("t-warn", sum.gridDownHours + " " + t("hours_short"), t("tile_down")));
+  if (sum.days) tiles.push("<div class='tile'><b>" + esc(t("tile_days", {n: sum.days})) + "</b></div>");
   document.getElementById("daily-totals").innerHTML = tiles.join("");
   document.getElementById("daily").innerHTML = data.rows.slice().reverse().map(d => {
     const loss = d.pv_curtailment_loss_kwh != null
@@ -1551,8 +1613,9 @@ function renderDaily(days) {
       ? "<i class='bar' style='width:" + Math.round(d.pv_measured_kwh / data.pvMaxKwh * 100) + "%'></i>" : "";
     const forecast = displayNumber(d.pv_plan_kwh) + (d.pv_plan_from
       ? "<div class='muted' style='white-space:nowrap'>" + t("forecast_from", {h: d.pv_plan_from}) + "</div>" : "");
-    return "<tr><td>" + dayCell(d.date) + "</td><td>" + v(d.load_kwh) + "</td><td>" + v(d.grid_import_kwh) +
-      "</td><td>" + (d.ownPct == null ? "—" : d.ownPct + "%") +
+    return "<tr><td>" + dayCell(d.date, !!archiveDays) + (d.partial ? "*" : "") +
+      "</td><td>" + pct(d.autonomyPct) + "</td><td>" + pct(d.generationPct) +
+      "</td><td>" + v(d.load_kwh) + "</td><td>" + v(d.grid_import_kwh) +
       "</td><td>" + forecast + "</td><td>" + (solcast ? v(d.pv_solcast_kwh) + "</td><td>" : "") + v(d.pv_measured_kwh) + diff + bar +
       "</td><td>" + loss + "</td><td>" + v(d.battery_charge_kwh) + "</td><td>" + v(d.battery_discharge_kwh) +
       "</td><td>" + (d.min_soc_pct == null ? "—" : d.min_soc_pct + "%") +
