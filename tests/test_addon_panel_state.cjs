@@ -455,3 +455,24 @@ test('hourly solar keeps the forecast issued for a completed hour beside actuals
   context.renderSunStory(day);
   assert.equal(points('ser_forecast')[1],3.1);
 });
+
+test('wiring joins each array to its inverter and uses one or multiple battery nodes', () => {
+  const draw = panelHtml.slice(panelHtml.indexOf('function drawConnections()'),panelHtml.indexOf('let wireObserver'));
+  const node = (x,y) => ({getBoundingClientRect:()=>({left:x,right:x+50,top:y,height:40})});
+  const inverters = [node(100,30),node(100,120)];
+  inverters[0].previousElementSibling = {querySelectorAll:()=>[node(0,0),node(0,60)]};
+  inverters[1].previousElementSibling = {querySelectorAll:()=>[node(0,120)]};
+  let banks = [node(200,60)];
+  const links = {};
+  const map = {...node(0,0),offsetWidth:250,querySelector:()=>links,
+    querySelectorAll:selector=>selector==='.bank'?banks:inverters};
+  const context = {document:{querySelector:()=>map}};
+  vm.runInNewContext(draw+'\ndrawConnections()',context);
+  const lines = ()=>Array.from(links.innerHTML.matchAll(/<path [^>]* d="([^"]+)"/g),m=>m[1]);
+  assert.deepEqual(lines(),['M50 20H75V50H100','M50 80H75V50H100','M150 50H175V80H200',
+    'M50 140H75V140H100','M150 140H175V80H200']);
+  banks = [node(200,30),node(200,120)];
+  context.drawConnections();
+  assert.equal(lines()[2],'M150 50H175V50H200');
+  assert.equal(lines()[4],'M150 140H175V140H200');
+});
