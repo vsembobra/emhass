@@ -78,6 +78,31 @@ def test_metrics_count_unrestricted_outage_and_separate_total_error(tmp_path, mo
     assert row["pv"]["mae_kw"] == 1
 
 
+def test_metrics_without_weather_still_measure_load(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, "DATA", tmp_path)
+    monkeypatch.setattr(pipeline, "METRICS", tmp_path / "metrics.jsonl")
+    starts = pd.date_range("2026-10-01", periods=24, freq="h", tz="UTC")
+    audit = pd.DataFrame({"pv_measured_kw": 1, "pv_filter": "keep", "solar_elevation_deg": 30,
+                          "load_kw": 2, "load_filter": "keep"}, index=starts)
+    hourly = {f"{target}_{q}_kw": [0] * 24 for target in ("load", "pv") for q in ("p10", "p50", "p90")}
+    hourly["starts_utc"] = starts.astype(str).tolist()
+    report = {"issue_utc": starts[0].isoformat(), "hourly": hourly, "pv_forecast_kwh_24h": None}
+    pipeline.data_store.write_json(tmp_path / "shadow_reports/x.json", report)
+    pipeline.update_metrics(audit, UTC)
+    row = json.loads(pipeline.data_store.read_text(pipeline.METRICS))
+    assert row["pv"] is None and row["load"]["hours"] == 24
+
+
+def test_horizons_without_weather_still_measure_load():
+    starts = pd.date_range("2026-10-01", periods=3, freq="h", tz="UTC")
+    audit = pd.DataFrame({"pv_measured_kw": 1, "pv_filter": "keep", "solar_elevation_deg": 30,
+                          "load_kw": 2, "load_filter": "keep"}, index=starts)
+    entry = {"issue_utc": starts[0].isoformat(), "starts_utc": starts.astype(str).tolist(),
+             "pv_p50_used": [0] * 3, "pv_available": False, "load_p50_used": [2] * 3}
+    result = pipeline.review.horizons([entry], audit, starts[-1], UTC)
+    assert set(result["today"]) == {"load"}
+
+
 def test_horizon_errors_use_issued_predictions_only():
     starts = pd.date_range("2026-10-01 20:00", periods=28, freq="h", tz="UTC")
     audit = pd.DataFrame({"pv_measured_kw": 2, "pv_filter": "keep", "solar_elevation_deg": 30}, index=starts)

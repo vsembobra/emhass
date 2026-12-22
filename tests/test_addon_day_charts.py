@@ -48,7 +48,7 @@ def site(tmp_path, monkeypatch):
     (tmp_path / "hourly_audit.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
     log = [
         _entry(pd.Timestamp("2026-11-20 20:00", tz="UTC"), 2.0),
-        _entry(pd.Timestamp("2026-11-21 00:00", tz="UTC"), 1.0),
+        _entry(pd.Timestamp("2026-11-21 01:00", tz="UTC"), 1.0),
         _entry(pd.Timestamp("2026-11-21 10:00", tz="UTC"), 3.0),
     ]
     (tmp_path / "forecast_log.jsonl").write_text("\n".join(json.dumps(e) for e in log) + "\n")
@@ -59,6 +59,22 @@ def site(tmp_path, monkeypatch):
     return report
 
 
+def test_throttling_respects_daylight_and_the_recorded_charge_limit():
+    night = {"solar_elevation_deg": -25, "soc_mean": 0.98, "export_kwh": 0, "grid_quality": "ok"}
+    saturated = {
+        "solar_elevation_deg": 35, "soc_mean": 0.55, "export_kwh": 0,
+        "battery_power_kw_raw_sign": -5, "pv_measured_kw": 5, "grid_quality": "recorded_outage",
+    }
+    for row in (night, saturated):
+        pipeline.apply_quality_filters(row, max_charge_kw=5)
+    assert saturated["pv_filter"] == "grid_quality"
+    legacy = {"soc_mean": 0.98, "export_kwh": 0, "pv_filter": "keep"}
+    audit = pd.DataFrame([
+        night, saturated, legacy, dict(legacy, solar_elevation_deg=10), dict(legacy, solar_elevation_deg=35),
+    ])
+    assert charts.throttled_hours(audit).tolist() == [False, True, False, False, True]
+
+
 def test_today_shows_the_forecast_in_effect_and_the_measurements(site):
     data = charts.day_charts(site, now=NOW, live=False)
     assert len(data["days"]) == 1
@@ -67,7 +83,7 @@ def test_today_shows_the_forecast_in_effect_and_the_measurements(site):
     assert (today["label"], tomorrow["label"]) == ("Сегодня", "Завтра")
     hours = today["hours"]
     assert len(hours) == 24 and hours[12]["current"] and hours[11]["past"]
-    # 09:00 used the 00:00 run; 11:00 and later the 10:00 run.
+    # 09:00 used the 01:00 run; 11:00 and later the 10:00 run.
     assert hours[9]["forecast"]["p50"] == 1.0
     assert hours[11]["forecast"] == {"p10": 1.5, "p50": 3.0, "p90": 4.5}
     assert hours[9]["actual_kw"] == 1.0 and not hours[9]["throttled"]
@@ -81,11 +97,12 @@ def test_today_shows_the_forecast_in_effect_and_the_measurements(site):
 
 
 def test_the_day_keeps_one_forecast_whatever_later_runs_say(site, tmp_path):
-    """The last run before midnight is what the app forecast for the day: the
-    runs of 00:00 and 10:00 change the plan, not that figure."""
+    """The last run by 00:00 is what the app forecast for the day: the runs of
+    01:00 and 10:00 change the plan, not that figure."""
     today = charts.day_charts(site, now=NOW, live=False)["days"][0]
     assert today["forecast_kwh"] == 48.0 and today["forecast_from"] is None  # 24 h x 2 kW
     assert {h["day_forecast"]["p50"] for h in today["hours"]} == {2.0}
+    assert today["forecast_issued"] == "20:00"
     # The next day the chart and the history table still show the same figure.
     later = NOW + timedelta(days=1)
     past = charts.day_charts(None, now=later, live=False, day=-1)["days"][0]
@@ -249,7 +266,7 @@ def test_past_day_uses_the_forecast_issued_before_its_midnight(site):
     day = charts.day_charts(site, now=LATE, live=False, day=-1)["days"][0]
     assert (day["label"], day["label_en"], day["date_iso"]) == ("Вчера", "Yesterday", "2026-11-21")
     assert all(h["past"] and not h["current"] for h in day["hours"])
-    # The 20:00 run of the evening before, not the 00:00 or 10:00 runs.
+    # The 20:00 run of the evening before, not the 01:00 or 10:00 runs.
     assert {h["forecast"]["p50"] for h in day["hours"]} == {2.0}
     assert {h["load_forecast_kw"] for h in day["hours"]} == {0.5}
     assert day["hours"][9]["actual_kw"] == 1.0

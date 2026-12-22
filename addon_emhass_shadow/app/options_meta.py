@@ -58,6 +58,7 @@ DEFAULTS = {
     "run_time": "06:47",
     "notifications": True,
     "apply_mode": False,
+    "reduce_inverter_writes": False,
     "retrain_enabled": True,
     "retrain_interval_days": 7,
     "optimizer_enabled": True,
@@ -95,6 +96,7 @@ DEFAULTS = {
 # Shown in the add-on settings by default: only what the owner decides.
 VISIBLE = (
     "apply_mode",
+    "reduce_inverter_writes",
     "notifications",
     "publish_sensors",
     "min_soc_pct",
@@ -331,6 +333,13 @@ OPTION_META = {
         "label_en": "Apply plan to inverter",
         "hint": "ВЫКЛ (рекомендуется на первые 1–2 недели): только советы, в инвертор ничего не пишется. ВКЛ: после расчёта аддон записывает целевые SOC в зоны TOU инвертора (и флаги заряда из сети, если задан их шаблон). Сущность текущего порога SOC только читается. Записываются только изменения от 5 п.п.",
         "hint_en": "OFF (recommended for the first 1–2 weeks): advisory only, nothing is written. ON: after each run the add-on writes target SOCs to the inverter's TOU zones (and the grid-charge flags when their template is set). The current SOC floor entity is only read. Only changes of 5 pp or more are written.",
+    },
+    "reduce_inverter_writes": {
+        "type": "bool",
+        "label": "Экономить записи в память инвертора",
+        "label_en": "Reduce inverter writes",
+        "hint": "По умолчанию выключено. При включении аддон откладывает повышение порогов SOC при большом запасе заряда и для будущих зон. Это касается и резерва на отключение. Если нагрузка превысит прогноз или пересчёт не состоится, заряд может упасть ниже резерва.",
+        "hint_en": "Off by default. When enabled, the add-on delays raising SOC limits when charge is ample and for future zones. This includes the outage reserve. If demand exceeds the forecast or a replan is missed, the battery may drop below the reserve.",
     },
     "notifications": {
         "type": "bool",
@@ -628,7 +637,7 @@ OPTION_GROUPS = [
         "calibration_charge_enabled", "calibration_interval_days",
     ]},
     {"title": "Управление инвертором", "title_en": "Inverter control", "keys": [
-        "apply_mode",
+        "apply_mode", "reduce_inverter_writes",
         "tou_zones", "tou_soc_step_pct",
         "tou_soc_entity_template", "tou_time_entity_template",
         "tou_grid_charge_entity_template",

@@ -1,5 +1,6 @@
 """What one run writes to the inverter's memory (pipeline.WriteRules)."""
 
+import dataclasses
 import http.client
 import sys
 import urllib.error
@@ -18,6 +19,7 @@ from tests.test_addon_pipeline_run import (  # noqa: E402, F401
     _flag,
     _one_zone,
     _reset_zones,
+    _write_outages,
     _zone_writes,
     fake_site,
 )
@@ -61,8 +63,17 @@ def test_an_event_run_writes_only_the_reserve_and_the_calibration(fake_site):  #
     assert _write(fake_site, 40.0, 60, _rules(scheduled=False)) == ([], 1)
     assert _write(fake_site, 20.0, 45, _rules(scheduled=False, reserve={1: 40})) == ([45.0], 0)
     assert _write(fake_site, 40.0, 100, _rules(scheduled=False, urgent=frozenset({1}))) == ([100.0], 0)
-    # The reserve and the calibration go out even for a zone not due yet.
-    assert _write(fake_site, 20.0, 45, _rules(due=frozenset(), reserve={1: 40})) == ([45.0], 0)
+
+
+def test_a_reserve_raise_waits_for_the_last_run_before_its_zone_starts(fake_site):  # noqa: F811
+    later = frozenset()
+    assert _write(fake_site, 20.0, 45, _rules(due=later, reserve={1: 40})) == ([45.0], 0)
+    saving = _rules(due=later, reserve={1: 40}, reduce_writes=True)
+    assert _write(fake_site, 20.0, 45, saving) == ([], 0)
+    assert _write(fake_site, 20.0, 45, _rules(reserve={1: 40}, reduce_writes=True)) == ([45.0], 0)
+    # The calibration and a zone whose charge flag goes on never wait.
+    assert _write(fake_site, 20.0, 100, dataclasses.replace(saving, urgent=frozenset({1}))) == ([100.0], 0)
+    assert _write(fake_site, 20.0, 45, saving, flags=[_flag("off")])[0] == ["on", 45.0]
 
 
 def test_a_value_refused_twice_today_waits_for_tomorrow(fake_site):  # noqa: F811
@@ -122,6 +133,8 @@ def test_a_second_run_does_not_rewrite_the_same_plan(fake_site):  # noqa: F811
     report = pipeline.run()
     assert _zone_writes(fake_site) == []
     assert report["inverter_writes"]["today"] > 0
+    for field in ("summary", "notification"):
+        assert "изменений нет" in report[field].splitlines()[0]
 
 
 def test_an_event_run_holds_the_plan_back(fake_site):  # noqa: F811
@@ -207,6 +220,7 @@ def test_a_command_home_assistant_never_took_does_not_use_up_the_limit(fake_site
         assert errors and not confirmed
         state = pipeline.record_writes(state, items, confirmed, rules, now, UTC)
         rules = pipeline.write_rules(state, {}, [], UTC, {}, now, {1: 40}, set(), True)
+        rules = dataclasses.replace(rules, due=frozenset({1}))
     assert [row["status"] for row in state["journal"]] == ["failed"] * 3
     assert pipeline.write_counts(state, now, UTC)["today"] == 0
 
@@ -281,3 +295,88 @@ def test_a_recheck_stops_when_home_assistant_is_unreachable(fake_site, monkeypat
     monkeypatch.setattr(pipeline, "ha_get", down)
     pipeline.recheck_writes(now + timedelta(minutes=10), UTC)
     assert len(asked) == 1
+
+
+# Plenty of charge: a raise waits until the battery comes near the new limit.
+
+
+def test_a_raise_waits_while_the_battery_is_well_above_it(fake_site):  # noqa: F811
+    # The reserve too: the limit does nothing until the battery reaches it.
+    saving = _rules(reduce_writes=True, ample_pct=48.0)
+    reserve = dataclasses.replace(saving, reserve={1: 45})
+    assert _write(fake_site, 40.0, 45, saving) == ([], 0)
+    assert _write(fake_site, 40.0, 45, reserve) == ([], 0)
+    assert _write(fake_site, 40.0, 45, dataclasses.replace(reserve, scheduled=False)) == ([], 0)
+    assert _write(fake_site, 40.0, 45, dataclasses.replace(reserve, reduce_writes=False)) == ([45.0], 0)
+    # Near it, one write goes straight to the value.
+    assert _write(fake_site, 40.0, 50, dataclasses.replace(saving, reserve={1: 50})) == ([50.0], 0)
+    assert _write(fake_site, 40.0, 45, _rules(reduce_writes=True, ample_pct=None)) == ([45.0], 0)
+
+
+def test_plenty_of_charge_never_holds_a_charge_target_the_calibration_or_a_lowering(fake_site):  # noqa: F811
+    saving = _rules(reduce_writes=True, ample_pct=75.0)
+    assert _write(fake_site, 40.0, 60, dataclasses.replace(saving, charge=frozenset({1}))) == ([60.0], 0)
+    assert _write(fake_site, 40.0, 60, dataclasses.replace(saving, urgent=frozenset({1}))) == ([60.0], 0)
+    assert _write(fake_site, 40.0, 60, saving, flags=[_flag("off")])[0] == ["on", 60.0]
+    assert _write(fake_site, 40.0, 60, saving, flags=[_flag("on")])[0] == [60.0]
+    assert _write(fake_site, 60.0, 40, saving) == ([40.0], 0)
+
+
+def test_a_waiting_raise_does_not_complain_about_a_refused_value(fake_site):  # noqa: F811
+    rules = _rules(reduce_writes=True, ample_pct=75.0, exhausted=frozenset({(1, 60.0)}))
+    assert _write(fake_site, 40.0, 60, rules) == ([], 0)
+
+
+def test_ample_charge_covers_the_time_to_the_next_run_and_a_margin():
+    start = datetime(2026, 12, 18, 10, tzinfo=UTC)
+    now = start + timedelta(minutes=30)
+    opts = {"replan_minutes": 120, "discharge_efficiency": 0.5}
+    # 10:30 to 13:00 (the next run, late by the margin) touches three hours:
+    # 3 kWh from the house are 6 kWh, 20 % of 30 kWh, from the battery.
+    assert pipeline.ample_pct(80.0, [1.0, 1.0, 1.0, 9.0], start, now, opts, 30.0) == 50.0
+    # A minute later the fourth hour counts.
+    late = now + timedelta(minutes=1)
+    assert pipeline.ample_pct(80.0, [1.0, 1.0, 1.0, 9.0], start, late, opts, 30.0) == -10.0
+    # Unknown charge, load or capacity: nothing waits.
+    assert pipeline.ample_pct(None, [1.0] * 4, start, now, opts, 30.0) is None
+    assert pipeline.ample_pct(80.0, [1.0, float("nan"), 1.0], start, now, opts, 30.0) is None
+    assert pipeline.ample_pct(80.0, [1.0], start, now, opts, 30.0) is None
+    assert pipeline.ample_pct(80.0, [1.0] * 4, start, now, opts, 0.0) is None
+
+
+def _reserve_run(fake_site, monkeypatch, soc):  # noqa: F811
+    """A run that wants an outage reserve above every zone's 10 %."""
+    monkeypatch.setattr(pipeline, "WRITE_MARGIN", timedelta(minutes=30))
+    _write_outages(fake_site["data"], [9, 6, 3, 1], hours=4.0)
+    fake_site["setup"](apply_mode=True, priority_mode="resilience", optimizer_enabled=False, replan_minutes=60)
+    fake_site["states"]["sensor.inverter_battery"] = soc
+    _reset_zones(fake_site, "10")
+    return pipeline.run()
+
+
+def test_default_writes_the_reserve_even_with_plenty_of_charge_and_for_future_zones(fake_site, monkeypatch):  # noqa: F811
+    fake_site["setup"](reserve_pv_aware=False)
+    report = _reserve_run(fake_site, monkeypatch, "100")
+    assert len(_zone_writes(fake_site)) == 6
+    assert "ample_zones" not in report["advisory"]
+
+
+def test_a_run_with_plenty_of_charge_writes_no_reserve_and_says_why(fake_site, monkeypatch):  # noqa: F811
+    fake_site["setup"](reduce_inverter_writes=True)
+    report = _reserve_run(fake_site, monkeypatch, "100")
+    zones = report["advisory"]["ample_zones"]
+    assert zones and set(zones) <= set(report["advisory"]["held_zones"])
+    raised = {int(s[2]["entity_id"].split("_")[2]) for s in _zone_writes(fake_site)}
+    assert not raised & set(zones)
+    assert "Заряда с запасом" in report["summary"] and "Заряда с запасом" in report["notification"]
+    assert not report["advisory"]["applied"]
+    for field in ("summary", "notification"):
+        assert "изменения отложены" in report[field].splitlines()[0]
+
+
+def test_a_run_near_the_reserve_writes_it(fake_site, monkeypatch):  # noqa: F811
+    fake_site["setup"](reduce_inverter_writes=True, reserve_pv_aware=False)
+    report = _reserve_run(fake_site, monkeypatch, "15")
+    assert 0 < len(_zone_writes(fake_site)) < 6  # future zones still wait
+    assert "ample_zones" not in report["advisory"]
+    assert "Заряда с запасом" not in report["summary"]

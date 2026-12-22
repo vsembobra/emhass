@@ -86,6 +86,19 @@ def test_update_options_coerces_scalar_settings(monkeypatch, tmp_path):
     assert written["apply_mode"] is True
 
 
+def test_write_saving_is_opt_in_and_can_be_switched_back_off(monkeypatch, tmp_path):
+    sent = _patch_supervisor(monkeypatch, tmp_path, {"apply_mode": True})
+    key = "reduce_inverter_writes"
+    groups = options_meta.options_view(pipeline.options())
+    controls = next(group["items"] for group in groups if group["title"] == "Управление инвертором")
+    assert [item["key"] for item in controls[:2]] == ["apply_mode", key]
+    assert controls[1]["type"] == "bool" and controls[1]["value"] is False
+    for enabled in (True, False):
+        pipeline.update_options({key: enabled})
+        assert sent["body"]["options"] == {"apply_mode": True, key: enabled}
+        assert pipeline.options()[key] is enabled
+
+
 def test_update_options_rejects_out_of_range(monkeypatch, tmp_path):
     _patch_supervisor(monkeypatch, tmp_path, {"capacity_kwh": 32.0})
     with pytest.raises(ValueError, match="вне диапазона"):

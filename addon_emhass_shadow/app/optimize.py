@@ -430,7 +430,8 @@ def zone_targets(
         # there (grid_charging); sun at dawn lifts the SOC without one, and a
         # target would make the inverter buy at night what the sun brings free.
         buying = grid_charging is None or any(grid_charging[i] for i in span)
-        if end_soc > entry_soc + 0.005 and cheap_charge and buying:
+        charging = end_soc > entry_soc + 0.005 and cheap_charge and buying
+        if charging:
             pct = math.ceil(clamp_pct(end_soc) / soc_step_pct - 1e-9) * soc_step_pct
         elif strategy == "flat" and not (cheap_windows and cheap_charge):
             # Expensive hours: the lowest allowed SOC; the reserve bound
@@ -451,7 +452,9 @@ def zone_targets(
             # run rewrites it, so the reserve bound covers the whole window.
             reserve_pct = reserve_floor_pct(reserve_floors, zone.window, soc_step_pct)
             pct = max(pct, min(reserve_pct, math.floor(max_soc * 100.0 + 1e-9)))
-        targets.append({**program, "optimal_soc_pct": pct})
+        targets.append({
+            **program, "optimal_soc_pct": pct, **({"charge_target": True} if charging else {}),
+        })
     return targets
 
 

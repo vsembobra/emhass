@@ -1706,7 +1706,10 @@ def _score(actual: pd.Series, p10: list, p50: list, p90: list) -> dict | None:
         "mae_kw": round(float(np.abs(y - mid).mean()), 3),
         "total_error_kwh": round(abs(float((mid - y).sum())), 2),
         "bias_kwh": round(float((mid - y).sum()), 2),
-        "coverage_pct": round(float(np.mean((y >= lo) & (y <= hi)) * 100), 1),
+        "coverage_pct": (
+            round(float(np.mean((y >= lo) & (y <= hi)) * 100), 1)
+            if np.isfinite(lo).all() and np.isfinite(hi).all() else None
+        ),
     }
 
 
@@ -1789,7 +1792,7 @@ def update_metrics(audit: pd.DataFrame, tz: ZoneInfo, opts: dict | None = None) 
             "load": _score(
                 actual_load, hourly["load_p10_kw"], hourly["load_p50_kw"], hourly["load_p90_kw"]
             ),
-            "pv": _score(
+            "pv": None if report.get("pv_forecast_kwh_24h", {}) is None else _score(
                 actual_pv, hourly["pv_p10_kw"], hourly["pv_p50_kw"], hourly["pv_p90_kw"]
             ),
         }
@@ -1956,10 +1959,13 @@ def _inverter_flag(flag: dict, entity: str, zone: dict | None, opts: dict) -> di
 # and once a zone was written for its period, two steps either way. Runs that
 # an event started (the grid, a SOC deviation, an outage in progress) write
 # only the outage reserve. The reserve, the BMS calibration and a lowering
-# under a grid-charge flag going on are always written.
+# under a grid-charge flag going on are normally written at once. With
+# reduce_inverter_writes, reserve raises also wait for their zone to be due
+# and raises can wait while the battery has plenty of charge.
 WRITE_MARGIN = timedelta(minutes=30)  # a scheduled run may start late
 LOWER_STEPS = 2  # a lowering is a saving, not a safety: it waits for two steps
 AGAIN_STEPS = 2  # a zone already written for its period moves only this far
+AMPLE_MARGIN_PCT = 10.0  # SOC left above a limit that waits, at the next run
 RETRY_LIMIT = 2  # unconfirmed sends of one value a day, then wait for tomorrow
 # ha-solarman reads the TOU settings every 300 s and until then shows the value
 # the command itself set: an earlier recheck would confirm an echo.
@@ -1975,12 +1981,16 @@ class WriteRules:
     period: zone -> its period now (the end of the hours its value governs).
     written: entity (zone number before 0.43.0) -> (period, value) of its
         last confirmed write.
-    reserve: zone -> outage-reserve %, written at once when the zone is below.
+    reserve: zone -> outage-reserve %, normally written at once when below.
     urgent: zones the BMS calibration charges, written at once.
     exhausted: (zone or "flag N", value) sent RETRY_LIMIT times today
         unconfirmed, as stored before 0.43.0.
     scheduled: False for a run an event started.
     failures: "entity|value" -> today's unconfirmed sends.
+    ample_pct: a raise up to this SOC waits, the battery stays above it until
+        the next run (see ample_pct()); None: no raise waits.
+    charge: zones whose value is a grid-charge target: their raise never waits.
+    reduce_writes: opt in to delaying raises, including future zones' reserves.
     """
 
     due: frozenset = frozenset()
@@ -1991,6 +2001,44 @@ class WriteRules:
     exhausted: frozenset = frozenset()
     scheduled: bool = True
     failures: dict = dataclasses.field(default_factory=dict)
+    ample_pct: float | None = None
+    charge: frozenset = frozenset()
+    reduce_writes: bool = False
+
+    def waits(self, n: int, current: float, target: float) -> bool:
+        """Whether raising this zone can wait: the battery has plenty of charge."""
+        return (
+            self.reduce_writes and self.ample_pct is not None and current < target <= self.ample_pct
+            and n not in self.charge and n not in self.urgent
+        )
+
+
+def ample_pct(
+    soc_pct: float | None, load_kw: list[float], start: datetime, now: datetime,
+    opts: dict, capacity_kwh: float,
+) -> float | None:
+    """Highest limit (SOC %) the battery stays AMPLE_MARGIN_PCT above until the
+    next scheduled run, late by WRITE_MARGIN, with no sun at all; None when
+    that cannot be told. load_kw: the high load forecast per hour from start."""
+    until = now + timedelta(minutes=replan_minutes(opts)) + WRITE_MARGIN
+    hours = math.ceil((until - start) / timedelta(hours=1))
+    if soc_pct is None or capacity_kwh <= 0 or len(load_kw) < hours:
+        return None
+    drain_pct = sum(load_kw[:hours]) / float(opts["discharge_efficiency"]) / capacity_kwh * 100.0
+    limit = soc_pct - drain_pct - AMPLE_MARGIN_PCT
+    return limit if math.isfinite(limit) else None
+
+
+def weakest_battery(ent: dict, soc_pct: float, capacity_kwh: float) -> tuple[float | None, float]:
+    """(SOC %, usable kWh) that decides whether there is plenty of charge. With
+    separate batteries any one may carry the house: the lowest charge and the
+    smallest size, None when a charge is unknown."""
+    banks = ent.get("banks")
+    if not banks:
+        return soc_pct, capacity_kwh
+    charges = [_state_number(sensor) for sensor in banks]
+    smallest = min(banks.values()) * capacity_kwh / sum(banks.values())
+    return (None if None in charges else min(charges)), smallest
 
 
 def write_targets(
@@ -2002,6 +2050,7 @@ def write_targets(
     opts: dict,
     raise_only: bool = False,
     rules: WriteRules | None = None,
+    held_commands: list[dict] | None = None,
 ) -> tuple[list[dict], int]:
     """Writes that bring each listed inverter to the plan, and the count held back.
 
@@ -2024,6 +2073,14 @@ def write_targets(
     """
     items: list[dict] = []
     deferred = 0
+
+    def hold(inverter: dict, n: int, kind: str) -> None:
+        # Preserve the existing deferred counter. The panel also needs the
+        # changes skipped because of timing, step size or ample charge.
+        if held_commands is not None:
+            name = inverter["name"] if ent["topology"] == "independent" else ""
+            held_commands.append({"inverter": name, "n": n, "kind": kind})
+
     for index, inverter in enumerate(ent["inverters"]):
         if index not in programs_by_inverter:
             continue
@@ -2049,8 +2106,10 @@ def write_targets(
             ):
                 if not rules.scheduled:
                     deferred += 1
+                    hold(inverter, flag["n"], "flag")
                     continue
                 if flag["n"] not in rules.due:
+                    hold(inverter, flag["n"], "flag")
                     continue
             if flag["desired"]:
                 n = flag["n"]
@@ -2076,9 +2135,14 @@ def write_targets(
         for p in programs_by_inverter[index]:
             target = zone_pct.get(p["n"])
             enabling = p["n"] in charging_on
-            if target is None or target == p["soc_pct"] or (
-                not enabling and 0 < p["soc_pct"] - target < step_pct
-            ):
+            if target is None or target == p["soc_pct"]:
+                continue
+            if not enabling and 0 < p["soc_pct"] - target < step_pct:
+                hold(inverter, p["n"], "soc")
+                continue
+            flagged = any(f["n"] == p["n"] and f["desired"] for f in flags)
+            if rules is not None and not flagged and rules.waits(p["n"], p["soc_pct"], target):
+                hold(inverter, p["n"], "ample")
                 continue
             entity = inverter["tou_soc"][p["n"] - 1]
             attempts = rules.failures.get(f"{entity}|{float(target)}", 0) if rules else 0
@@ -2090,10 +2154,12 @@ def write_targets(
                 if held == "deferred":
                     deferred += 1
                 if held:
+                    hold(inverter, p["n"], "soc")
                     continue
             # A stand-in plan lowers nothing.
             if p["n"] not in charging_on and raise_only and target <= p["soc_pct"]:
                 deferred += 1
+                hold(inverter, p["n"], "soc")
                 continue
             reason = "plan"
             if rules and p["n"] in rules.urgent:
@@ -2124,7 +2190,8 @@ def _held_by_rules(rules: WriteRules, zone: dict, target: float, step_pct: int, 
     writes it), "skip" (too small, or the zone is not due yet); None when it
     goes out now."""
     n, current = zone["n"], zone["soc_pct"]
-    if n in rules.urgent or (target > current and current < rules.reserve.get(n, 0)):
+    reserve_raise = target > current and current < rules.reserve.get(n, 0)
+    if n in rules.urgent or (reserve_raise and (not rules.reduce_writes or n in rules.due)):
         return None
     period, value = rules.written.get(entity, rules.written.get(n, (None, None)))
     # Already written for this period: only a large change follows, and a
@@ -2189,7 +2256,8 @@ def write_rules(
             elif count >= RETRY_LIMIT:
                 exhausted.add((what, value) if what.startswith("flag") else (int(what), float(value)))
     return WriteRules(
-        frozenset(due), period, written, dict(reserve), frozenset(urgent), frozenset(exhausted), scheduled, failures
+        frozenset(due), period, written, dict(reserve), frozenset(urgent), frozenset(exhausted), scheduled, failures,
+        reduce_writes=opts.get("reduce_inverter_writes", False),
     )
 
 
@@ -2545,6 +2613,23 @@ def deferred_line(count: int, scheduled: bool = True) -> str:
         f"• Изменений ждут записи: {count}; цели зон понижу, "
         "когда оптимизатор снова рассчитает план"
     )
+
+
+def held_lines(commands: list[dict]) -> list[str]:
+    """Keep the destination visible when only one inverter is waiting."""
+    groups = {}
+    for command in commands:
+        groups.setdefault((command["inverter"], command["kind"]), []).append(str(command["n"]))
+    labels = {
+        "ample": "Заряда с запасом, пока не поднимаю минимум SOC",
+        "soc": "Отложено изменение SOC",
+        "flag": "Отложено переключение заряда от сети",
+    }
+    lines = []
+    for (name, kind), zones in groups.items():
+        where = "в зоне" if len(zones) == 1 else "в зонах"
+        lines.append(f"• {name + ' — ' if name else ''}{labels[kind]} {where} {', '.join(zones)}")
+    return lines
 
 
 def savings_line(savings: float, tariff_enabled: bool) -> str:
@@ -4144,7 +4229,7 @@ class Writes:
     applied_flags: list[tuple[int, str]]
     apply_errors: list[str]
     deferred: int
-    held_zones: list[int]
+    held_commands: list[dict]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -4865,6 +4950,8 @@ def _log_forecast(issue: datetime, starts_plan, forecast: Forecast, reserve: Out
                     "night_start_utc": night_start,
                     "outage_regime": bool(reserve.regime["active"]),
                     "load_fallback_reason": forecast.load_fallback_reason,
+                    # Without weather the planner assumes zero PV. It isn't a forecast.
+                    "pv_available": forecast.pv_day is not None,
                     "critical_kw": round(float(reserve.plan.critical_load_kw), 4),
                     "margin_hours": reserve.margin_hours,
                     # Already inside reserve_kwh_by_hour; the tuner takes it out
@@ -4887,9 +4974,12 @@ def _log_forecast(issue: datetime, starts_plan, forecast: Forecast, reserve: Out
                         None if not np.isfinite(v) else round(float(v), 4) for v in forecast.pv_spread
                     ],
                     "pv_p90_used": [round(float(v), 3) for v in forecast.pv_p90],
-                    "load_p50_used": [
-                        round(float(v), 3) for v in forecast.load_prediction["load_p50_kw"].iloc[:PLAN_HOURS]
-                    ],
+                    **{
+                        f"load_{q}_used": [
+                            round(float(v), 3) for v in forecast.load_prediction[f"load_{q}_kw"].iloc[:PLAN_HOURS]
+                        ]
+                        for q in ("p10", "p50", "p90")
+                    },
                     **({"solcast": forecast.solcast_block} if forecast.solcast_block else {}),
                 },
             ),
@@ -5131,7 +5221,7 @@ def _grid_charge_flags(
 def _apply(
     opts: dict, ent: dict, caps, issue: datetime, starts, tz, reserve: OutageReserve,
     inverter: InverterView, bms: BmsCalibration, optimizer_plan: dict | None,
-    grid_charge: list[dict], scheduled: bool,
+    grid_charge: list[dict], scheduled: bool, load_p90: list[float],
 ) -> Writes:
     """Write the plan into the inverter (apply mode) under the write rules,
     and read every write back."""
@@ -5140,7 +5230,7 @@ def _apply(
     applied_flags: list[tuple[int, str]] = []  # confirmed grid-charge writes, for the summary
     apply_errors: list[str] = []
     deferred = 0
-    held_zones = []
+    held_commands = []
     # The optimizer is on but gave no usable plan (an error, an infeasible or
     # a relaxed solve): the stand-in targets may raise a zone, never lower it:
     # one failed solve must not wipe the night charge target.
@@ -5195,6 +5285,18 @@ def _apply(
         rules = write_rules(
             state, windows, starts, tz, opts, write_now, zone_reserve, bms.calib_zones, scheduled
         )
+        if rules.reduce_writes:
+            soc_low, capacity_low = weakest_battery(
+                ent, float(inverter.battery_now), float(opts["capacity_kwh"]) * reserve.soh
+            )
+            rules = dataclasses.replace(
+                rules,
+                ample_pct=ample_pct(soc_low, load_p90, starts[0], write_now, opts, capacity_low),
+                charge=frozenset(
+                    [t["n"] for t in (optimizer_plan or {}).get("zone_targets", []) if t.get("charge_target")]
+                    + [flag["n"] for flag in grid_charge if flag["desired"]]
+                ),
+            )
         items, deferred = write_targets(
             ent,
             inverter.programs_by_inverter if independent else {0: inverter.programs},
@@ -5204,15 +5306,8 @@ def _apply(
             opts,
             raise_only=stand_in_plan,
             rules=rules,
+            held_commands=held_commands,
         )
-        # floor_input_entity is read only (the inverter's current SOC floor,
-        # shown next to the recommendation); the add-on never writes it.
-        attempted = {item.get("entity") for item in items}
-        held_zones = [
-            p["n"] for p in inverter.programs
-            if p["n"] in zone_pct and zone_pct[p["n"]] != p["soc_pct"]
-            and ent["tou_soc"][p["n"] - 1] not in attempted
-        ]
         confirmed, errors = execute_writes(items, caps.soc_step_pct, retry=independent)
         apply_errors += errors
         try:
@@ -5235,7 +5330,7 @@ def _apply(
         applied_flags=applied_flags,
         apply_errors=apply_errors,
         deferred=deferred,
-        held_zones=held_zones,
+        held_commands=held_commands,
     )
 
 
@@ -5252,6 +5347,22 @@ def _load_kwh(load_prediction: pd.DataFrame, hours: slice) -> dict:
         q: round(float(load_prediction[f"load_{q}_kw"].iloc[hours].sum()), 2)
         for q in ("p10", "p50", "p90")
     }
+
+
+def _apply_title(facts: RunFacts) -> str:
+    """Report a write only when at least one command was confirmed."""
+    writes = facts.writes
+    if writes.apply_errors:
+        status = "записан частично, есть ошибки" if writes.applied else "запись не подтверждена"
+    elif facts.reserve.grid_down:
+        status = "сети нет, в инвертор не пишу"
+    elif writes.applied:
+        status = "записан в инвертор"
+    elif writes.held_commands:
+        status = "изменения отложены"
+    else:
+        status = "изменений нет"
+    return f"План батареи на {facts.issue.astimezone(facts.tz):%d.%m} — {status}"
 
 
 def _detail_lines(facts: RunFacts) -> list[str]:
@@ -5291,13 +5402,7 @@ def _detail_lines(facts: RunFacts) -> list[str]:
             "прогноз солнца после него снижен, пока снег не сойдёт с панелей"
         )
     if facts.apply_mode:
-        head = f"План батареи на {facts.issue.astimezone(facts.tz):%d.%m}"
-        head += (
-            " — применён частично (есть ошибки записи):" if writes.apply_errors
-            else " — сети нет, в инвертор не пишу:" if reserve.grid_down
-            else " — изменения ждут следующей записи:" if writes.deferred and not writes.applied
-            else " — применён в инвертор:"
-        )
+        head = _apply_title(facts) + ":"
     else:
         head = f"Теневой план на {facts.issue.astimezone(facts.tz):%d.%m} (без записи в инвертор):"
     lines = [
@@ -5389,7 +5494,7 @@ def _detail_lines(facts: RunFacts) -> list[str]:
                 "план посчитан с плоским минимумом SOC"
             )
             if facts.apply_mode:
-                relaxed_note += "; цели оптимизатора НЕ применяются, записаны эвристические полы"
+                relaxed_note += ". Для зон используются расчётные минимумы SOC"
             lines.append(relaxed_note)
         zone_changes = [
             t
@@ -5417,13 +5522,9 @@ def _detail_lines(facts: RunFacts) -> list[str]:
     elif facts.apply_mode:
         if writes.applied:
             lines.append(f"• Записано в инвертор: {', '.join(writes.applied)}")
-        elif not writes.deferred:
-            lines.append(
-                "• Инвертор: записей не было — значения зон в пределах шага SOC "
-                "или их зоны ещё не наступают до следующего пересчёта"
-            )
         if writes.deferred:
             lines.append(deferred_line(writes.deferred, facts.scheduled))
+        lines.extend(held_lines(writes.held_commands))
         if writes.apply_errors:
             lines.append(f"• Ошибка записи: {', '.join(writes.apply_errors)}")
     if forecast.models_learning:
@@ -5485,12 +5586,7 @@ def _summary_lines(facts: RunFacts) -> list[str]:
     # The full list above stays in the report ("notification") for the panel.
     zone_starts = {p["n"]: str(p["from"]) for p in inverter.programs}
     if facts.apply_mode:
-        title = f"План батареи на {facts.issue.astimezone(facts.tz):%d.%m}" + (
-            " — записан частично, есть ошибки" if writes.apply_errors
-            else " — сети нет, в инвертор не пишу" if reserve.grid_down
-            else " — изменения ждут следующей записи" if writes.deferred and not writes.applied
-            else " — записан в инвертор"
-        )
+        title = _apply_title(facts)
     else:
         title = f"Теневой план на {facts.issue.astimezone(facts.tz):%d.%m} — в инвертор ничего не записано"
     summary = [
@@ -5520,6 +5616,7 @@ def _summary_lines(facts: RunFacts) -> list[str]:
             summary.append(f"• Записал: {'; '.join(written)}")
         if writes.deferred:
             summary.append(deferred_line(writes.deferred, facts.scheduled))
+        summary.extend(held_lines(writes.held_commands))
         if writes.apply_errors:
             summary.append(f"• ⚠️ Не удалось записать: {', '.join(writes.apply_errors)}")
     else:
@@ -5611,6 +5708,8 @@ def _build_report(facts: RunFacts, lines: list[str], summary: list[str]) -> dict
     inverter = facts.inverter
     bms = facts.bms
     writes = facts.writes
+    held_zones = sorted({c["n"] for c in writes.held_commands if c["kind"] != "flag"})
+    ample_zones = sorted({c["n"] for c in writes.held_commands if c["kind"] == "ample"})
     report = {
         "issue_utc": facts.issue.isoformat(),
         "site": facts.site,
@@ -5741,7 +5840,9 @@ def _build_report(facts: RunFacts, lines: list[str], summary: list[str]) -> dict
             "off_grid_since_utc": reserve.off_grid.start.isoformat() if reserve.off_grid else None,
             "writes_paused": "grid_down" if facts.apply_mode and reserve.grid_down else None,
             "optimizer": facts.optimizer_plan,
-            **({"held_zones": writes.held_zones} if writes.held_zones else {}),
+            **({"held_commands": writes.held_commands} if writes.held_commands else {}),
+            **({"held_zones": held_zones} if held_zones else {}),
+            **({"ample_zones": ample_zones} if ample_zones else {}),
             "applied": writes.applied,
             "apply_errors": writes.apply_errors,
         },
@@ -5908,7 +6009,7 @@ def run(
         opts = {**opts, "apply_mode": False}
     writes = _apply(
         opts, ent, caps, issue, starts, tz, reserve, inverter, bms, optimizer_plan,
-        grid_charge, scheduled,
+        grid_charge, scheduled, [float(v) for v in forecast.load_prediction["load_p90_kw"]],
     )
 
     metrics_scored = update_metrics(

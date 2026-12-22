@@ -788,7 +788,7 @@
         <path fill="#191e26" d="M0 123 72 94 94 99 150 74V125H0Z"/>
       </svg>
       <h3><span data-i18n="q_solar"></span><button type="button" class="info" id="solar-info" hidden>ⓘ</button></h3>
-      <div class="big" id="solar-value">—</div><div class="sub verdict" id="solar-now"></div><div class="sub" id="solar-band"></div>
+      <div class="big" id="solar-value">—</div><div class="sub verdict" id="solar-now"></div><div class="sub" id="solar-fixed"></div><div class="sub" id="solar-band"></div>
     </article>
     <article class="card answer tint-battery" id="card-battery">
       <svg class="scene" viewBox="0 0 150 125" preserveAspectRatio="xMaxYMid meet" aria-hidden="true">
@@ -1082,7 +1082,7 @@
     <table class="grouped">
       <thead>
         <tr class="groups"><th></th><th colspan="2" class="g-home" data-i18n="daily_shares"></th><th colspan="2" class="g-home" data-i18n="grp_home">Дом</th><th colspan="3" id="th-sun-group" class="g-sun" data-i18n="grp_sun">Солнце</th><th colspan="3" class="g-batt" data-i18n="grp_battery">Батарея</th><th class="g-grid" data-i18n="grp_grid">Сеть</th></tr>
-        <tr><th data-i18n="th_day">День</th><th data-i18n="th_autonomy" data-hint="hint_autonomy"></th><th data-i18n="th_generation" data-hint="hint_generation"></th><th data-i18n="th_consumption">Потребление</th><th data-i18n="th_from_grid">Из сети</th><th data-i18n="th_pv_plan" data-hint="hint_pv_plan">Прогноз</th><th id="th-pv-solcast" data-i18n="th_pv_solcast" data-hint="hint_pv_solcast" style="display:none">Solcast</th><th data-i18n="th_pv_fact" data-hint="hint_pv_fact">Факт</th><th data-i18n="th_curtailment_loss" data-hint="hint_curt_loss">Не использовано</th><th data-i18n="th_batt_charge">Заряд</th><th data-i18n="th_batt_discharge">Разряд</th><th data-i18n="th_min_soc" data-hint="hint_min_soc">Мин. заряд</th><th data-i18n="th_grid_down" data-hint="hint_grid_down">Без сети</th></tr>
+        <tr><th data-i18n="th_day">День</th><th data-i18n="th_autonomy" data-hint="hint_autonomy"></th><th data-i18n="th_generation" data-hint="hint_generation"></th><th data-i18n="th_consumption">Потребление</th><th data-i18n="th_from_grid">Из сети</th><th data-i18n="th_pv_plan" data-hint="hint_pv_plan">Прогноз до восхода</th><th id="th-pv-solcast" data-i18n="th_pv_solcast" data-hint="hint_pv_solcast" style="display:none">Solcast</th><th data-i18n="th_pv_fact" data-hint="hint_pv_fact">Факт</th><th data-i18n="th_curtailment_loss" data-hint="hint_curt_loss">Не использовано</th><th data-i18n="th_batt_charge">Заряд</th><th data-i18n="th_batt_discharge">Разряд</th><th data-i18n="th_min_soc" data-hint="hint_min_soc">Мин. заряд</th><th data-i18n="th_grid_down" data-hint="hint_grid_down">Без сети</th></tr>
       </thead>
       <tbody id="daily"></tbody>
     </table>
@@ -1100,7 +1100,7 @@
   </div>
   <div class="card full">
     <h3 data-i18n="metrics_title" data-hint="hint_metrics">Точность прогнозов (факт vs P50)</h3>
-    <div class="sub" data-i18n="metrics_explain" style="margin-bottom:6px">Промах за 24 часа от расчёта учитывает разницу сумм прогноза и факта только за пригодные часы. В коридоре — доля часов, когда факт оказался между пессимистичным и оптимистичным прогнозом; хорошо, когда около 80 %.</div>
+    <div class="sub" data-i18n="metrics_explain" style="margin-bottom:6px">Солнце оценивается по последнему расчёту до восхода, потребление — по последнему расчёту не позже 00:00. Обновления в течение дня на оценку не влияют. Промах — разница сумм прогноза и факта за пригодные часы. В коридоре — доля часов, когда факт оказался между пессимистичным и оптимистичным прогнозом; хорошо, когда около 80 %.</div>
     <div class="tiles" id="metrics-avg"></div>
     <table>
       <thead><tr><th data-i18n="th_day">День</th><th data-i18n="th_load_err" data-hint="hint_err">Потребление: промах</th><th data-i18n="th_load_band" data-hint="hint_band">Потребление: в коридоре</th><th data-i18n="th_pv_err" data-hint="hint_err">Солнце: промах</th><th data-i18n="th_pv_band" data-hint="hint_band">Солнце: в коридоре</th></tr></thead>
@@ -1126,7 +1126,7 @@
     <button type="button" onclick="jumpSettings('entscard')" data-i18n="jump_sensors">Датчики</button>
     <button type="button" onclick="jumpSettings('optscard')" data-i18n="jump_options">Параметры</button>
   </div>
-  <div class="settings-tools"><label class="settings-search"><span data-i18n="settings_search">Поиск настроек</span><input id="settings-search" type="search" oninput="filterSettings()"></label><label><input type="checkbox" id="settings-advanced" onchange="filterSettings()"> <span data-i18n="settings_advanced">Расширенные</span></label></div>
+  <div class="settings-tools"><label class="settings-search"><span data-i18n="settings_search">Поиск настроек</span><input id="settings-search" type="search" oninput="filterSettings()"></label></div>
   <p class="muted" data-i18n="settings_shared">Изменения сохраняются в общую конфигурацию аддона.</p>
   <div class="card full" id="addoncard" style="margin-bottom:14px" hidden>
     <h3 data-i18n="addon_title">Аддон в Home Assistant</h3>
@@ -1238,7 +1238,7 @@ const I18N = {
     gc_title: "Заряд из сети по зонам",
     th_now: "Сейчас", th_needed: "Нужно", th_why: "Почему",
     daily_title: "Энергия по дням (кВт·ч)",
-    th_consumption: "Потребление", th_pv_plan: "Прогноз", th_pv_solcast: "Solcast", th_pv_fact: "Факт",
+    th_consumption: "Потребление", th_pv_plan: "Прогноз до восхода", th_pv_solcast: "Solcast", th_pv_fact: "Факт",
     th_curtailment_loss: "Не использовано", th_batt_charge: "Заряд",
     th_batt_discharge: "Разряд", th_from_grid: "Из сети",
     th_min_soc: "Мин. заряд", th_grid_down: "Без сети",
@@ -1249,7 +1249,7 @@ const I18N = {
     daily_partial: "* Неполный день. Каждый процент рассчитан по часам, где есть оба показания.",
     hint_autonomy: "Оценка доли потребления дома без прямого питания от сети. За каждый час учитываем импорт только в пределах нагрузки дома. Разряд АКБ учитывается независимо от источника заряда.",
     hint_generation: "Выработка панелей, делённая на потребление дома. Может превышать 100%, если панели произвели больше, чем потребил дом.",
-    hint_pv_fact: "Сколько панели выработали на самом деле; рядом — отличие от прогноза, для сегодняшнего дня — когда он закончится. Полоска — выработка относительно лучшего дня периода.",
+    hint_pv_fact: "Сколько панели выработали на самом деле; рядом — отличие от прогноза в кВт·ч и процентах, для сегодняшнего дня — когда он закончится. «Ограничена» — инвертор часть дня не брал всё солнце, поэтому сравнивать с прогнозом нечестно. Полоска — выработка относительно лучшего дня периода.",
     hint_err: "На сколько кВт·ч за день ожидаемый прогноз разошёлся с фактом. Меньше — лучше.",
     hint_band: "Доля часов, когда факт оказался между пессимистичным и оптимистичным прогнозом. Хорошо — около 80 %.",
     hint_reserve_kwh: "Сколько энергии аддон держал в батарее на случай отключения сети.",
@@ -1257,7 +1257,7 @@ const I18N = {
     tile_days: "За {n} дн.", tile_load: "потребление", tile_pv: "солнце дало", tile_grid: "куплено из сети",
     tile_lost: "солнца не использовано", tile_down: "без сети", hours_short: "ч",
     tile_load_err: "потребление: средний промах в день", tile_pv_err: "солнце: средний промах в день", tile_band: "факт в коридоре",
-    metrics_explain: "Промах за 24 часа от расчёта учитывает разницу сумм прогноза и факта только за пригодные часы. В коридоре — доля часов, когда факт оказался между пессимистичным и оптимистичным прогнозом; хорошо, когда около 80 %.",
+    metrics_explain: "Солнце оценивается по последнему расчёту до восхода, потребление — по последнему расчёту не позже 00:00. Обновления в течение дня на оценку не влияют. Промах — разница сумм прогноза и факта за пригодные часы. В коридоре — доля часов, когда факт оказался между пессимистичным и оптимистичным прогнозом; хорошо, когда около 80 %.",
     history_explain: "Нижний предел заряда — процент, ниже которого батарея не разряжается, чтобы остался запас на отключение.",
     no_change: "без изменений",
     metrics_title: "Насколько точен прогноз",
@@ -1277,8 +1277,8 @@ const I18N = {
     word_updated: "обновлена", word_kept: "оставлена текущая",
     model_load: "нагрузка", model_pv: "солнце",
     last_error: "Ошибка последнего расчёта:",
-    metrics_empty: "Метрики появятся на следующий день после первого прогноза с почасовыми данными.",
-    daily_curtail_noest: "{h} ч, нет оценки",
+    metrics_empty: "Оценка появится, когда закончится первый день с таким прогнозом.",
+    daily_curtail_noest: "{h} ч, нет оценки", miss_limited: "ограничена", miss_partial: "Неполные данные",
     ent_ok_number: "число вручную", ent_skipped: "не задано", ent_missing: "не найдена",
     ent_not_numeric: "не число", ent_unexpected: "странное значение",
     ent_placeholder: "sensor.… или число",
@@ -1297,9 +1297,9 @@ const I18N = {
     ser_charge_plan: "Заряд по плану", ser_floor: "Пол (резерв)", ser_floor_soc: "Пол SOC",
     ser_grid_actual: "Сеть, факт", ser_grid_plan: "Сеть, план", ser_floor_plan: "Резерв, план",
     mark_now: "сейчас",
-    day_forecast: "прогноз {v} кВт·ч", day_produced: " · выработано {v} кВт·ч",
+    day_forecast: "прогноз до восхода {v} кВт·ч", day_forecast_first: "первый прогноз дня {v} кВт·ч", day_produced: " · выработано {v} кВт·ч",
     day_expected: " · с учётом факта ожидаем за день ≈{v} кВт·ч",
-    day_past: "прогноз {f} кВт·ч · факт {a} кВт·ч ({d})",
+    day_past: "{f} · факт {a} кВт·ч ({d})",
     day_prev: "Предыдущий день", day_next: "Следующий день",
     day_load_failed: "Не удалось загрузить этот день — попробуйте ещё раз",
     day_cheap_legend: "голубой фон — дешёвый тариф",
@@ -1389,14 +1389,14 @@ const I18N = {
     hint_from_curt: "Сколько нагрузка взяла бы из солнца, которое иначе срезалось бы при полной батарее.",
     hint_gc: "Включать ли в зоне заряд батареи из сети: в дешёвые часы — да, в дорогие — только если батарея ниже резерва.",
     hint_daily: "Что было на самом деле по дням, из истории Home Assistant.",
-    hint_pv_plan: "Прогноз выработки на этот день, сделанный последним расчётом до полуночи (P50). За день он не меняется и везде один: на плитке «Солнце сегодня», на графике дня и здесь. Если такого расчёта не было, берётся первый за день: выработанное до него плюс его прогноз.",
-    forecast_from: "прогноз от {h}",
-    hint_pv_solcast: "Прогноз Solcast на этот день, полученный накануне вечером (P50) — для сравнения с нашим.",
+    hint_pv_plan: "Прогноз выработки на этот день, сделанный последним расчётом до восхода солнца (P50). Под числом — час расчёта. План пересчитывается и днём, но после восхода это число не меняется и везде одно: на плитке «Солнце сегодня», на графике дня и здесь. Если такого расчёта не было, берётся первый за день: выработанное до него плюс его прогноз.",
+    forecast_made: "расчёт {h}", forecast_first: "первый за день, {h}",
+    hint_pv_solcast: "Прогноз Solcast на этот день, полученный до восхода солнца (P50) — для сравнения с нашим.",
     secret_set: "ключ сохранён — введите новый, чтобы заменить",
     hint_curt_loss: "Солнце, которое панели могли дать, но инвертор срезал: батарея была полной, а экспорта в сеть нет.",
     hint_min_soc: "Самый низкий заряд батареи за сутки.",
     hint_grid_down: "Сколько часов за сутки не было сети.",
-    hint_metrics: "Насколько медианный прогноз промахнулся по дням и попадал ли факт в коридор P10–P90.",
+    hint_metrics: "Насколько прогноз (P50) промахнулся по дням и попадал ли факт в коридор P10–P90.",
     hint_history: "Какой пол аддон рекомендовал в прошлые дни и какой тогда стоял на инверторе.",
   },
   en: {
@@ -1444,7 +1444,7 @@ const I18N = {
     gc_title: "Grid charging by zone",
     th_now: "Now", th_needed: "Needed", th_why: "Why",
     daily_title: "Daily energy (kWh)",
-    th_consumption: "Consumption", th_pv_plan: "Forecast", th_pv_solcast: "Solcast", th_pv_fact: "Actual",
+    th_consumption: "Consumption", th_pv_plan: "Forecast before sunrise", th_pv_solcast: "Solcast", th_pv_fact: "Actual",
     th_curtailment_loss: "Unused", th_batt_charge: "Charge",
     th_batt_discharge: "Discharge", th_from_grid: "From grid",
     th_min_soc: "Lowest charge", th_grid_down: "No grid",
@@ -1455,7 +1455,7 @@ const I18N = {
     daily_partial: "* Partial day. Each percentage uses hours with both readings available.",
     hint_autonomy: "Estimated share of home demand without direct grid supply. Hourly imports are capped at home demand. Battery discharge counts regardless of charging source.",
     hint_generation: "Panel production divided by home consumption. Can exceed 100% when generation exceeds demand.",
-    hint_pv_fact: "What the panels really produced; beside it, the difference from the forecast, for today once the day is over. The bar is the production relative to the best day of the period.",
+    hint_pv_fact: "What the panels really produced; beside it, the difference from the forecast in kWh and percent, for today once the day is over. “Limited” means the inverter did not take all the solar for part of the day, so comparing it with the forecast would be unfair. The bar is the production relative to the best day of the period.",
     hint_err: "How many kWh over the day the expected forecast was off. Lower is better.",
     hint_band: "The share of hours when the actual value fell between the pessimistic and the optimistic forecast. About 80 % is good.",
     hint_reserve_kwh: "How much energy the add-on kept in the battery for a grid outage.",
@@ -1463,7 +1463,7 @@ const I18N = {
     tile_days: "Over {n} d.", tile_load: "consumption", tile_pv: "solar produced", tile_grid: "bought from the grid",
     tile_lost: "solar left unused", tile_down: "without grid", hours_short: "h",
     tile_load_err: "consumption: average miss per day", tile_pv_err: "solar: average miss per day", tile_band: "actual inside the corridor",
-    metrics_explain: "The 24-hour error compares forecast and measured totals over eligible hours following the run. Inside the corridor: the share of hours when the actual value fell between the pessimistic and the optimistic forecast; about 80 % is good.",
+    metrics_explain: "Solar is scored on the last calculation before sunrise, consumption on the last one made by 00:00. Updates during the day do not affect the score. The miss is the difference between the forecast and measured totals over eligible hours. Inside the corridor: the share of hours when the actual value fell between the pessimistic and the optimistic forecast; about 80 % is good.",
     history_explain: "The lower charge limit is the percentage the battery is not discharged below, so that a reserve stays for an outage.",
     no_change: "no change",
     metrics_title: "How accurate the forecast is",
@@ -1483,8 +1483,8 @@ const I18N = {
     word_updated: "updated", word_kept: "kept the current one",
     model_load: "load", model_pv: "solar",
     last_error: "Last run error:",
-    metrics_empty: "Metrics appear the day after the first forecast with hourly data.",
-    daily_curtail_noest: "{h} h, no estimate",
+    metrics_empty: "The score appears once the first day with such a forecast is over.",
+    daily_curtail_noest: "{h} h, no estimate", miss_limited: "limited", miss_partial: "Incomplete data",
     ent_ok_number: "manual number", ent_skipped: "not set", ent_missing: "not found",
     ent_not_numeric: "not numeric", ent_unexpected: "unexpected value",
     ent_placeholder: "sensor.… or a number",
@@ -1503,9 +1503,9 @@ const I18N = {
     ser_charge_plan: "Planned charge", ser_floor: "Floor (reserve)", ser_floor_soc: "SOC floor",
     ser_grid_actual: "Grid, actual", ser_grid_plan: "Grid, plan", ser_floor_plan: "Reserve plan",
     mark_now: "now",
-    day_forecast: "forecast {v} kWh", day_produced: " · produced {v} kWh",
+    day_forecast: "forecast before sunrise {v} kWh", day_forecast_first: "first forecast of the day {v} kWh", day_produced: " · produced {v} kWh",
     day_expected: " · with that, ≈{v} kWh expected for the day",
-    day_past: "forecast {f} kWh · actual {a} kWh ({d})",
+    day_past: "{f} · actual {a} kWh ({d})",
     day_prev: "Previous day", day_next: "Next day",
     day_load_failed: "Could not load this day — try again",
     day_cheap_legend: "blue background — cheap tariff",
@@ -1595,14 +1595,14 @@ const I18N = {
     hint_from_curt: "How much the load would take from solar that would otherwise be clipped at a full battery.",
     hint_gc: "Whether to enable battery grid charging in a zone: in cheap hours — yes, in expensive ones — only if the battery is below the reserve.",
     hint_daily: "What actually happened by day, from the Home Assistant history.",
-    hint_pv_plan: "The day's solar forecast made by the last calculation before midnight (P50). It does not change during the day and is the same everywhere: on the “Solar today” tile, on the day chart and here. Without such a calculation it is the day's first one: what was produced before it plus its forecast.",
-    forecast_from: "forecast made at {h}",
-    hint_pv_solcast: "Solcast's forecast for the day as received the evening before (P50) — for comparison with ours.",
+    hint_pv_plan: "The day's solar forecast made by the last calculation before sunrise (P50), with the hour it was made below. The plan is recalculated during the day too, but after sunrise this figure does not change and is the same everywhere: on the “Solar today” tile, on the day chart and here. Without such a calculation it is the day's first one: what was produced before it plus its forecast.",
+    forecast_made: "made {h}", forecast_first: "first of the day, {h}",
+    hint_pv_solcast: "Solcast's forecast for the day as received before sunrise (P50) — for comparison with ours.",
     secret_set: "key saved — type a new one to replace it",
     hint_curt_loss: "Solar the panels could have produced but the inverter clipped: the battery was full and there is no grid export.",
     hint_min_soc: "The lowest battery charge of the day.",
     hint_grid_down: "How many hours of the day had no grid.",
-    hint_metrics: "How far the median forecast missed by day and whether the actual value fell inside the P10–P90 range.",
+    hint_metrics: "How far the forecast (P50) missed by day and whether the actual value fell inside the P10–P90 range.",
     hint_history: "Which floor the add-on recommended on past days and which one was set on the inverter then.",
   },
 };
@@ -1714,7 +1714,7 @@ async function load() {
     else loadDayChart();
     renderStatus(status);
     renderPvSources(latest?.data?.pv_sources);
-    renderMetrics(metrics);
+    renderMetrics(dailyData.days);
     renderReview(latest?.data || {}, metrics.days || [], status.write_journal || []);
     recentDays = dailyData.days || [];
     if (archiveDays && recentDays.length)
@@ -1773,25 +1773,25 @@ function dayCell(iso, year=false) {
 }
 const tile = (cls, value, label) => "<div class='tile " + cls + "'><b>" + esc(value) + "</b>" + esc(label) + "</div>";
 
-function renderMetrics(m) {
-  const avg = m.avg7 || {};
+function renderMetrics(days) {
+  const {rows, average: avg} = PanelState.accuracy(days);
   const tiles = [];
   const band = v => v == null ? "" : " · " + t("tile_band") + " " + v + "%";
-  if (avg.load_total_error_kwh != null) tiles.push(tile("t-home", "±" + avg.load_total_error_kwh + " " + t("unit_kwh"), t("tile_load_err") + band(avg.load_coverage_pct)));
-  if (avg.pv_total_error_kwh != null) tiles.push(tile("t-sun", "±" + avg.pv_total_error_kwh + " " + t("unit_kwh"), t("tile_pv_err") + band(avg.pv_coverage_pct)));
+  if (avg.load) tiles.push(tile("t-home", "±" + avg.load.errorKwh + " " + t("unit_kwh"), t("tile_load_err") + band(avg.load.coveragePct)));
+  if (avg.pv) tiles.push(tile("t-sun", "±" + avg.pv.errorKwh + " " + t("unit_kwh"), t("tile_pv_err") + band(avg.pv.coveragePct)));
   const box = document.getElementById("metrics-avg");
   box.innerHTML = tiles.length
-    ? "<div class='tile'><b>" + esc(t("tile_days", {n: avg.days || 0})) + "</b></div>" + tiles.join("")
+    ? "<div class='tile'><b>" + esc(t("tile_days", {n: avg.days})) + "</b></div>" + tiles.join("")
     : "<span class='muted'>" + esc(t("metrics_empty")) + "</span>";
   const cell = s => s?.total_error_kwh != null ? "±" + s.total_error_kwh + " " + t("unit_kwh") : "—";
   const cov = s => {
-    if (!s) return "—";
+    if (s?.coverage_pct == null) return "—";
     return "<span class='diff " + (s.coverage_pct >= 70 ? "up" : "down") + "' style='font-size:inherit;margin:0'>" + s.coverage_pct +
       "%</span> <span class='muted'>(" + s.hours + " " + t("hours_short") + ")</span>";
   };
-  document.getElementById("metrics").innerHTML = (m.days || []).slice().reverse().map(d =>
-    "<tr><td>" + dayCell(d.date) + "</td><td>" + cell(d.load) + "</td><td>" + cov(d.load) +
-    "</td><td>" + cell(d.pv) + "</td><td>" + cov(d.pv) + "</td></tr>"
+  document.getElementById("metrics").innerHTML = rows.slice().reverse().map(d =>
+    "<tr><td>" + dayCell(d.date) + "</td><td>" + cell(d.load_score) + "</td><td>" + cov(d.load_score) +
+    "</td><td>" + cell(d.pv_score) + "</td><td>" + cov(d.pv_score) + "</td></tr>"
   ).join("");
 }
 
@@ -1818,6 +1818,15 @@ async function toggleArchive() {
   }
 }
 
+// "-1.5 kWh (-63%)", or that the inverter limited the panels that day.
+function missText(miss, unit) {
+  if (!miss) return "";
+  if (miss.partial) return t("miss_partial");
+  if (miss.limitedHours) return t("miss_limited");
+  const signed = (x, digits) => (x > 0 ? "+" : "") + displayNumber(x, digits);
+  return signed(miss.kwh, 1) + unit + (miss.pct == null ? "" : " (" + signed(miss.pct, 0) + "%)");
+}
+
 function renderDaily(days) {
   const pct = x => x == null ? "—" : displayNumber(x, 1) + "%";
   document.getElementById("daily-range").textContent = t(archiveDays ? "daily_recent" : "daily_all");
@@ -1842,11 +1851,11 @@ function renderDaily(days) {
     const loss = d.pv_curtailment_loss_kwh != null
       ? (d.pv_curtailment_loss_kwh > 0 ? '<span style="color:var(--warn)">' + d.pv_curtailment_loss_kwh + "</span> <span class='muted'>(" + d.pv_curtailed_hours + " " + t("hours_short") + ")</span>" : "0")
       : (d.pv_curtailed_hours > 0 ? "<span class='muted'>" + t("daily_curtail_noest", {h: d.pv_curtailed_hours}) + "</span>" : "0");
-    const diff = d.pvDiffPct == null ? "" : "<span class='diff " + (d.pvDiffPct >= 0 ? "up" : "down") + "'>" + (d.pvDiffPct > 0 ? "+" : "") + d.pvDiffPct + "%</span>";
+    const diff = !d.pvMiss ? "" : "<span class='diff " + (d.pvMiss.limitedHours || d.pvMiss.partial ? "muted" : d.pvMiss.kwh >= 0 ? "up" : "down") + "'>" + missText(d.pvMiss, "") + "</span>";
     const bar = d.pv_measured_kwh != null && data.pvMaxKwh > 0
       ? "<i class='bar' style='width:" + Math.round(d.pv_measured_kwh / data.pvMaxKwh * 100) + "%'></i>" : "";
-    const forecast = displayNumber(d.pv_plan_kwh) + (d.pv_plan_from
-      ? "<div class='muted' style='white-space:nowrap'>" + t("forecast_from", {h: d.pv_plan_from}) + "</div>" : "");
+    const forecast = displayNumber(d.pv_plan_kwh) + (d.pv_plan_from || d.pv_plan_issued
+      ? "<div class='muted' style='white-space:nowrap'>" + (d.pv_plan_from ? t("forecast_first", {h: d.pv_plan_from}) : t("forecast_made", {h: d.pv_plan_issued})) + "</div>" : "");
     return "<tr><td>" + dayCell(d.date, !!archiveDays) + (d.partial ? "*" : "") +
       "</td><td>" + pct(d.autonomyPct) + "</td><td>" + pct(d.generationPct) +
       "</td><td>" + v(d.load_kwh) + "</td><td>" + v(d.grid_import_kwh) +
@@ -3322,19 +3331,22 @@ function renderDayCharts(data, id) {
   document.getElementById("legendcheap").style.display = anyHour("cheap") ? "" : "none";
   document.getElementById("legendoutage").style.display = anyHour("outage") ? "" : "none";
   const v = x => displayNumber(x);
+  const made = day.forecast_from || day.forecast_issued;
+  const fixed = t(day.forecast_from ? "day_forecast_first" : "day_forecast", {v: v(day.forecast_kwh)})
+    + (made ? " (" + t("forecast_made", {h: made}) + ")" : "");
   let head;
   if (chartDay < 0) {
-    const d = day.forecast_from ? null : PanelState.diffPct(day.forecast_kwh, day.actual_kwh);
-    head = t("day_past", {f: v(day.forecast_kwh), a: v(day.actual_kwh), d: d == null ? "—" : (d > 0 ? "+" : "") + d + " %"});
+    const miss = day.forecast_from ? null
+      : PanelState.solarMiss(day.forecast_kwh, day.actual_kwh, day.hours.filter(h => h.throttled).length, day.pv_partial);
+    head = t("day_past", {f: fixed, a: v(day.actual_kwh), d: missText(miss, " " + t("unit_kwh")) || "—"});
   } else {
-    head = t("day_forecast", {v: v(day.forecast_kwh)});
+    head = fixed;
     if (chartDay === 0) {
       const sun = PanelState.todaySun(lastToday);
       head += t("day_produced", {v: v(sun ? sun.producedKwh : day.actual_kwh ?? 0)});
       if (sun) head += t("day_expected", {v: v(sun.pvKwh)});
     }
   }
-  if (day.forecast_from) head += " · " + t("forecast_from", {h: day.forecast_from});
   document.getElementById("dayhead0").innerHTML = head;
   const el = document.getElementById("daychart0");
   const chart = chartOf("daychart0");

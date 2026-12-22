@@ -11,6 +11,7 @@ sys.path.insert(0, str(ADDON / "app"))
 
 import pipeline  # noqa: E402
 
+from tests.fixture_clock import fixture_clock  # noqa: E402
 from tests.test_addon_multi_state import _setup  # noqa: E402
 from tests.test_addon_pipeline_run import (  # noqa: E402, F401
     DEYE_OPTIONS,
@@ -104,6 +105,19 @@ def test_independent_writes_same_targets_to_all(site):
     # The summary names each zone once, for the whole set.
     written = next(line for line in report["summary"].splitlines() if line.startswith("• Записал"))
     assert "Инвертор" not in written
+
+
+@fixture_clock()
+def test_only_second_inverter_holds_a_raise(site, monkeypatch):
+    _independent(site, optimizer_enabled=False, reduce_inverter_writes=True, min_soc_pct=30, capacity_kwh=30)
+    monkeypatch.setattr(pipeline, "WRITE_MARGIN", pipeline.timedelta(minutes=30))
+    site["states"].update({"sensor.inverter_battery": "100", "sensor.i2_soc": "100", f"{SLAVE}4_soc": "10"})
+    report = pipeline.run()
+    assert not report["advisory"]["applied"]
+    assert "изменения отложены" in report["summary"].splitlines()[0]
+    assert report["advisory"]["ample_zones"] == [4]
+    assert "Инвертор 2" in report["notification"]
+    assert report["advisory"]["held_commands"] == [{"inverter": "Инвертор 2", "n": 4, "kind": "ample"}]
 
 
 def test_lagging_inverter_catches_up(site):
@@ -245,6 +259,19 @@ def test_flag_template_on_some_inverters_only_blocks_every_write(site):
     assert "шаблон флага заряда из сети задан не у всех инверторов" in notes
 
 
+@fixture_clock()
+def test_only_second_inverter_holds_a_future_flag(site, monkeypatch):
+    _independent_switches(site, optimizer_enabled=False, min_soc_pct=30, replan_minutes=60)
+    pipeline.run()
+    monkeypatch.setattr(pipeline, "WRITE_MARGIN", pipeline.timedelta(minutes=30))
+    site["states"]["switch.i2_program_3_charging"] = "on"
+    report = pipeline.run()
+    assert not report["advisory"]["applied"]
+    assert "изменения отложены" in report["summary"].splitlines()[0]
+    assert report["advisory"]["held_commands"] == [{"inverter": "Инвертор 2", "n": 3, "kind": "flag"}]
+    assert "Инвертор 2" in report["notification"]
+
+
 def test_lagging_flag_catches_up(site):
     _independent_switches(site)
     pipeline.run()
@@ -353,6 +380,19 @@ def test_disagreeing_zone_within_a_step_of_the_plan_is_only_raised(site):
     report = pipeline.run()
     # Below the plan is raised however little; above it by under a step stays.
     assert [e for e in site["events"] if e[0] == "write"] == [("write", f"{MASTER}{n}_soc", target)], report["notification"]
+
+
+def test_the_emptiest_battery_decides_whether_there_is_plenty_of_charge(site):
+    _setup(site, "independent", capacity_kwh=30)
+    ent = pipeline.resolve_entities(pipeline.options())
+    assert pipeline.weakest_battery(ent, 55.0, 40.0) == (55.0, 40.0)  # one shared battery
+    site["setup"](apply_mode=True, battery_layout="separate", capacity_kwh=10)
+    site["states"]["sensor.i2_soc"] = "20"
+    ent = pipeline.resolve_entities(pipeline.options())
+    # Either battery may have to carry the house: the lowest charge, the smallest size.
+    assert pipeline.weakest_battery(ent, 30.0, 32.0) == (20.0, 8.0)  # 40 kWh nominal at 80 % health
+    site["states"]["sensor.i2_soc"] = "unavailable"
+    assert pipeline.weakest_battery(ent, 30.0, 32.0) == (None, 8.0)
 
 
 def test_separate_batteries_one_plan_and_no_partial_soc_writes(site):

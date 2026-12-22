@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {bankSummary, chartForecast, summary, plan, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily} = require('../addon_emhass_shadow/app/panel_state.js');
+const {bankSummary, chartForecast, summary, plan, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, accuracy, solarMiss} = require('../addon_emhass_shadow/app/panel_state.js');
 const now = Date.parse('2026-11-25T12:00:00Z');
 const report = () => ({
   issue_utc: '2026-11-25T11:30:00Z', apply_mode: true, battery_now_pct: 60,
@@ -271,7 +271,7 @@ test('daily shares use matched hourly sums and permit generation above consumpti
   ]);
   assert.deepEqual(data.rows.map(r => r.autonomyPct), [75, 70, null]);
   assert.deepEqual(data.rows.map(r => r.generationPct), [60, 133.3, null]);
-  assert.deepEqual(data.rows.map(r => r.pvDiffPct), [20, -50, null]);
+  assert.deepEqual(data.rows.map(r => r.pvMiss && r.pvMiss.pct), [20, -50, null]);
   assert.equal(data.pvMaxKwh, 12);
   assert.deepEqual(data.totals, {days: 3, loadKwh: 30, pvKwh: 16, gridKwh: 22, lostKwh: 1.5,
     gridDownHours: 3, autonomyPct: 73.3, generationPct: 69.6});
@@ -287,11 +287,25 @@ test('the sun tile and the daily table show the one forecast of the day', () => 
     {date: '2026-11-25', pv_plan_kwh: 22.1, pv_plan_from: null, pv_measured_kwh: 1.94, today: true},
   ]).rows;
   assert.equal(today.pv_plan_kwh, sun.forecastKwh);
-  assert.equal(today.pvDiffPct, null);  // the day is not over
-  assert.equal(past.pvDiffPct, 20);
+  assert.equal(today.pvMiss, null);  // the day is not over
+  assert.equal(past.pvMiss.pct, 20);
   // The expected total still follows the measurements and the latest run.
   assert.notEqual(sun.pvKwh, sun.forecastKwh);
   assert.equal(plan(planned(), null, halfPast).solar.forecastKwh, null);
+});
+test('the sun tile names the time the evening forecast was made', () => {
+  const day = {...todayDay(), forecast_kwh: 22.1, forecast_from: null, forecast_issued: '23:00'};
+  assert.equal(plan(planned(), day, halfPast).solar.forecastIssued, '23:00');
+});
+test('accuracy averages the last seven scored days and skips the days without a score', () => {
+  const score = (e, c) => ({total_error_kwh: e, coverage_pct: c, hours: 9});
+  const days = Array.from({length: 9}, (_, i) => ({date: '2026-12-0' + (i + 1), pv_score: score(i, 80), load_score: null}));
+  days.push({date: '2026-12-10', today: true, pv_score: null, load_score: null});
+  days[8].load_score = score(3, 60);
+  const {rows, average} = accuracy(days);
+  assert.equal(rows.length, 9);  // today is not over
+  assert.deepEqual(average, {days: 7, pv: {errorKwh: 5, coveragePct: 80}, load: {errorKwh: 3, coveragePct: 60}});
+  assert.deepEqual(accuracy(null), {rows: [], average: {days: 0, pv: null, load: null}});
 });
 test('today is added up at the moment the figures were read, not when the page is redrawn', () => {
   const day = {...todayDay(), now_utc: new Date(halfPast).toISOString()};
@@ -313,9 +327,25 @@ test('the day chart draws the forecast of the day and, apart, the update for the
 });
 test('a forecast made during the day is not scored against the whole day', () => {
   const [row] = daily([{pv_plan_kwh: 28, pv_plan_from: '20:00', pv_measured_kwh: 24}]).rows;
-  assert.equal(row.pvDiffPct, null);
+  assert.equal(row.pvMiss, null);
 });
 
+test('daylight gaps hide the solar difference without suppressing complete PV days', () => {
+  const row = {partial:true, pv_plan_kwh:48, pv_measured_kwh:24};
+  assert.deepEqual(daily([{...row,pv_partial:true}]).rows[0].pvMiss, {partial:true});
+  assert.deepEqual(solarMiss(48,24,0,true), {partial:true});
+  assert.equal(daily([{...row,pv_partial:false}]).rows[0].pvMiss.pct, -50);
+});
+test('a day is compared with its forecast in kWh, and not at all when the output was limited', () => {
+  assert.deepEqual(solarMiss(9.5, 8.68, 0), {kwh: -0.8, pct: -9});
+  assert.deepEqual(solarMiss(9.5, 8.68), {kwh: -0.8, pct: -9});
+  assert.deepEqual(solarMiss(24.7, 15.26, 3), {limitedHours: 3});  // the panels could have given more
+  assert.deepEqual(solarMiss(0, 0.4, 0), {kwh: 0.4, pct: null});
+  assert.equal(solarMiss(null, 3, 0), null);
+  assert.equal(solarMiss(10, null, 3), null);
+  const [row] = daily([{pv_plan_kwh: 24.7, pv_plan_from: null, pv_measured_kwh: 15.26, pv_limited_hours: 3}]).rows;
+  assert.deepEqual(row.pvMiss, {limitedHours: 3});
+});
 test('the plan carries the optimistic solar forecast next to the pessimistic one', () => {
   const sun = plan({pv_forecast_kwh_24h: {p10: 1, p50: 3, p90: 6}}).solar;
   assert.deepEqual([sun.pvLowKwh, sun.pvKwh, sun.pvHighKwh], [1, 3, 6]);
@@ -368,11 +398,29 @@ test('hours without the grid count only observed hours; an unrecorded one makes 
   day.hours[2].observed = false;
   assert.equal(todayGridDown(day), null);
 });
+test('a held flag alone keeps the report from claiming everything already matches', () => {
+  const r = planned();
+  r.advisory.held_commands = [{inverter:'Second', n:2, kind:'flag'}];
+  assert.equal(summary(r,status(),now).application, 'held');
+  assert.equal(plan(r).zones[1].flagHeld, true);
+});
 test('an unsent change is held even when large enough for an arrow', () => {
   const r = planned();
   r.advisory.held_zones = [2];
   assert.equal(plan(r).zones[1].change, 'held');
   assert.equal(summary(r,status(),now).application, 'held');
+});
+test('a raise that waits because the battery has plenty of charge says so', () => {
+  const r = planned();
+  r.advisory.held_zones = [1, 2]; r.advisory.ample_zones = [2];
+  assert.deepEqual(plan(r).zones.slice(0, 2).map(z => z.change), ['held', 'ample']);
+  assert.equal(summary(r,status(),now).application, 'held');  // another rule holds zone 1
+  r.advisory.ample_zones = [1, 2];
+  assert.equal(summary(r,status(),now).application, 'ample');
+});
+test('the plenty-of-charge line of the report belongs to the plan', () => {
+  const {groups} = reportGroups('• Заряда с запасом: нижний предел зон 3 пока не поднимаю');
+  assert.equal(groups[0].key, 'plan');
 });
 
 test('journal shows attempts per entity and warns about repeated reversions', () => {

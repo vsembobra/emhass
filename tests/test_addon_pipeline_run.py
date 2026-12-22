@@ -250,6 +250,23 @@ def test_missing_weather_models_do_not_calibrate_against_other_sources(fake_site
     assert not learned["drift"]["drift"]
 
 
+def test_forecast_log_keeps_the_corrected_load_band_and_the_raw_training_data(fake_site, monkeypatch):
+    fake_site["setup"]()
+    monkeypatch.setattr(pipeline.LoadQuantileBundle, "load", lambda path: object())
+
+    def predict(bundle, audit, starts, issue, weather):
+        return pd.DataFrame({"load_p10_kw": 0.4, "load_p50_kw": 0.5, "load_p90_kw": 0.6}, index=starts)
+
+    monkeypatch.setattr(pipeline, "forecast_load", predict)
+    correction = pipeline.learning.Calibration("load", pairs=100, hourly=[0.3] * 24)
+    monkeypatch.setattr(pipeline.learning, "self_correct", lambda *a, **kw: ({"load": correction}, {}))
+    pipeline.run()
+    entry = pipeline.learning.read_forecast_log(fake_site["data"] / "forecast_log.jsonl")[-1]
+    for q, raw in (("p10", 0.4), ("p50", 0.5), ("p90", 0.6)):
+        assert entry["load"][q] == [raw] * pipeline.PLAN_HOURS
+        assert entry[f"load_{q}_used"] == pytest.approx([raw + 0.3] * pipeline.PLAN_HOURS)
+
+
 def test_weather_selection_has_separate_calibration_identity(fake_site, monkeypatch):
     opts = fake_site["setup"](open_meteo_model="icon")
     data = fake_site["data"]
@@ -529,7 +546,11 @@ def test_stale_weather_raises_and_clears_error_notification(fake_site, monkeypat
         raise OSError("no route to open-meteo")
 
     monkeypatch.setattr(pipeline, "archive_weather", no_weather)
-    pipeline.run(notify="changes")  # quiet replan still reports the problem
+    report = pipeline.run(notify="changes")  # quiet replan still reports the problem
+    assert report["pv_forecast_kwh_24h"] is None
+    assert not any(report["hourly"]["pv_p50_kw"])
+    entry = pipeline.learning.read_forecast_log(fake_site["data"] / "forecast_log.jsonl")[-1]
+    assert entry["pv_available"] is False
     creates = [s for s in fake_site["services"] if s[:2] == ("persistent_notification", "create")]
     weather = [s for s in creates if s[2]["notification_id"] == "emhass_shadow_problem_weather"]
     assert weather and "Open-Meteo" in weather[0][2]["message"]
@@ -778,6 +799,8 @@ def test_an_unconfirmed_write_is_sent_again(fake_site, monkeypatch):
     monkeypatch.setattr(pipeline, "ha_service", lambda *a: None)  # accepted, not applied
     report = pipeline.run()
     assert report["advisory"]["apply_errors"] and report["advisory"]["applied"] == []
+    for field in ("summary", "notification"):
+        assert "запись не подтверждена" in report[field].splitlines()[0]
     monkeypatch.setattr(pipeline, "ha_service", working)
     report = pipeline.run()
     assert _zone_writes(fake_site) and report["apply_deferred"]["count"] == 0

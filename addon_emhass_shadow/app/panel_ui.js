@@ -11,7 +11,11 @@ const PANEL_I18N = {
     check_pending:'Ждём повторной проверки', check_failed:'Не подтверждено', check_verified:'Совпало при повторном чтении',
     check_changed:'Значение изменилось', check_superseded:'Заменено новой командой',
     conflict:'Значение повторно изменилось после команды. Проверьте другие автоматизации для {id}.',
+    application_ample:'Заряда достаточно, лишней записи нет', zone_ample:'{v}% · подниму, если заряд снизится',
     application_held:'Часть целей отложена по правилам записи', zone_held:'{v}% · пока не записано',
+    flag_held_on:'Включение отложено', flag_held_off:'Отключение отложено',
+    held_zones:'Зоны {n}', held_soc:'{zones} — изменение SOC отложено.', held_flag:'{zones} — переключение заряда от сети отложено.',
+    held_ample:'{zones} — заряда достаточно, пока не поднимаем минимум SOC.',
     saved_title:'Экономия на импорте за 24 часа', saved_note:'Оценка в единицах тарифа по сравнению с домом без батареи. Только полные интервалы с сетью. Пересчёт использует измеренные солнце и нагрузку. Остаток включает изменения плана и работу инвертора. Изменение заряда батареи за это время в деньги не переведено.',
     saved_empty:'Пока нет 24 часов с полными замерами и сетью.', saved_plan:'План', saved_actual:'По счётчику',
     saved_impact:'Поправка прогноза', saved_rest:'Остаток', saved_from:'Начало', saved_replay:'Пересчёт', saved_soc:'Заряд батареи, п.п.',
@@ -44,7 +48,7 @@ const PANEL_I18N = {
     snapshot_at:'Снимок при расчёте: {v}',
     why_title:'Почему именно такой план?', plan_details:'Подробности плана', plan_full:'Полный отчёт', opt_effective:'Сейчас используется {v} — выучено автонастройкой',
     chart_expand:'Развернуть', chart_close:'Закрыть ✕',
-    settings_search:'Поиск настроек', settings_advanced:'Расширенные',
+    settings_search:'Поиск настроек',
     settings_shared:'Изменения сохраняются в общую конфигурацию аддона.',
     addon_title:'Аддон в Home Assistant', sidebar_link:'Ссылка в боковом меню Home Assistant',
     addon_instance:'Настройки сохраняются в аддон «{name}» (slug {slug}, версия {version}).',
@@ -91,7 +95,8 @@ const PANEL_I18N = {
     outage_now_enough:'Отключение идёт: батареи хватит ещё на ≈{h} ч, этого достаточно',
     outage_now_short:'Отключение идёт: батареи хватит на ≈{h} ч, не хватает {v} кВт·ч — снизьте нагрузку на {kw} кВт',
     outage_not_fit:'Резерв не помещается в батарею: не хватает {v} кВт·ч',
-    solar_value:'≈{v} кВт·ч', solar_unknown:'Прогноза нет', solar_forecast:'Исходный прогноз {v} кВт·ч',
+    solar_value:'≈{v} кВт·ч', solar_unknown:'Прогноза нет', solar_forecast:'Прогноз до восхода {v} кВт·ч (расчёт {h})', solar_forecast_first:'Первый прогноз дня {v} кВт·ч (расчёт {h})',
+    solar_expected:'Сейчас ожидаем за весь день, уже выработано {v} кВт·ч',
     solar_vs_load:'Потребление за то же время ≈{v} кВт·ч', solar_vs_load_today:'Потребление за сегодня ≈{v} кВт·ч',
     solar_today_done:'С полуночи выработано ≈{done} кВт·ч, до конца дня ожидается ≈{ahead} кВт·ч',
     solar_room:'Батарея опустится до {v}% к {t} — это место под солнце',
@@ -139,7 +144,11 @@ const PANEL_I18N = {
     reason_plan:'Battery plan', reason_reserve:'Outage reserve', check_pending:'Awaiting recheck', check_failed:'Unconfirmed',
     check_verified:'Matched on recheck', check_changed:'Value changed', check_superseded:'Replaced by a new command',
     conflict:'Value changed repeatedly after commands. Check other automations for {id}.',
+    application_ample:'Plenty of charge, no write needed', zone_ample:'{v}% · raised if charge drops',
     application_held:'Write rules held some changes', zone_held:'{v}% · not written yet',
+    flag_held_on:'Switch-on deferred', flag_held_off:'Switch-off deferred',
+    held_zones:'Zones {n}', held_soc:'{zones} — SOC changes deferred.', held_flag:'{zones} — grid charging changes deferred.',
+    held_ample:'{zones} — charge is ample, so the SOC floor stays unchanged.',
     saved_title:'24-hour import savings', saved_note:'Estimated in tariff units against the same home without a battery. Only complete windows with grid power. Replay uses measured solar and demand. The remainder includes replanning and inverter operation. The change in battery charge over the window is not priced.',
     saved_empty:'Waiting for 24 complete hours with grid power.', saved_plan:'Plan', saved_actual:'Metered', saved_impact:'Forecast adjustment',
     saved_rest:'Remainder', saved_from:'Start', saved_replay:'Replay', saved_soc:'Battery charge, pp',
@@ -172,7 +181,7 @@ const PANEL_I18N = {
     snapshot_at:'Snapshot at calculation: {v}',
     why_title:'Why this plan?', plan_details:'Plan details', plan_full:'Full report', opt_effective:'In use now: {v} — learned by autotune',
     chart_expand:'Expand', chart_close:'Close ✕',
-    settings_search:'Search settings', settings_advanced:'Advanced',
+    settings_search:'Search settings',
     addon_title:'Add-on in Home Assistant', sidebar_link:'Link in the Home Assistant sidebar',
     addon_instance:'Settings are saved to the add-on “{name}” (slug {slug}, version {version}).',
     settings_shared:'Changes are saved to the shared add-on configuration.',
@@ -219,7 +228,8 @@ const PANEL_I18N = {
     outage_now_enough:'Outage in progress: the battery lasts ≈{h} h more, which is enough',
     outage_now_short:'Outage in progress: the battery lasts ≈{h} h, {v} kWh short — shed {kw} kW of load',
     outage_not_fit:'The reserve does not fit in the battery: {v} kWh short',
-    solar_value:'≈{v} kWh', solar_unknown:'No forecast', solar_forecast:'Initial forecast {v} kWh',
+    solar_value:'≈{v} kWh', solar_unknown:'No forecast', solar_forecast:'Forecast before sunrise {v} kWh (made {h})', solar_forecast_first:'First forecast of the day {v} kWh (made {h})',
+    solar_expected:'Expected now for the whole day, {v} kWh already produced',
     solar_vs_load:'Consumption over the same time ≈{v} kWh', solar_vs_load_today:'Consumption today ≈{v} kWh',
     solar_today_done:'Produced since midnight ≈{done} kWh, ≈{ahead} kWh still expected today',
     solar_room:'The battery goes down to {v}% by {t} — that is room for the sun',
@@ -272,12 +282,6 @@ let lastSetup = {checks: [], groups: []};
 // An inverter block being added in the entities card, not saved yet.
 let pendingInverter = false;
 let setupError = false;
-const basicSettings = new Set(['open_meteo_model','latitude','longitude','time_zone',
-  'panel_kwp','panel_tilt_deg','panel_azimuth_deg',
-  'inverter_topology','battery_layout','panel_name','panel_mppt','panel_inverter','extra_pv_arrays','capacity_kwh','min_soc_pct','max_soc_pct',
-  'max_charge_kw','max_discharge_kw','apply_mode','tariff_enabled','tariff_normal_price',
-  'tariff_cheap_price','tariff_cheap_windows','priority_mode','reserve_cold_start_hours',
-  'outage_memory_days','deferrable_loads','notifications']);
 const displayNumber = (v, digits=1) => v == null ? '—' : Number(v).toLocaleString(locale(), {maximumFractionDigits:digits});
 function reportTime(value) {
   const stamp = Date.parse(value);
@@ -702,8 +706,10 @@ function renderPlan(s) {
     unit.textContent = ' '+t('unit_kwh');
     document.getElementById('solar-value').append(unit);
   }
-  document.getElementById('solar-now').textContent = today ? t('produced',{v:kwhText(sun.producedKwh)})
+  document.getElementById('solar-now').textContent = today ? t('solar_expected',{v:kwhText(sun.producedKwh)})
     : sun.loadKwh == null ? '' : t('solar_vs_load',{v:kwhText(sun.loadKwh)});
+  document.getElementById('solar-fixed').textContent = sun.forecastKwh == null ? ''
+    : t(sun.forecastFrom ? 'solar_forecast_first' : 'solar_forecast',{v:kwhText(sun.forecastKwh),h:sun.forecastFrom || sun.forecastIssued});
   const range = document.getElementById('solar-range');
   range.hidden = sun.pvLowKwh == null || sun.pvHighKwh == null || sun.pvKwh == null;
   document.getElementById('solar-band').textContent = range.hidden ? '' : 'P10–P90 · '+kwhText(sun.pvLowKwh)+'–'+kwhText(sun.pvHighKwh)+' '+t('unit_kwh');
@@ -713,7 +719,6 @@ function renderPlan(s) {
   const gap = night.tomorrowGapKwh;
   setInfo('solar', [
     today ? t('solar_today_done',{done:kwhText(sun.producedKwh), ahead:kwhText(sun.aheadKwh)}) : '',
-    sun.forecastKwh == null ? '' : t('solar_forecast',{v:kwhText(sun.forecastKwh)}) + (sun.forecastFrom ? ' · '+t('forecast_from',{h:sun.forecastFrom}) : ''),
     !today && Number.isFinite(issue) ? t('when_24h',{a:reportTime(r.issue_utc),b:reportTime(new Date(issue+864e5).toISOString())}) : '',
     sun.lowestSocPct == null ? '' : t('solar_room',{v:sun.lowestSocPct, t:localTime(sun.lowestSocUtc)}),
     gap == null ? '' : t(gap >= 0.5 ? 'solar_tomorrow_short' : 'solar_tomorrow_ok',
@@ -768,9 +773,21 @@ function renderPlan(s) {
   else if (s.hasWriteErrors) applied = t('head_errors',{v:a.apply_errors.join('; ')});
   else if (s.application === 'paused') applied = t('head_paused');
   else if (Array.isArray(a.applied) && a.applied.length) applied = t('head_written',{v:a.applied.join(', ')});
-  else if (s.application === 'held') applied = t('application_held');
+  else if (a.held_commands?.length) applied = '';
+  else if (s.application === 'held' || s.application === 'ample') applied = t('application_'+s.application);
   else applied = s.deferredCount > 0 ? '' : t('head_unchanged');
-  if (s.deferredCount > 0 && r.apply_mode === true) {
+  if (a.held_commands?.length && s.mode === 'apply' && r.apply_mode === true) {
+    const groups = new Map();
+    for (const {inverter,kind,n} of a.held_commands) {
+      const key = kind+'|'+inverter;
+      if (!groups.has(key)) groups.set(key,{inverter,kind,zones:[]});
+      groups.get(key).zones.push(n);
+    }
+    for (const {inverter,kind,zones} of groups.values()) {
+      const label = t(zones.length === 1 ? 'zone_n' : 'held_zones',{n:zones.join(', ')});
+      applied += (applied ? ' ' : '') + (inverter ? inverter+' · ' : '') + t('held_'+kind,{zones:label});
+    }
+  } else if (s.deferredCount > 0 && r.apply_mode === true) {
     applied += (applied ? ' ' : '') + t('head_deferred_plain',{n:s.deferredCount});
   }
   document.getElementById('decision').innerHTML = `<h2>${esc(t('decision_title'))}</h2><ul>`
@@ -784,7 +801,7 @@ function renderPlan(s) {
   document.getElementById('zones').innerHTML = p.zones.map(z => {
     const now = z.current == null ? '—' : Math.round(z.current)+'%';
     const planCell = z.target == null ? t('zone_unknown')
-      : z.change === 'held' ? esc(t('zone_held',{v:z.target}))
+      : z.change === 'held' || z.change === 'ample' ? esc(t('zone_'+z.change,{v:z.target}))
       : z.change === 'raise' ? `<span class='zone-up'>↑ ${z.target}%</span>`
       : z.change === 'lower' ? `<span class='zone-down'>↓ ${z.target}%</span>`
       : esc(t('zone_same',{v:z.target}));
@@ -792,7 +809,7 @@ function renderPlan(s) {
     // "why" explains the zone's value.
     const flagWhy = (LANG === 'en' && z.reasonEn) || z.reason;
     const charge = z.gridCharge == null ? t('charge_none')
-      : t(z.gridCharge ? 'charge_on' : 'charge_off') + (flagWhy ? ' — ' + flagWhy : '');
+      : t((z.flagHeld ? 'flag_held_' : 'charge_') + (z.gridCharge ? 'on' : 'off')) + (flagWhy ? ' — ' + flagWhy : '');
     const reason = z.target == null ? '' : z.gridCharge ? t('zone_why_night')
       : !p.fromOptimizer || (reservePct != null && holds && z.target >= reservePct) ? t('zone_why_reserve')
       : z.target <= minPct ? t('zone_why_min') : t('zone_why_plan');
@@ -856,7 +873,7 @@ function renderReasons(r,s,nightWhy,applied) {
 
   let changes = applied;
   if (s.application==='unchanged') changes = tr('В этом расчёте новых записей не было.','No writes during this run.');
-  if (s.application==='held' && Array.isArray(r.advisory.held_zones)) {
+  if (s.application==='held' && !r.advisory.held_commands?.length && Array.isArray(r.advisory.held_zones)) {
     const zones = r.advisory.held_zones.join(', ');
     changes = tr('По правилам записи пока не меняем настройки зон ','Write rules kept the settings for zones ')+zones+'.';
   }
@@ -990,8 +1007,6 @@ function showSetupStep(step) {
 
 function openSetting(key) {
   showSetupStep(-1);
-  document.getElementById('settings-advanced').checked = true;
-  filterSettings();
   const field = document.getElementById('opt-'+key) ||
     [...document.querySelectorAll('.entinput')].find(el=>el.dataset.key===key);
   if (!field) return;
@@ -1107,11 +1122,10 @@ function updateSavebar() {
 function filterSettings() {
   const query = document.getElementById('settings-search').value.trim().toLocaleLowerCase();
   const guided = setupStep>=0;
-  const advanced = document.getElementById('settings-advanced').checked;
   document.querySelectorAll('.optrow').forEach(row=>{
     const key = row.querySelector('.optinput').dataset.key;
     const matches = !query || row.dataset.search.includes(query);
-    row.hidden = guided ? !setupFields[setupStep].includes(key) : !row.querySelector('.changed') && !(matches && (query || advanced || basicSettings.has(key)));
+    row.hidden = guided ? !setupFields[setupStep].includes(key) : !row.querySelector('.changed') && !matches;
   });
   document.querySelectorAll('.optgroup').forEach(group=>{
     const count = group.querySelectorAll('.optrow:not([hidden])').length;

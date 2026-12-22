@@ -24,7 +24,11 @@
       else if (a.writes_paused === 'grid_down') application = 'paused';
       else if (Array.isArray(a.applied)) {
         // Held back (a stand-in plan lowers nothing) is not "nothing to change".
-        application = a.applied.length ? 'verified' : deferredCount > 0 ? 'deferred' : a.held_zones?.length ? 'held' : 'unchanged';
+        if (a.applied.length) application = 'verified';
+        else if (deferredCount > 0) application = 'deferred';
+        else if (a.held_commands?.length) application = a.held_commands.every(c => c.kind === 'ample') ? 'ample' : 'held';
+        else if (a.held_zones?.length) application = a.held_zones.every(n => a.ample_zones?.includes(n)) ? 'ample' : 'held';
+        else application = 'unchanged';
       }
     }
     const criticalKw = number(reserve.critical_load_kw);
@@ -142,8 +146,9 @@
       return {
         n: p.n, from: String(p.from || '').slice(0, 5), current, target,
         // New reports carry the actual write decision. Older reports only have targets.
-        change: delta == null ? 'unknown' : a.held_zones?.includes(p.n) ? 'held' : delta > 0 ? 'raise' : delta <= -5 ? 'lower' : 'same',
+        change: delta == null ? 'unknown' : a.ample_zones?.includes(p.n) ? 'ample' : a.held_zones?.includes(p.n) ? 'held' : delta > 0 ? 'raise' : delta <= -5 ? 'lower' : 'same',
         gridCharge: flag ? flag.desired === true : null,
+        flagHeld: !!a.held_commands?.some(c => c.n === p.n && c.kind === 'flag'),
         reason: flag ? flag.reason || null : null, reasonEn: flag ? flag.reason_en || null : null,
       };
     });
@@ -174,9 +179,9 @@
       lowestSocPct: null, lowestSocUtc: null,
       tomorrowPvKwh: total('pv_forecast_kwh_day2'), tomorrowLoadKwh: total('load_forecast_kwh_day2'),
       window: '24h', producedKwh: null, aheadKwh: null,
-      // What the app forecast for today, fixed at midnight: the chart and the
+      // What the app forecast for today, fixed at sunrise: the chart and the
       // history table show the same figure (charts.day_forecast).
-      forecastKwh: null, forecastFrom: null,
+      forecastKwh: null, forecastFrom: null, forecastIssued: null,
     };
     const starts = Array.isArray(hourly.starts_utc) ? hourly.starts_utc : [];
     // The plan's hours the figures below add up: the next 24, or the rest of today.
@@ -188,6 +193,7 @@
         loadKwh: sun.loadKwh, producedKwh: sun.producedKwh, aheadKwh: sun.aheadKwh,
         loadDoneKwh: sun.loadDoneKwh, loadAheadKwh: sun.loadAheadKwh,
         forecastKwh: number(today.forecast_kwh), forecastFrom: today.forecast_from || null,
+        forecastIssued: today.forecast_issued || null,
       });
       index = starts.map((s, i) => sun.starts.has(Date.parse(s)) ? i : -1).filter(i => i >= 0);
     }
@@ -232,7 +238,7 @@
     ['attention', /⚠️|^Внимание|^Ошибка|запись пропущена/i],
     ['forecast', /^(Нагрузка|Солнце|Завтра|Сегодня до|Снег|Ожидается снег|Погода)/],
     ['reserve', /^(Серия|Отключени|По журналу|Автономия|Пол SOC|Резерв|Подняла бы|Сеть |Идёт отключение)/],
-    ['plan', /^(Оптимизатор|Ночной заряд|Целев|Зоны TOU|Записано|Инвертор|Изменений ждут|зона \d|Калибровк|Переносим|Заряд из сети|Экономия|Гибк)/i],
+    ['plan', /^(Оптимизатор|Ночной заряд|Целев|Зоны TOU|Записано|Инвертор|Изменений ждут|Отложено|Заряда с запасом|зона \d|Калибровк|Переносим|Заряд из сети|Экономия|Гибк)/i],
     ['learning', /^(Модели|Переобучение|Подбор|Железо|План vs факт|Самообучение|Прогноз солнца|Проверк)/],
   ];
   function reportGroups(text) {
@@ -256,6 +262,15 @@
     const f = number(forecast), a = number(actual);
     return f && a != null ? Math.round((a - f) / f * 100) : null;
   }
+  // A finished day's sun against its forecast. When the inverter limited the
+  // panels the measured total is not what they could give: no miss, just that.
+  function solarMiss(forecast, actual, limitedHours, partial) {
+    const f = number(forecast), a = number(actual);
+    if (f != null && partial) return {partial:true};
+    if (f == null || a == null) return null;
+    if (limitedHours > 0) return {limitedHours};
+    return {kwh: Math.round((a - f) * 10) / 10, pct: diffPct(f, a)};
+  }
   // A day-chart reply: 'stale' when a newer request is out, 'error' when it
   // carries no day (a failed request), else 'show'. The reply's own day wins
   // over the one asked for: the server clamps the offset to the logged days.
@@ -267,7 +282,7 @@
   // site covered itself and how far the sun was from its forecast; plus the
   // totals of the period. A total skips the days that lack the value.
   // Today is still running: its forecast is the sun tile's figure, with the
-  // evening's one beside it, and it has no miss to show until it is over.
+  // fixed one beside it, and it has no miss to show until it is over.
   function daily(days) {
     const list = Array.isArray(days) ? days : [];
     const ratio = (energy, load) => number(load) > 0 && number(energy) != null
@@ -285,7 +300,7 @@
     return {
       rows: list.map(d => Object.assign({}, d, shares(d), {
         // A forecast made during the day already holds its measured hours.
-        pvDiffPct: d.today || d.pv_plan_from ? null : diffPct(d.pv_plan_kwh, d.pv_measured_kwh),
+        pvMiss: d.today || d.pv_plan_from ? null : solarMiss(d.pv_plan_kwh, d.pv_measured_kwh, d.pv_limited_hours, d.pv_partial),
       })),
       pvMaxKwh: Math.max(0, ...list.map(d => number(d.pv_measured_kwh) || 0)),
       totals: {
@@ -296,6 +311,19 @@
         generationPct: ratio(sum('generation_kwh'), sum('generation_load_kwh')),
       },
     };
+  }
+  // The accuracy table: how the fixed forecast of each finished day did, and
+  // the mean of the last seven scored days.
+  function accuracy(days) {
+    const rows = (Array.isArray(days) ? days : []).filter(d => d.pv_score || d.load_score);
+    const recent = rows.slice(-7);
+    const mean = (key, field) => {
+      const values = recent.map(d => number(d[key]?.[field])).filter(v => v != null);
+      return values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length * 10) / 10 : null;
+    };
+    const of = key => recent.some(d => d[key])
+      ? {errorKwh: mean(key, 'total_error_kwh'), coveragePct: mean(key, 'coverage_pct')} : null;
+    return {rows, average: {days: recent.length, pv: of('pv_score'), load: of('load_score')}};
   }
   // The bars of the day chart are the day's own forecast; the latest run's is
   // drawn apart (updated_kw), today only and for the hours not over yet.
@@ -386,7 +414,7 @@
     return ranges.map(pair=>pair.map(h=>String(h).padStart(2,'0')+':00').join('–')).join(', ');
   }
 
-  const api = {requiredSensors, stationCheck, shadeHours, bankSummary, powerPort, journalSummary, summary, plan, chartForecast, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily};
+  const api = {requiredSensors, stationCheck, shadeHours, bankSummary, powerPort, journalSummary, summary, plan, chartForecast, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, accuracy, solarMiss};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

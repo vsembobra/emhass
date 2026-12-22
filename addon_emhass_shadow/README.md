@@ -59,8 +59,8 @@ free Hobbyist plan is enough) and one or more rooftop site IDs
 (`solcast_rooftop_id`, comma-separated, created on solcast.com with the site's
 location, power and orientation), each run also logs Solcast's P10/P50/P90 next
 to our own forecast. It is drawn as the dashed "Solar — Solcast" line on the day
-chart and as the "Solcast" column in History (the day as forecast the evening
-before), so the two can be compared against the measured PV. Solcast can contribute
+chart and as the "Solcast" column in History (the forecast before sunrise),
+so the two can be compared against the measured PV. Solcast can contribute
 to Ensemble V3 and to the base forecast. For the latter, once a week of clean measured hours carries both forecasts,
 a weight is chosen on the older half of those days and checked on the newer
 half, and `(1 - w) × ours + w × Solcast` replaces our band only if it lowers
@@ -129,9 +129,26 @@ each command is checked a second time after 6 minutes. A value that changed
 back counts as not taken. When one setting changes back twice within 24 hours,
 the panel warns that another automation may be writing it.
 
-Always written at once: a zone below the outage reserve, the BMS calibration
-charge, and a zone lowered because its grid-charge flag goes on (a stale higher
-value would be bought from the grid). The status line shows how many writes
+**Reduce inverter writes** (`reduce_inverter_writes`) is off by default.
+With it off, the add-on raises zones below the outage reserve immediately,
+including future zones. To enable both delays below, open **Settings →
+Inverter control** and turn it on just below **Apply plan to inverter**.
+The change takes effect on the next calculation.
+
+With this option on, a raise waits as long as the battery would still be 10 percentage
+points above the new limit at the next scheduled replan, assuming the high load
+forecast and no sun. With separate batteries the emptiest one decides. This does
+not hold back night charge targets.
+
+Future zones normally wait until the last scheduled replan before they start.
+Both delays apply to the outage reserve and to increases in minimum SOC.
+The inverter keeps the old, lower limit while a raise is pending. If demand
+exceeds the forecast or a replan is missed, the battery can drop below the
+new limit. The report lists held SOC changes and grid charging switches
+by zone and, in independent mode, by inverter.
+
+BMS calibration and zone changes needed when switching on grid charging
+still go out immediately. The status line shows how many writes
 the inverter got today and over the last seven days.
 
 While the grid is down nothing is written at all: without the grid the
@@ -738,7 +755,7 @@ Your automation is responsible for switching the load on.
 
 ## Settings
 
-The add-on settings show only decisions for the owner: apply mode,
+The add-on settings show only decisions for the owner: apply mode, reduced inverter writes,
 notifications, sensor publishing, minimum SOC, tariff, priority mode,
 autotuning, panel capacity, weather model, and deferrable loads.
 All settings are available on the dashboard. Manually saved values take
@@ -789,7 +806,7 @@ Groups:
   outage series (covering 80 / 90 / 95% of outage durations).
 - **Outages and reliability:** `outage_memory_days`,
   `reserve_cold_start_hours`, `reserve_pv_aware`.
-- **Control:** `apply_mode`, `optimizer_enabled`, `day_zone_strategy`,
+- **Control:** `apply_mode`, `reduce_inverter_writes`, `optimizer_enabled`, `day_zone_strategy`,
   `replan_minutes`, `run_time`, TOU entity and charge-flag templates.
 - **BMS calibration:** `calibration_charge_enabled`,
   `calibration_interval_days`.
@@ -933,18 +950,24 @@ Select **Solar Reserve** in the Home Assistant sidebar.
   Open **Full report** under **Why this plan?** for the complete explanation.
   Select a time zone in the inverter schedule to compare the current setting
   with the plan. The command journal shows what was actually sent.
-- **History**: daily data for 14 days (with **Solar plan**, the forecast
-  issued the evening before, next to **Solar actual**), import savings over
+- **History**: daily data for 14 days (with **Forecast before sunrise**,
+  the last run before the hour containing sunrise, next to **Actual**), import savings over
   24 hours (planned, recomputed with the measured sun and load, and by the
   meter; only windows with the grid up all the time), the weather source
   comparison, mean forecast errors by horizon, forecast accuracy, self-learning,
   recommendation history, and buttons for loading history, retraining, and
   downloading a diagnostics archive (it holds the site's coordinates; API keys are removed).
-  Losses from solar curtailment are labelled as estimates.
-- **Settings**: all 57 parameters and sensors. Search matches names,
-  help text, and parameter keys, including hidden advanced parameters.
-  The Advanced toggle exposes the full set. Help text expands with the
-  **Details** button. Modified fields remain visible when filtering.
+  The accuracy table uses the corrected load forecast. When an older log
+  contains only the corrected median, the table shows its error and a dash
+  for P10–P90 coverage. With no weather data the planner assumes zero solar
+  generation. The accuracy table uses the latest available forecast before
+  sunrise or skips the solar score if none exists. Missing daylight readings
+  hide the full-day difference, while measured hours still count toward accuracy.
+  Solcast totals require a forecast for every daylight hour. Curtailment losses
+  are estimated only when all limited hours can be evaluated.
+- **Settings**: all parameters and sensors. Search matches names,
+  help text, and parameter keys. Every parameter is visible. Help text
+  expands with the **Details** button. Modified fields remain visible when filtering.
   A shared sticky bar saves or discards changes in both editors.
   Discarding restores the last loaded values without writing to HA.
 - Tabs can be switched with ←/→ and Home/End. Russian and English,

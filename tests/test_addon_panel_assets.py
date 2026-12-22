@@ -147,3 +147,9 @@ def test_live_power_subscription_and_stream_events(monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_settings_hide_nothing_behind_a_switch():
+    source = "".join((ADDON / "app" / name).read_text() for name in ("panel.html", "panel_ui.js"))
+    assert "settings-advanced" not in source and "settings_advanced" not in source
+    assert "basicSettings" not in source

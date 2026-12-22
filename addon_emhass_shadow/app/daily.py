@@ -2,10 +2,9 @@
 
 The key subtlety is PV curtailment censoring: with no grid feed-in, a full
 battery makes the inverter throttle the panels to match the load, so measured
-PV under-reports what the array could have produced. Hours flagged
-``possible_curtailment`` by the audit are therefore shown both as measured
-and as model-estimated potential, and the difference is the energy lost to
-curtailment. Sign conventions verified against the site data: battery power
+PV under-reports what the array could have produced. For the same limited
+hours marked in the chart, estimated loss is the difference between model
+potential and measured output. Sign conventions verified against the site data: battery power
 is negative while charging, grid power is positive while importing.
 """
 
@@ -47,17 +46,26 @@ def _potential_pv(bundle, hours: pd.DatetimeIndex) -> pd.Series:
     return prediction.reindex(hours)
 
 
-def _evening_solcast_kwh(
-    entries: list[dict], issues: list[pd.Timestamp], day: pd.Timestamp
+def _early_solcast_kwh(
+    entries: list[dict], issues: list[pd.Timestamp], day: pd.Timestamp, before: pd.Timestamp,
+    daylight: pd.DatetimeIndex,
 ) -> float | None:
-    """The day's PV P50 (kWh) as Solcast forecast it the evening before."""
-    before = day.tz_convert("UTC")
+    """The day's PV P50 (kWh) as Solcast forecast it before sunrise."""
     earlier = entries[: bisect.bisect_left(issues, before)]  # the log is in issue order
     if not earlier:
         return None
     hours = charts.day_hours(day)
-    p50 = [f["p50"] for h in hours if (f := charts._forecast(earlier, h, "solcast", before))]
-    return round(sum(p50), 2) if p50 else None
+    p50 = {h: f["p50"] for h in hours if (f := charts._forecast(earlier, h, "solcast", before))}
+    return round(sum(p50.values()), 2) if p50 and all(h in p50 for h in daylight) else None
+
+
+def _day_score(actual: pd.Series, found: dict) -> dict | None:
+    """How far a day's forecast (P10/P50/P90 by hour start) missed it."""
+    if None in found.values():
+        return None
+    return pipeline._score(
+        actual.reindex(list(found)), *([f[q] for f in found.values()] for q in ("p10", "p50", "p90"))
+    )
 
 
 def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[dict]:
@@ -83,7 +91,8 @@ def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[
         return []
 
     bundle = try_load(weather_models.scoped(MODELS, weather_models.selected(opts)) / pipeline.PV_MODEL)
-    curtailed = audit[audit["pv_filter"] == "possible_curtailment"]
+    limited = charts.throttled_hours(audit)
+    curtailed = audit[limited]
     potential = None
     if bundle is not None and not curtailed.empty:
         potential = _potential_pv(bundle, curtailed.index)
@@ -93,6 +102,8 @@ def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[
     except OSError:
         history = None
 
+    actual = {target: learning.actual_series(audit, target) for target in ("pv", "load")}
+    actual["pv"] = actual["pv"].mask(limited)
     rows = []
     for day, chunk in audit.groupby(audit.index.tz_convert(tz).normalize()):
         load = pd.to_numeric(chunk["load_kw"], errors="coerce")
@@ -111,8 +122,21 @@ def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[
         except OSError:
             entries = []
         issues = [pd.Timestamp(e["issue_utc"]) for e in entries]
-        plan = charts.day_forecast(entries, day, pv[~pv.index.duplicated(keep="last")])
-        cur_hours = chunk.index[chunk["pv_filter"] == "possible_curtailment"]
+        cutoff = charts.sun_cutoff(day, opts)
+        daylight = charts.daylight_hours(day, opts, chunk)
+        plan = charts.day_forecast(entries, day, pv, cutoff)
+        pv_score = load_score = None
+        if day != today:
+            if plan and plan["from"] is None:
+                pv_score = _day_score(actual["pv"], plan["hours"])
+            # Part of the night's consumption is known by sunrise, so the load
+            # is judged by the forecast made by midnight.
+            midnight = charts.day_cutoff(day)
+            load_score = _day_score(
+                actual["load"],
+                {h: charts._forecast(entries, h, "load", midnight) for h in charts.day_hours(day)},
+            )
+        cur_hours = chunk.index[limited.loc[chunk.index]]
         lost = None
         if potential is not None and len(cur_hours):
             # Loss is the part of the potential ABOVE what was actually
@@ -120,8 +144,8 @@ def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[
             values = potential.loc[cur_hours]
             measured = pd.to_numeric(chunk.loc[cur_hours, "pv_measured_kw"], errors="coerce")
             diff = (values - measured).clip(lower=0)
-            if diff.notna().any():
-                lost = float(diff.sum(min_count=1))
+            if diff.notna().all():
+                lost = float(diff.sum())
         rows.append(
             {
                 "date": day.date().isoformat(),
@@ -139,8 +163,13 @@ def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[
                 else None,
                 "pv_plan_kwh": plan["kwh"] if plan else None,
                 "pv_plan_from": plan["from"] if plan else None,
-                "pv_solcast_kwh": _evening_solcast_kwh(entries, issues, day),
-                "pv_curtailed_hours": int(len(cur_hours)),
+                "pv_plan_issued": plan["issued"] if plan else None,
+                "pv_score": pv_score,
+                "load_score": load_score,
+                "pv_partial": day < today and charts.pv_incomplete(pv, daylight),
+                "pv_solcast_kwh": _early_solcast_kwh(entries, issues, day, cutoff, daylight),
+                "pv_curtailed_hours": len(cur_hours),
+                "pv_limited_hours": len(cur_hours),
                 "pv_curtailment_loss_kwh": round(lost, 2) if lost is not None else None,
                 "battery_charge_kwh": round(abs(float(batt[batt < 0].sum())), 2),
                 "battery_discharge_kwh": round(float(batt[batt > 0].sum()), 2),

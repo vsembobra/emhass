@@ -9,7 +9,7 @@ description: >-
   хуже, определяет ёмкость батареи и ориентацию панелей. По умолчанию
   только советует; с «Применять план к инвертору» пишет цели в инвертор.
 
-version: "0.47.0"
+version: "0.48.0"
 slug: emhass_shadow
 init: false
 arch:
@@ -28,6 +28,7 @@ panel_icon: mdi:battery-sync-outline
 panel_title: Solar Reserve
 options:
   apply_mode: false
+  reduce_inverter_writes: false
   notifications: true
   publish_sensors: false
   min_soc_pct: 10.0
@@ -45,6 +46,7 @@ options:
   extra_pv_arrays: []
 schema:
   apply_mode: bool
+  reduce_inverter_writes: bool
   notifications: bool
   publish_sensors: bool
   min_soc_pct: float(0,50)
@@ -245,6 +247,9 @@ translations:
       apply_mode:
         name: Применять план к инвертору
         description: "ВЫКЛ (рекомендуется на первые 1–2 недели): только советы, в инвертор ничего не пишется. ВКЛ: после расчёта аддон записывает целевые SOC в зоны TOU инвертора (и флаги заряда из сети, если задан их шаблон). Сущность текущего порога SOC только читается. Записываются только изменения от 5 п.п."
+      reduce_inverter_writes:
+        name: Экономить записи в память инвертора
+        description: По умолчанию выключено. При включении аддон откладывает повышение порогов SOC при большом запасе заряда и для будущих зон. Это касается и резерва на отключение. Если нагрузка превысит прогноз или пересчёт не состоится, заряд может упасть ниже резерва.
       retrain_enabled:
         name: Автоматическое переобучение
         description: Модели прогноза дообучаются на данных объекта с заданным интервалом. Кнопка переобучения в панели работает независимо от этого переключателя.
@@ -451,6 +456,9 @@ translations:
       apply_mode:
         name: Apply plan to inverter
         description: "OFF (recommended for the first 1-2 weeks): advisory only, nothing is written. ON: after each run the add-on writes target SOCs to the inverter's TOU zones (and the grid-charge flags when their template is set). The current SOC floor entity is only read. Only changes of 5 pp or more are written."
+      reduce_inverter_writes:
+        name: Reduce inverter writes
+        description: Off by default. When enabled, the add-on delays raising SOC limits when charge is ample and for future zones. This includes the outage reserve. If demand exceeds the forecast or a replan is missed, the battery may drop below the reserve.
       retrain_enabled:
         name: Automatic retraining
         description: Forecast models retrain on site data at the configured interval. The panel retrain button works regardless.

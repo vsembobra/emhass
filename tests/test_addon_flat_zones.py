@@ -61,6 +61,19 @@ def test_flat_night_zone_without_a_charge_holds_the_battery():
     assert _zones("flat", soc=hold, soc_init=0.7)[0] == 70
 
 
+def test_only_a_charge_target_is_marked_as_one():
+    def charging(soc, soc_init, **kwargs):
+        out = optimize.zone_targets(
+            soc, soc_init, PROGRAMS, STARTS, UTC, 0.1, 1.0, strategy="flat", cheap_windows=NIGHT, **kwargs
+        )
+        return [t["n"] for t in out if t.get("charge_target")]
+
+    assert charging(CHARGE + SPEND, 0.3) == [1]
+    assert charging(CHARGE + SPEND, 0.3, reserve_floors=[0.4] * 24) == [1]
+    assert charging([0.7] * 7 + SPEND, 0.7) == []  # holding is not charging
+    assert charging(CHARGE + SPEND, 0.3, grid_charging=[False] * 24) == []
+
+
 def test_flat_without_tariff_every_zone_at_the_floor():
     assert _zones("flat", cheap=[]) == [10] * 6
 

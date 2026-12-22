@@ -79,7 +79,9 @@ def horizons(log, audit, now, tz, pv_scope=None):
             if window and window <= start < window + timedelta(hours=24):
                 labels.append("night")
             for target, measured in actual.items():
-                if target == "pv" and pv_scope and entry.get("pv_scope") != pv_scope:
+                if target == "pv" and (
+                    entry.get("pv_available") is False or (pv_scope and entry.get("pv_scope") != pv_scope)
+                ):
                     continue
                 values = entry.get(f"{target}_p50_used") or []
                 if start in measured and i < len(values) and values[i] is not None:
