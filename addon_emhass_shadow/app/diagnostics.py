@@ -31,7 +31,7 @@ def _redacted_options(raw: bytes) -> bytes:
     return json.dumps(options, ensure_ascii=False, indent=1).encode()
 
 
-def archive(data: Path, addon: dict | None, now: datetime) -> bytes:
+def archive(data: Path, addon: dict | None, now: datetime, shading_map=None) -> bytes:
     """ZIP bytes: README.txt, then every file under ``data`` as data/<path>."""
     try:
         time_zone = json.loads((data / "options.json").read_text()).get("time_zone", "UTC")
@@ -47,6 +47,17 @@ def archive(data: Path, addon: dict | None, now: datetime) -> bytes:
     )
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+        if shading_map is not None:
+            hourly = {}
+            try:
+                result = shading_map(now, hourly=hourly)
+            except Exception:
+                # Recorder downtime must never prevent a diagnostics download.
+                result = {"status": "error"}
+            z.writestr("shading_map.json", json.dumps(result, ensure_ascii=False))
+            if hourly:
+                z.writestr("mppt_hourly_w.json", json.dumps(hourly))
+                readme += "mppt_hourly_w.json contains hourly HA means in watts before filtering.\n"
         z.writestr("README.txt", readme)
         for path in sorted(data.rglob("*")):
             if path.is_symlink() or not path.is_file() or path.name.startswith(TEMP_PREFIX):

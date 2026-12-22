@@ -37,6 +37,7 @@ const PANEL_I18N = {
     power_charge:'Заряд', power_discharge:'Разряд', power_idle:'Нет потока', power_unknown:'Нет данных',
     power_partial:'Часть данных · {v}', power_missing:'Нет текущих показаний',
     loading_now:'Загружаем расчёт…', reserve_line:'Резерв', ready:'Резерв обеспечен', insufficient:'Недостаточно резерва',
+    energy_produced:'Выработано', energy_day_forecast:'Прогноз на день', energy_remaining:'Осталось выработать',
     energy_today:'Энергия сегодня', chart_more:'Подробный график →', energy_hours:'Солнце за завершённые часы · {n} ч', energy_actual:'Факт', energy_expected:'Прогноз', energy_live:'Солнце сейчас',
     flow_title:'Солнечная энергия', flow_today:'По плану до конца дня', flow_next:'Ближайшие 24 часа',
     flow_home:'В дом', flow_battery:'В батарею', flow_lost:'Излишки', quantiles:'Прогноз выработки',
@@ -170,6 +171,7 @@ const PANEL_I18N = {
     power_charge:'Charging', power_discharge:'Discharging', power_idle:'Idle', power_unknown:'Unavailable',
     power_partial:'Partial readings · {v}', power_missing:'No current readings',
     loading_now:'Loading plan…', reserve_line:'Reserve', ready:'Reserve covered', insufficient:'Reserve shortfall',
+    energy_produced:'Generated', energy_day_forecast:'Day forecast', energy_remaining:'Still expected',
     energy_today:'Energy today', chart_more:'Detailed chart →', energy_hours:'Solar over completed hours · {n} h', energy_actual:'Actual', energy_expected:'Forecast', energy_live:'Solar now',
     flow_title:'Solar allocation', flow_today:'Remaining plan hours today', flow_next:'Next 24 hours',
     flow_home:'Home', flow_battery:'Battery', flow_lost:'Surplus', quantiles:'Solar forecast',
@@ -585,15 +587,28 @@ function renderEnergy(day, power) {
     itemStyle:{color}, lineStyle:{width:2,type:planned ? 'dashed' : 'solid'},
     data:hours.map(h=>value(h) ?? null),
   });
+  const metric = (key,value,digits=1)=>{
+    const reading = Number.isFinite(value)
+      ? '<strong>'+displayNumber(value,digits)+'</strong> <span>'+t('unit_kwh')+'</span>'
+      : '<strong>—</strong>';
+    return '<div><small>'+t(key)+'</small>'+reading+'</div>';
+  };
+  document.getElementById('energy-totals').innerHTML =
+    metric('energy_produced',day.actual_kwh,2)+metric('energy_day_forecast',day.forecast_kwh)+
+    metric('energy_remaining',PanelState.remainingSolar(day));
+
   // Compare like-for-like hours. The unfinished hour's actual_kw is energy so far, not power.
   const baseline = h=>h.day_forecast?.p50 ?? h.forecast?.p50;
   const completed = hours.filter(h=>h.past && Number.isFinite(h.actual_kw) && Number.isFinite(baseline(h)));
   const summary = document.getElementById('energy-comparison');
-  summary.hidden = !completed.length;
-  if (completed.length) {
-    const total = read=>displayNumber(completed.reduce((sum,h)=>sum+read(h),0),2)+' '+t('unit_kwh');
-    summary.innerHTML = '<small>'+t('energy_hours',{n:completed.length})+'</small><div><strong>'
-      +t('energy_actual')+' '+total(h=>h.actual_kw)+'</strong><b>'+t('energy_expected')+' '+total(baseline)+'</b></div>';
+  const actualKwh = completed.reduce((sum,h)=>sum+h.actual_kw,0);
+  // Ignore overnight standby readings that round to 0.00 kWh.
+  summary.hidden = Math.round(actualKwh*100) <= 0;
+  if (!summary.hidden) {
+    const predictedKwh = completed.reduce((sum,h)=>sum+baseline(h),0);
+    const total = value=>displayNumber(value,2)+' '+t('unit_kwh');
+    summary.innerHTML = '<span>'+t('energy_hours',{n:completed.length})+'</span><strong>'
+      +t('energy_actual')+' '+total(actualKwh)+'</strong><b>'+t('energy_expected')+' '+total(predictedKwh)+'</b>';
   }
   const forecast = (h,key)=>h.past ? null : h.forecast?.[key];
   const measured = h=>h.current ? power?.solar ?? h.live_kw : h.past ? h.actual_kw : null;
@@ -1672,11 +1687,22 @@ function renderShadeMap(data) {
     root.append(note);
     return;
   }
+  const period = root.dataset.period || data.current_season || 'year';
+  const arrays = PanelState.shadePeriod(data.arrays,period);
+  const periods = [
+    ['12',tr('Декабрь – февраль','December – February')],
+    ['3',tr('Март – май','March – May')],
+    ['6',tr('Июнь – август','June – August')],
+    ['9',tr('Сентябрь – ноябрь','September – November')],
+    ['year',tr('Все 365 дней','All 365 days')]
+  ];
   const ranked = a=>a.cells.filter(c=>c.suspect).sort((a,b)=>b.days-a.days);
   root.innerHTML += '<p class="muted">'+tr('За последние 365 дней · сравнение мощности массивов с учётом ориентации. Одновременную тень на всех массивах карта может пропустить.',
     'Last 365 days · power compared across arrays accounting for orientation. Shared shade may go undetected.')+'</p>'+
-    '<div class="shade-tabs">'+data.arrays.map(a=>'<button type="button" class="secondary">'+esc(a.name)+' · '+(a.cells.some(c=>c.days>=data.min_days)?ranked(a).length:'—')+'</button>').join('')+'</div>'+
-    '<p class="shade-info"></p><div class="shade-hours" aria-live="polite"></div><div class="shade-scroll"><div class="shade-grid"></div></div>'+
+    '<label class="shade-period">'+tr('Период','Period')+'<select>'+periods.map(([id,name])=>
+      '<option value="'+id+'"'+(period===id?' selected':'')+'>'+name+(data.current_season===id?tr(' · сейчас',' · current'):'')+'</option>').join('')+'</select></label>'+
+    '<div class="shade-tabs">'+arrays.map(a=>'<button type="button" class="secondary">'+esc(a.name)+' · '+(a.cells.some(c=>c.days>=data.min_days)?ranked(a).length:'—')+'</button>').join('')+'</div>'+
+    '<p class="shade-info"></p><div class="shade-activity muted"></div><div class="shade-hours" aria-live="polite"></div><div class="shade-scroll"><div class="shade-grid"></div></div>'+
     '<div class="shade-key">'+tr('↑ Высота · Азимут →','↑ Elevation · Azimuth →')+
     '<span style="color:#54ddbd">● '+tr('Нет устойчивой просадки','No persistent deficit')+'</span>'+
     '<span style="color:#ffbd59">● '+tr('Возможная тень','Possible shade')+'</span>'+
@@ -1685,18 +1711,39 @@ function renderShadeMap(data) {
     tr('Для оценки нужно хотя бы '+data.min_days+' дней. Выделяем секторы, где мощность ниже ожидаемой по другим MPPT на '+data.threshold+'% и более хотя бы в '+data.repeat+'% дней. Возможны также неисправность или загрязнение.',
        'Flagged when output trails peers by at least '+data.threshold+'% on '+data.repeat+'% of days or more, with at least '+data.min_days+' days. Faults or dirt can also cause this.')+
     (data.unlinked ? tr(' Без датчика · ',' Unlinked · ')+data.unlinked : '')+'</p>';
+  root.querySelector('.shade-period select').onchange = e=>{
+    root.dataset.period = e.target.value;
+    renderShadeMap(data);
+    root.querySelector('.shade-period select').focus({preventScroll:true});
+  };
   const tabs = [...root.querySelectorAll('.shade-tabs button')];
   const grid = root.querySelector('.shade-grid'), detail = root.querySelector('.shade-detail');
   function show(index) {
-    const a = data.arrays[index], suspects = ranked(a);
+    const a = arrays[index], suspects = ranked(a);
     tabs.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
     root.dataset.activeArray = a.sensor || a.name;
     const tab = tabs[index];
     tab.parentElement.scrollLeft = tab.offsetLeft+(tab.offsetWidth-tab.parentElement.clientWidth)/2;
-    root.querySelector('.shade-hours').textContent = suspects.length ?
-      tr('Возможная тень по истории · ','Historical shade indications · ')+PanelState.shadeHours(suspects)+tr(' по местному времени станции',' site local time') : '';
+    const eligible = a.cells.filter(c=>c.days>=data.min_days).length;
+    const activity = a.activity, notes = [];
+    if (activity && !activity.first) {
+      notes.push(activity.leading_days ?
+        tr('Выработка не подтверждена. Проверьте подключение MPPT и датчик.','No confirmed production. Check the MPPT connection and sensor.') :
+        tr('Нет данных для подтверждения выработки.','Insufficient data to confirm production.'));
+    } else if (activity?.leading_days) {
+      notes.push(tr('Выработка видна с ','Production recorded from ')+activity.first+
+        tr('. Исключено ранних дней без выработки · ','. Earlier days without production excluded · ')+activity.leading_days);
+    }
+    for (const gap of activity?.silent || []) {
+      notes.push(tr('Нет выработки · ','No production · ')+gap.first+' — '+gap.last+' ('+gap.days+
+        tr(' дн.). Период исключён. Проверьте MPPT и датчик.',' days). Period excluded. Check the MPPT and sensor.'));
+    }
+    root.querySelector('.shade-activity').textContent = notes.join('\n');
+    root.querySelector('.shade-hours').textContent = !suspects.length ? '' : period==='year' ?
+      tr('Выберите сезон, чтобы увидеть часы возможной тени.','Choose a season to see possible shading hours.') :
+      tr('Возможная тень по истории · ','Historical shade indications · ')+PanelState.shadeHours(suspects)+tr(' по местному времени станции',' site local time');
     root.querySelector('.shade-info').textContent = !a.sensor ? tr('Назначьте датчик MPPT в настройках массива.','Assign an MPPT sensor in array settings.') : a.sensor+' · '+a.days+tr(' дн. · ',' days · ')+a.hours+tr(' ч · ',' h · ')+
-      (a.cells.some(c=>c.days>=data.min_days) ? tr('Секторов с просадкой · ','Flagged sectors · ')+suspects.length :
+      (eligible ? tr('Секторов с просадкой · ','Flagged sectors · ')+suspects.length+tr(' из ',' of ')+eligible :
         tr('Недостаточно наблюдений','Insufficient observations'));
     grid.replaceChildren();
     detail.textContent = '';
@@ -1735,7 +1782,7 @@ function renderShadeMap(data) {
     grid.parentElement.scrollLeft=first.offsetLeft-grid.parentElement.clientWidth/2;
   }
   tabs.forEach((b,i)=>b.onclick=()=>show(i));
-  show(Math.max(0,data.arrays.findIndex(a=>(a.sensor || a.name)===root.dataset.activeArray)));
+  show(Math.max(0,arrays.findIndex(a=>(a.sensor || a.name)===root.dataset.activeArray)));
 }
 
 // Array yield lives in History. Keep this fetch independent of the plan refresh.

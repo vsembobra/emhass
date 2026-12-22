@@ -29,19 +29,34 @@ test('hiding the uncertainty corridor keeps the forecast inside the power axis',
 });
 
 test('overview separates measured power, forecast range and planned SOC across a repeated hour', () => {
-  const card = {}, comparison = {};
+  const card = {}, comparison = {}, totals = {};
   let option;
-  const scope = {displayNumber:String,document:{getElementById:id=>id==='energy-card'?card:comparison}, chartOf:()=>({setOption:value=>{option=value;}}),
+  const scope = {displayNumber:String,PanelState:require('../../addon_emhass_shadow/app/panel_state.js'),
+    document:{getElementById:id=>id==='energy-card'?card:id==='energy-totals'?totals:comparison}, chartOf:()=>({setOption:value=>{option=value;}}),
     axisX:context.axisX, axisY:context.axisY, t:key=>key, EC:{}, TOOLTIP:{}};
   vm.runInNewContext(ui.slice(ui.indexOf('function renderEnergy('), ui.indexOf('function setAnswer(')), scope);
   scope.renderEnergy(null);
   assert.equal(card.hidden, true);
-  scope.renderEnergy({hours:[
+  // A 1 Wh standby reading rounds to zero. The whole-day forecast is available at night.
+  scope.renderEnergy({now_utc:'2026-12-22T22:48:00Z',actual_kwh:0,forecast_kwh:20.3,hours:[
+    {label:'00',past:true,actual_kw:0.001,day_forecast:{p50:0}},
+    {label:'01',current:true,start_utc:'2026-12-22T22:00:00Z',forecast:{p50:0}},
+    {label:'10',forecast:{p50:20.3}},
+  ]});
+  assert.equal(comparison.hidden,true);
+  assert.match(totals.innerHTML,/energy_produced.*>0</);
+  assert.match(totals.innerHTML,/energy_day_forecast.*>20.3</);
+  assert.match(totals.innerHTML,/energy_remaining.*>20.3</);
+  scope.renderEnergy({actual_kwh:0.75,forecast_kwh:4.2,now_utc:'2026-10-25T01:30:00Z',hours:[
     {label:'02',past:true,actual_kw:0.5,soc_pct:70,day_forecast:{p50:1.2},forecast:{p50:1.8}},
-    {label:'02',current:true,actual_kw:0.25,live_kw:2,forecast:{p10:1,p50:3,p90:5},soc_plan_pct:65,floor_plan_pct:30},
+    {label:'02',current:true,start_utc:'2026-10-25T01:00:00Z',actual_kw:0.25,live_kw:2,forecast:{p10:1,p50:3,p90:5},soc_plan_pct:65,floor_plan_pct:30},
   ]});
   assert.equal(card.hidden, false);
   assert.deepEqual([...option.series[2].data], [0.5,2]);
+  assert.equal(comparison.hidden,false);
+  assert.match(totals.innerHTML,/energy_produced.*>0.75</);
+  assert.match(totals.innerHTML,/energy_day_forecast.*>4.2</);
+  assert.match(totals.innerHTML,/energy_remaining.*>1.5</);
   assert.match(comparison.innerHTML,/energy_actual 0.5 unit_kwh/);
   assert.match(comparison.innerHTML,/energy_expected 1.2 unit_kwh/);
   assert.deepEqual([...option.series[3].data], [1.2,3]);

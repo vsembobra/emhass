@@ -114,3 +114,23 @@ def test_worker_trains_each_sensor_and_rejects_incomplete_set(monkeypatch, tmp_p
     stats["sensor.two"] = []
     assert run() == "failed"
     assert len(fitted) == 2
+
+
+def test_training_masks_only_inactive_array_and_invalidates_old_scope(monkeypatch, tmp_path):
+    import retrain
+
+    from tests.test_addon_shading import history
+
+    audit, stats = history("2026-06-01", 30, lambda h: (h.day >= 5) & ((h.day < 12) | (h.day > 21)) & (h.hour != 11))
+    monkeypatch.setattr(p, "ha_get", lambda *a, **kw: {"attributes": {"unit_of_measurement": "W"}})
+    monkeypatch.setattr(p, "fetch_statistics", lambda *a: stats)
+    fitted = []
+    monkeypatch.setattr(retrain, "_fit_pv", lambda path, part, *args: fitted.append(part.pv_measured_kw))
+    mppt.train(tmp_path, site(), audit, None)
+    one, two = fitted
+    assert one.loc["2026-06-02 11:00"] > 0
+    assert pd.isna(two.loc["2026-06-02 11:00"])
+    assert pd.isna(two.loc["2026-06-15 11:00"])
+    assert two.loc["2026-06-25 11:00"] == 0
+    assert two.loc["2026-06-25 12:00"] > 0
+    assert mppt.scope(site(), None) != mppt.scope(dict(site(), time_zone="UTC"), None)

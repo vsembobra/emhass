@@ -1,4 +1,4 @@
-"""Replay diagnostics with a separate HA hourly statistics JSON (watts)."""
+"""Replay diagnostics with embedded or separately supplied HA hourly statistics (watts)."""
 
 import argparse
 import gzip
@@ -21,7 +21,7 @@ def load_site(archive, split):
         opts = discovery.effective(
             json.loads(z.read("data/options.json")),
             None,
-            json.loads(z.read("data/ha_location.json")),
+            json.loads(z.read("data/ha_location.json")) if "data/ha_location.json" in z.namelist() else None,
         )
         with gzip.GzipFile(fileobj=z.open("data/hourly_audit.jsonl.gz")) as stream:
             audit = pd.read_json(stream, lines=True)
@@ -37,18 +37,18 @@ def load_site(archive, split):
 
 def replay(archive, statistics, split):
     opts, audit = load_site(archive, split)
-    return shading.analyze(
-        opts,
-        audit,
-        json.loads(Path(statistics).read_text()),
-        pipeline._stat_hour,
-    )
+    if statistics:
+        stats = json.loads(Path(statistics).read_text())
+    else:
+        with zipfile.ZipFile(archive) as z:
+            stats = json.loads(z.read("mppt_hourly_w.json"))
+    return shading.analyze(opts, audit, stats, pipeline._stat_hour)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive")
-    parser.add_argument("statistics")
+    parser.add_argument("statistics", nargs="?")
     parser.add_argument("--equal-split", nargs=2, metavar=("PV1", "PV2"))
     args = parser.parse_args()
     print(json.dumps(replay(args.archive, args.statistics, args.equal_split), ensure_ascii=False))

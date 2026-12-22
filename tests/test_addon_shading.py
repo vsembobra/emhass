@@ -123,3 +123,65 @@ def test_shade_hours_show_local_deficits_only():
     sector = shading.cells(rows)[0]
     assert sector["suspect"]
     assert sector["hit_hours"] == [8, 9]
+
+
+def history(start, days, output):
+    hours = pd.date_range(start, periods=24 * days, freq="h", tz="UTC")
+    stats = {}
+    total = 0
+    for i, sensor in enumerate(shading.arrays(site())):
+        geom = PvGeometry(45, 0, sensor["tilt_deg"], sensor["azimuth_deg"], sensor["kwp"])
+        values = clear_sky_power_kw(geom, hours + pd.Timedelta(minutes=30)).to_numpy()
+        if i == 1:
+            values = values * output(hours)
+        total += values
+        stats[sensor["mppt"]] = [
+            {"start": t.isoformat(), "mean": float(v * 1000)} for t, v in zip(hours, values)
+        ]
+    return pd.DataFrame({"pv_filter": "keep", "pv_measured_kw": total}, index=hours), stats
+
+
+def test_unused_input_then_recurring_full_shade():
+    audit, stats = history("2026-06-01", 26, lambda hours: (hours.day >= 17) & (hours.hour != 11))
+    # A spurious measurement inconsistent with the station cannot mark startup.
+    stats["sensor.two"][8]["mean"] = 3000
+    result = shading.analyze(site(), audit, stats, pipeline._stat_hour)
+    west = result["arrays"][1]
+    assert west["activity"]["first"] == "2026-06-17"
+    assert west["activity"]["leading_days"] == 16
+    assert west["days"] == 10
+    assert {h for c in west["cells"] if c["suspect"] for h in c["hit_hours"]} == {13}
+    assert not any(c["suspect"] for c in result["arrays"][0]["cells"])
+
+
+def test_silent_week_separate_from_short_full_shade_and_missing_data():
+    audit, stats = history("2026-06-01", 26, lambda h: (h.day < 5) | (h.day > 18))
+    # One entirely missing day cannot itself confirm an outage.
+    stats["sensor.two"] = [r for r in stats["sensor.two"] if not r["start"].startswith("2026-06-10")]
+    west = shading.analyze(site(), audit, stats, pipeline._stat_hour)["arrays"][1]
+    assert west["activity"]["silent"] == [{"first": "2026-06-05", "last": "2026-06-18", "days": 13}]
+    assert not any(c["suspect"] for c in west["cells"])
+    audit, stats = history("2026-06-01", 12, lambda h: (h.day < 5) | (h.day > 6))
+    west = shading.analyze(site(), audit, stats, pipeline._stat_hour)["arrays"][1]
+    assert not west["activity"]["silent"]
+    assert any(c["hits"] for c in west["cells"])
+
+
+def test_no_generation_is_not_a_year_of_shade():
+    audit, stats = history("2026-06-01", 12, lambda h: 0)
+    west = shading.analyze(site(), audit, stats, pipeline._stat_hour)["arrays"][1]
+    assert west["activity"]["first"] is None and west["activity"]["leading_days"] == 12
+    assert not west["cells"]
+    del stats["sensor.two"]
+    assert shading.analyze(site(), audit, stats, pipeline._stat_hour)["status"] == "empty"
+
+
+def test_seasonal_sectors_use_their_own_days():
+    summer, first = history("2026-06-10", 12, lambda h: h.hour != 11)
+    winter, second = history("2026-12-10", 12, lambda h: 1)
+    stats = {k: first[k] + second[k] for k in first}
+    west = shading.analyze(site(), pd.concat([summer, winter]), stats, pipeline._stat_hour)["arrays"][1]
+    assert any(c["suspect"] for c in west["seasons"]["6"]["cells"])
+    assert west["seasons"]["12"]["days"] == 12
+    assert not any(c["hits"] for c in west["seasons"]["12"]["cells"])
+    assert west["seasons"]["3"]["hours"] == 0

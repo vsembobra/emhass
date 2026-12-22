@@ -918,10 +918,24 @@ previous value. You can also enter an ID manually. Save to apply changes.
 **MPPT power (optional).** Keep the station or inverter total in `entity_pv_power`.
 Assign one distinct power sensor with hourly Home Assistant statistics (W or kW)
 to each array. Use `panel_mppt` on the main array and `mppt` in each additional
-array. Two or more sensors enable a shading map in Forecast. Each array tab shows the local hourly intervals in which flagged sectors
-had a deficit. These are historical observations. They do not predict the
-exact start or end of shade today. A recurring difference can also reflect a fault or dirt. The map never subtracts power
-from the forecast.
+array. Two or more sensors enable a shading map in Forecast. It opens on the
+current three-month season at the site. Switch seasons to compare local hours
+and the frequency of deficits, or select the 365-day overview to inspect
+individual sectors. These are historical observations. A recurring deficit
+can also reflect a fault or dirt.
+
+The map and per-array model training skip days before the first hourly
+mean reaching 1% of that array's rating. They retain shaded hours on
+productive days. A later period without production is flagged separately
+and excluded after seven observed days with zeros during at least two
+hours of peer output at or above 10% of the peer's rating. Missing days
+do not count and any production breaks the run. Array yield history is
+unchanged. The map never subtracts power from the forecast.
+
+For configured MPPTs, a diagnostics download includes `shading_map.json`
+and, when available, `mppt_hourly_w.json` with the raw hourly means in watts.
+Run `python tools/shade_lab.py ARCHIVE.zip` from the add-on directory to
+replay the map offline. Older archives require a separate statistics file.
 
 **History → Array yield.** Choose today, yesterday or a date for hourly kWh,
 or compare the last 7 or 30 days (including today) by day. Use kWh/kWp to

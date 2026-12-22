@@ -10,6 +10,7 @@ from emhass.pv_quantiles import PvGeometry, clear_sky_power_kw
 MIN_DAYS = 5
 DEFICIT = 0.20
 REPEAT = 0.70
+SILENT_DAYS = 7
 
 
 def arrays(opts):
@@ -62,6 +63,50 @@ def hourly_power(stats, ids, index, parse_hour):
     return power
 
 
+def operating_power(opts, power):
+    """Mask unused inputs and long zero-output periods, separately per array."""
+    dates = (power.index + pd.Timedelta(minutes=30)).tz_convert(opts["time_zone"]).date
+    sizes = {a["mppt"]: float(a["kwp"]) for a in arrays(opts) if a.get("mppt")}
+    fraction = power.div(pd.Series(sizes))
+    peaks = fraction.groupby(dates).max()
+    clean = power.copy()
+    activity = {}
+    for key in power:
+        # Ignore standby noise when locating first production. Keep the whole
+        # first day, including any real morning shadow before startup.
+        started = peaks[key].ge(0.01)
+        first = started.idxmax() if started.any() else None
+        leading = ~started.cummax()
+        clean.loc[leading.reindex(dates).to_numpy(), key] = np.nan
+
+        # Require zero in at least two hours when a peer is producing.
+        # A gap is not a vote. Any generation ends a run, even on a dim day.
+        peer = fraction.drop(columns=key).max(axis=1)
+        observed = (power[key].eq(0) & peer.ge(0.10)).groupby(dates).sum().ge(2)
+        silent = []
+        zero = observed & peaks[key].eq(0) & ~leading
+        for _, group in zero[zero].groupby(peaks[key].gt(0).cumsum()):
+            if len(group) >= SILENT_DAYS:
+                start, end = group.index[0], group.index[-1]
+                clean.loc[(dates >= start) & (dates <= end), key] = np.nan
+                silent.append({"first": str(start), "last": str(end), "days": len(group)})
+        activity[key] = {
+            "first": str(first) if first else None,
+            "leading_days": int((observed & leading).sum()),
+            "silent": silent,
+        }
+    return clean, activity
+
+
+def season(month):
+    """First month of the three-month period, including December through February."""
+    return ((month // 3 * 3 - 1) % 12) + 1
+
+
+def _summary(samples):
+    return {"hours": len(samples), "days": int(samples.date.nunique()), "cells": cells(samples)}
+
+
 def analyze(opts, audit, stats, parse_hour):
     """HA statistics are hourly means requested in watts. Missing is never zero."""
     configured = arrays(opts)
@@ -81,6 +126,9 @@ def analyze(opts, audit, stats, parse_hour):
     tolerance = 0.1 + 0.1 * audit.pv_measured_kw
     # Partial sums may fall below the site total when a sensor is missing.
     valid &= (delta <= tolerance) & ((count < len(configured)) | (delta >= -tolerance))
+    # Use full days to establish operation, including hours excluded from
+    # shade scoring. Check station totals before masking individual inputs.
+    power, activity = operating_power(opts, power.where(delta <= tolerance))
     power = power.loc[valid & (count >= 2)]
     if power.empty:
         return {"status": "empty"}
@@ -116,13 +164,17 @@ def analyze(opts, audit, stats, parse_hour):
         loss = (1 - ratio[key] / peer.where(peer > 0)).clip(lower=0)
         loss = loss.where((peer >= 0.65) | (ratio[key] >= 0.65))
         samples = bins.assign(loss=loss).dropna()
+        periods = season(local.month)[loss.notna().to_numpy()]
         result.append(
             {
                 "name": a["name"],
                 "sensor": key,
-                "hours": len(samples),
-                "days": int(samples.date.nunique()),
-                "cells": cells(samples),
+                "activity": activity[key],
+                **_summary(samples),
+                "seasons": {
+                    str(m): _summary(samples.loc[periods == m])
+                    for m in (12, 3, 6, 9)
+                },
             }
         )
     by_sensor = {row["sensor"]: row for row in result}

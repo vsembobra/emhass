@@ -71,3 +71,42 @@ def test_download_is_an_attachment(tmp_path, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_archive_replays_hourly_mppt_and_map_without_extra_ha_attributes(tmp_path, monkeypatch):
+    import pandas as pd
+
+    from tests.test_addon_shading import history, site
+
+    audit, stats = history("2026-06-01", 12, lambda h: h.hour != 11)
+    stats["sensor.two"][0]["unrelated"] = "private"
+    stats["sensor.two"][0]["start"] = int(audit.index[0].timestamp() * 1000)
+    stats["sensor.elsewhere"] = []
+    monkeypatch.setattr(main.pipeline, "DATA", tmp_path)
+    monkeypatch.setattr(main.pipeline, "ha_get", lambda *a, **kw: {"attributes": {"unit_of_measurement": "W"}})
+    monkeypatch.setattr(main.pipeline, "fetch_statistics", lambda *a: stats)
+    now = pd.Timestamp("2026-06-13", tz="UTC")
+    _data(tmp_path)
+    (tmp_path / "options.json").write_text(json.dumps(site()))
+    audit.rename_axis("start_utc").reset_index().to_json(
+        tmp_path / "hourly_audit.jsonl.gz", orient="records", lines=True, date_format="iso"
+    )
+    body = diagnostics.archive(tmp_path, None, now, main.pipeline.shading_map)
+    with zipfile.ZipFile(io.BytesIO(body)) as z:
+        raw = json.loads(z.read("mppt_hourly_w.json"))
+        assert set(raw) == {"sensor.one", "sensor.two"}
+        assert raw["sensor.two"][0] == {"start": "2026-06-01T00:00:00+00:00", "mean": 0}
+        saved = json.loads(z.read("shading_map.json"))
+        assert saved["arrays"][1]["days"] == 12 and saved["current_season"] == "6"
+
+    monkeypatch.syspath_prepend(str(ADDON / "tools"))
+    import shade_lab
+
+    assert shade_lab.replay(io.BytesIO(body), None, None)["arrays"] == saved["arrays"]
+
+    def offline(*args, **kwargs):
+        raise TimeoutError("private")
+
+    with zipfile.ZipFile(io.BytesIO(diagnostics.archive(tmp_path, None, NOW, offline))) as z:
+        assert json.loads(z.read("shading_map.json")) == {"status": "error"}
+        assert "data/options.json" in z.namelist()

@@ -1073,7 +1073,7 @@ def fetch_statistics(start: datetime, end: datetime, ids: list[str]) -> dict[str
     return asyncio.run(_ws_statistics(start, end, ids))
 
 
-def shading_map():
+def shading_map(now=None, *, hourly=None):
     import shading
 
     opts = options()
@@ -1086,11 +1086,23 @@ def shading_map():
         unit = ha_get(f"/api/states/{entity}", timeout=5)["attributes"].get("unit_of_measurement")
         if unit not in {"W", "kW"}:
             return {"status": "unit", "sensor": entity}
-    end = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    now = now or datetime.now(UTC)
+    end = now.replace(minute=0, second=0, microsecond=0)
     start = end - timedelta(days=365)
     audit = _read_audit()
     audit = audit.loc[(audit.index >= start) & (audit.index < end)]
-    return shading.analyze(opts, audit, fetch_statistics(start, end, ids), _stat_hour)
+    stats = fetch_statistics(start, end, ids)
+    if hourly is not None:
+        # Export only the configured MPPT inputs used for this map, in W.
+        for key in ids:
+            hourly[key] = [
+                {"start": _stat_hour(row["start"]).isoformat(), "mean": row.get("mean")}
+                for row in stats.get(key, [])
+            ]
+    result = shading.analyze(opts, audit, stats, _stat_hour)
+    if result["status"] == "ok":
+        result["current_season"] = str(shading.season(pd.Timestamp(now).tz_convert(opts["time_zone"]).month))
+    return result
 
 
 def _stat_hour(value) -> datetime:

@@ -21,6 +21,8 @@ def scope(opts, inverter_set):
     if len(ids) < 2 or not all(ids) or len(set(ids)) != len(ids):
         return None
     identity = [
+        "operating-days-v1",
+        opts["time_zone"],
         opts["latitude"],
         opts["longitude"],
         inverter_set,
@@ -54,12 +56,15 @@ def train(folder, site, audit, weather):
         & learning.pv_target_mask(audit)
         & ~pipeline.pv_sink_limited_mask(audit, site.get("max_charge_kw"))
     )
-    if exact.sum() < 48 or not power.loc[exact].gt(0).any().all():
+    # Use raw complete sums for the station check. An idle input should
+    # not erase useful history on the other inverters.
+    power, _ = shading.operating_power(site, power.where(valid))
+    if power.loc[exact].count().min() < 48 or not power.loc[exact].gt(0).any().all():
         raise ValueError("Insufficient matched MPPT history")
     folder.mkdir(parents=True, exist_ok=True)
     for i, array in enumerate(arrays):
         # Battery/grid filters and curtailment evidence remain station-wide.
-        part = audit.assign(pv_measured_kw=power[array["mppt"]].where(valid))
+        part = audit.assign(pv_measured_kw=power[array["mppt"]])
         params = dict(
             site,
             extra_pv_arrays=[],

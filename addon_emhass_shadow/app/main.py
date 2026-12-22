@@ -695,7 +695,7 @@ class Handler(BaseHTTPRequestHandler):
             name = f"solar_reserve_diagnostics_{now:%Y-%m-%d_%H%M}.zip"
             self._send(
                 200,
-                diagnostics.archive(DATA, pipeline.addon_info(), now),
+                diagnostics.archive(DATA, pipeline.addon_info(), now, pipeline.shading_map),
                 "application/zip",
                 headers={
                     "Content-Disposition": f'attachment; filename="{name}"',

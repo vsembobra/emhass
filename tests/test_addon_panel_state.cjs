@@ -590,3 +590,30 @@ test('entity lookup supports old ID-only responses and prioritizes compatible un
   assert.equal(entityMatches(index,'switch.pv1','entity_grid_status')[0].id,'switch.pv1');
   assert.equal(entityMatches(entityIndex({entity_ids:['sensor.my_pv_1_power']}),'PV1 power','panel_mppt')[0].id,'sensor.my_pv_1_power');
 });
+
+test('shading selects a local season without carrying summer hours into winter', () => {
+  const {shadePeriod,shadeHours} = require('../addon_emhass_shadow/app/panel_state.js');
+  const summer = {days:12,hours:12,cells:[{suspect:true,hit_hours:[8]}]};
+  const year = [{name:'West',sensor:'sensor.west',activity:{first:'2026-05-01'},...summer,
+    seasons:{6:summer,12:{days:3,hours:4,cells:[]}}},{name:'East',sensor:null,cells:[]}];
+  const winter = shadePeriod(year,'12');
+  assert.equal(winter[0].days,3);
+  assert.equal(shadeHours(winter[0].cells),'');
+  assert.equal(winter[0].activity.first,'2026-05-01');
+  assert.equal(winter[1].sensor,null);
+  assert.equal(shadeHours(shadePeriod(year,'6')[0].cells),'08:00–09:00');
+  assert.equal(shadePeriod(year,'year')[0].days,12);
+});
+
+test('remaining solar uses the latest P50 until local midnight even without load data', () => {
+  const {remainingSolar} = require('../addon_emhass_shadow/app/panel_state.js');
+  const day = {...todayDay(),now_utc:new Date(halfPast).toISOString(),actual_kwh:4.5,forecast_kwh:12};
+  assert.equal(remainingSolar(day),plan(planned(),day).solar.aheadKwh);
+  day.hours[14].load_forecast_kw = null;
+  day.hours[14].forecast.p50 = 3;
+  assert.equal(remainingSolar(day),6);
+  day.hours[14].forecast = null;
+  assert.equal(remainingSolar(day),null);
+  day.hours.forEach(h=>{h.past=true; h.current=false;});
+  assert.equal(remainingSolar(day),0);
+});

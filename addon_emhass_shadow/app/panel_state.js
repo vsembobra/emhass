@@ -60,6 +60,24 @@
   const sum = values => values.reduce((total, v) => total + v, 0);
   const series = (values, n) => Array.isArray(values) && values.length >= n
     && values.slice(0, n).every(v => number(v) != null) ? values.slice(0, n) : null;
+  function hourLeft(h, now) {
+    const start = Date.parse(h.start_utc);
+    return Number.isFinite(start) && Number.isFinite(now)
+      ? Math.min(1, Math.max(0, 1 - (now - start) / 3600000)) : 1;
+  }
+  // The overview needs only PV. Missing load readings or an incomplete
+  // morning history must not hide the forecast for the rest of today.
+  function remainingSolar(day) {
+    const now = Date.parse(day.now_utc);
+    let ahead = 0;
+    for (const h of day.hours) {
+      if (h.past) continue;
+      const p50 = number(h.forecast?.p50);
+      if (p50 == null) return null;
+      ahead += p50 * (h.current ? hourLeft(h, now) : 1);
+    }
+    return ahead;
+  }
   // Today's sun, local midnight to midnight, from the day chart's hours: what
   // was produced in the past hours (the forecast where a measurement is
   // missing), the current hour's production so far plus the forecast for the
@@ -89,8 +107,7 @@
       if (q.length !== 3 || q.includes(null) || loadForecast == null) return null;
       let rest = 1;
       if (h.current) {
-        const start = Date.parse(h.start_utc);
-        rest = Number.isFinite(start) ? Math.min(1, Math.max(0, 1 - (now - start) / 3600000)) : 1;
+        rest = hourLeft(h, now);
         done += number(h.actual_kw) ?? p50 * (1 - rest);
         loadDone += loadForecast * (1 - rest);
       }
@@ -403,6 +420,10 @@
       fresh:required.every(key=>!checks.find(c=>c.key===key)?.entity)};
   }
 
+  function shadePeriod(arrays, period) {
+    return arrays.map(a=>({...a, ...a.seasons?.[period]}));
+  }
+
   function shadeHours(cells) {
     const hours = [...new Set(cells.flatMap(c=>c.hit_hours ?? [c.hour]))].sort((a,b)=>a-b);
     const ranges = [];
@@ -443,7 +464,7 @@
     }).sort((a,b)=>rank(a)-rank(b));
   }
 
-  const api = {entityIndex, entityMatches, requiredSensors, stationCheck, shadeHours, bankSummary, powerPort, journalSummary, summary, plan, chartForecast, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, accuracy, solarMiss};
+  const api = {entityIndex, entityMatches, requiredSensors, stationCheck, shadePeriod, shadeHours, bankSummary, powerPort, journalSummary, summary, plan, chartForecast, remainingSolar, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, accuracy, solarMiss};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
