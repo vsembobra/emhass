@@ -44,6 +44,7 @@ ENTITY_ITEMS = {
     # Single-phase Deye hybrids have no "Load UPS Power": their load port is the backup.
     "entity_critical_load_power": ("load_ups_power_sensor", "load_power_sensor"),
     "entity_pv_power": ("pv_power_sensor",),
+    "entity_pv_counter": ("total_production_sensor", "today_production_sensor"),
     "entity_battery_power": ("battery_power_sensor",),
     "entity_grid_power": ("grid_power_sensor",),
     "entity_battery_soc": ("battery_sensor",),
@@ -274,7 +275,7 @@ SOC_SHARED_PP = 3.0
 MASTER_NAME = "Инвертор 1"
 EXTRA_KEYS = (
     "entity_load_power", "entity_critical_load_power", "entity_pv_power",
-    "entity_battery_power", "entity_grid_power", "entity_export_counter",
+    "entity_battery_power", "entity_grid_power", "entity_export_counter", "entity_pv_counter",
     "entity_battery_soc", "tou_soc_entity_template", "tou_time_entity_template",
     "tou_grid_charge_entity_template",
 )

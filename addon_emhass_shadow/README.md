@@ -236,6 +236,7 @@ statistics, a sensor needs a `state_class` (`measurement` for power and SOC,
 | `entity_load_power` | Household consumption | W | `sensor.inverter_load_power` |
 | `entity_critical_load_power` | Load on the backup output (UPS) — what remains powered during an outage | W | `sensor.inverter_load_ups_power` |
 | `entity_pv_power` | Panel power | W | `sensor.inverter_pv_power` |
+| `entity_pv_counter` | Optional per-inverter PV production meter for array yield checks | kWh or Wh | Total Production, then Today Production |
 | `entity_battery_power` | Battery power | W, **+ discharge / − charge** | `sensor.inverter_battery_power` |
 | `entity_grid_power` | Grid exchange | W, **+ import / − export** | `sensor.inverter_grid_power` |
 | `entity_battery_soc` | Battery state of charge | % | `sensor.inverter_battery` |
@@ -907,6 +908,30 @@ array. Two or more sensors enable a shading map in Forecast. Each array tab show
 had a deficit. These are historical observations. They do not predict the
 exact start or end of shade today. A recurring difference can also reflect a fault or dirt. The map never subtracts power
 from the forecast.
+
+**History → Array yield.** Choose today, yesterday or a date for hourly kWh,
+or compare the last 7 or 30 days (including today) by day. Use kWh/kWp to
+compare arrays of different sizes. One MPPT reading shared by several strings
+can only measure their combined yield. Keep each MPPT and the inverter's
+production meter in Recorder. Use a meter covering exactly the same inputs.
+Grid export and AC load energy measure different flows.
+
+The MPPT column integrates the last recorded power over actual elapsed time,
+split at local day boundaries and elapsed hours. Restricted output still counts.
+A missing daylight interval or a positive reading held for more than ten
+minutes makes the day partial. Single days show the recorded portion.
+Multi-day comparisons exclude partial days across all arrays. The add-on
+archives yesterday automatically and reads older days on demand. When only
+hourly HA statistics remain, ≈ marks estimates without meter correction.
+
+Meter check shows the difference between the hardware meter and the raw MPPT
+sum for each inverter. Use Total Production where possible. A daily meter may
+reset to zero in the first 15 minutes after local midnight, before it advances.
+On complete, closed days with a valid meter and a difference within 3% of
+metered energy, the yield column and chart scale that inverter's arrays by
+the same ratio. Otherwise they retain raw values. This threshold cannot
+establish the accuracy of individual inputs. The comparison is read-only
+and independent of forecasting, battery planning and inverter writes.
 
 With all arrays linked, retraining fits a separate model per array in the
 background. The summed P50 competes within the station P10–P90 range on

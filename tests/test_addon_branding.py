@@ -18,7 +18,8 @@ def test_solar_reserve_keeps_the_installation_identity():
     assert config["panel_title"] == "Solar Reserve"
     assert config["slug"] == "emhass_shadow"
     assert config["ingress_port"] == 8099
-    assert len(config["schema"]) == 69
+    assert len(config["schema"]) == 70
+    assert config["schema"]["entity_pv_counter"] == config["schema"]["extra_inverters"][0]["entity_pv_counter"] == "str?"
     assert config["schema"]["reduce_inverter_writes"] == "bool"
     assert config["options"]["reduce_inverter_writes"] is False
     assert {"battery_layout", "panel_name", "panel_mppt"} <= config["schema"].keys()

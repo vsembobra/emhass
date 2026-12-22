@@ -46,6 +46,7 @@ DEFAULTS = {
     "entity_load_power": "",
     "entity_critical_load_power": "",
     "entity_pv_power": "",
+    "entity_pv_counter": "",
     "entity_battery_power": "",
     "entity_grid_power": "",
     "entity_battery_soc": "",
@@ -295,8 +296,8 @@ OPTION_META = {
         "type": "str",
         "label": "Мощность MPPT основного массива",
         "label_en": "Main array MPPT power",
-        "hint": "Датчик мощности для карты затенения.",
-        "hint_en": "Power sensor for the shading map.",
+        "hint": "Датчик мощности для расчёта выработки и карты затенения.",
+        "hint_en": "Power sensor for array yield and shading analysis.",
     },
     "panel_name": {
         "type": "str",
@@ -549,6 +550,13 @@ OPTION_META = {
         "hint": "Мощность резервируемых (UPS) потребителей, ватты. По ней считается резерв на случай отключения сети. Поиск — только по кнопке «Автоматический поиск». Пустое поле не назначает сущность; none — отключить.",
         "hint_en": "Backup/UPS loads power, watts. Drives the outage reserve sizing. Use Automatic search or configure manually. An empty field assigns no entity; none disables it.",
     },
+    "entity_pv_counter": {
+        "type": "str", "entity": True,
+        "label": "Счётчик выработки панелей",
+        "label_en": "PV production meter",
+        "hint": "Total Production или Today Production этого инвертора, кВт·ч или Вт·ч. Для сверки выработки массивов. Не указывайте экспорт в сеть.",
+        "hint_en": "This inverter’s Total Production or Today Production in kWh or Wh. Used to check array yields. Do not use grid export.",
+    },
     "entity_pv_power": {
         "type": "str", "entity": True,
         "label": "Мощность солнца",
@@ -666,7 +674,7 @@ OPTION_GROUPS = [
 
 ENTITY_GROUPS = [
     {"title": "Дом и солнечная генерация", "title_en": "House and solar generation", "keys": [
-        "entity_load_power", "entity_critical_load_power", "entity_pv_power", "entity_outdoor_temperature",
+        "entity_load_power", "entity_critical_load_power", "entity_pv_power", "entity_pv_counter", "entity_outdoor_temperature",
     ]},
     {"title": "Батарея", "title_en": "Battery", "keys": [
         "entity_battery_soc", "entity_battery_power", "entity_battery_soh",
@@ -855,6 +863,8 @@ def coerce_entity(key: str, value, lang: str = "ru") -> str:
     text = str(value if value is not None else "").strip()
     if not text or text.lower() == "none":
         return text.lower()
+    if key == "entity_pv_counter" and not re.fullmatch(r"sensor\.[a-z0-9_]+", text):
+        _fail(key, text, "укажите датчик выработки sensor.*", "expected a PV meter sensor.*", lang)
     try:
         if math.isfinite(float(text)):
             return text

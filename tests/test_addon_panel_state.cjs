@@ -91,6 +91,7 @@ for (const entity of [true,false]) {
     const context = {
       clearTimeout,validateTimer:null,validateSeq:0,document:{querySelector:()=>null,querySelectorAll:()=>[input],getElementById:()=>button}, LANG:'en',t:key=>key,
       shadeData:{status:'ok'},shadeUntil:12345,shadeRequest:0,
+      yieldData:{status:'ok'},yieldRequest:0,yieldLoading:true,
       optionValue:el=>el.value,optionSnapshot:el=>el.value,
       alert:message=>assert.fail(message), loadSetup:async()=>{}, load:async()=>{}, onEntityInput(){},onOptionInput(){},
       fetch:async()=>({ok:true,json:async()=>({saved:{},cleared:[input.dataset.key]})})
@@ -98,6 +99,7 @@ for (const entity of [true,false]) {
     await vm.runInNewContext(saveFunction+'\nsaveSettings()',context);
     assert.equal(dirty,false); assert.equal(input.dataset.original,'');
     assert.equal(context.shadeData,null); assert.equal(context.shadeUntil,0); assert.equal(context.shadeRequest,1);
+    assert.equal(context.yieldData,null); assert.equal(context.yieldRequest,1); assert.equal(context.yieldLoading,false);
   });
 }
 test('a save rejected for invalid fields marks them instead of an alert', async () => {

@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
+import array_energy
 import charts
 import daily
 import data_store
@@ -401,6 +402,17 @@ def next_run_utc(opts) -> str | None:
     return min(known).isoformat() if known else None
 
 
+def archive_array_energy() -> None:
+    """Keep yesterday's detailed totals even when nobody opens History."""
+    time.sleep(120)
+    while True:
+        try:
+            array_energy.report(pipeline.options(), "yesterday")
+        except Exception as error:
+            print(f"MPPT archive deferred: {error!r}", flush=True)
+        time.sleep(3600)
+
+
 def scheduler() -> None:
     time.sleep(60)  # let Home Assistant settle after add-on start
     while True:
@@ -581,6 +593,23 @@ class Handler(BaseHTTPRequestHandler):
                 self._stream_power(sensors)
             else:
                 self._json(200, sensors.snapshot())
+        elif path.endswith("/api/array_energy"):
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                opts = pipeline.options()
+                result = array_energy.report(
+                    opts, query.get("date", [""])[0], int(query.get("days", ["1"])[0])
+                )
+                if result["status"] == "ok":
+                    result["limited"] = array_energy.limited_dates(result["days"], opts["time_zone"])
+            except ValueError:
+                self._json(400, {"status": "error"})
+                return
+            except Exception:
+                traceback.print_exc()
+                self._json(503, {"status": "error"})
+                return
+            self._json(200, result)
         elif path.endswith("/api/shading"):
             try:
                 result = pipeline.shading_map()
@@ -934,6 +963,7 @@ def main() -> None:
         print(f"storage compaction deferred: {error}", flush=True)
     pipeline.refresh_ha_location()
     threading.Thread(target=scheduler, daemon=True).start()
+    threading.Thread(target=archive_array_energy, daemon=True).start()
     threading.Thread(target=grid_watcher, daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"panel listening on :{PORT}", flush=True)

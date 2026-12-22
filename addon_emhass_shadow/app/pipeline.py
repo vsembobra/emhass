@@ -3444,6 +3444,7 @@ ENTITY_OPTION_KEYS = [
     "entity_load_power",
     "entity_critical_load_power",
     "entity_pv_power",
+    "entity_pv_counter",
     "entity_battery_power",
     "entity_grid_power",
     "entity_outdoor_temperature",
@@ -3692,7 +3693,8 @@ def _validate_wiring(opts: dict, changes: dict, lang: str) -> None:
             raise OptionErrors({error.key: str(error)}) from error
         keys = [k for k in changes if _INVERTER_EDIT.match(k)]
         related = ("battery_layout", "entity_battery_soc", "capacity_kwh", "extra_inverters",
-                   "extra_pv_arrays", "panel_name", "panel_mppt", "panel_inverter", "inverter_topology")
+                   "extra_pv_arrays", "panel_name", "panel_mppt", "panel_inverter", "inverter_topology",
+                   "entity_pv_counter", "entity_export_counter", "entity_pv_power")
         keys.extend(k for k in related if k in changes)
         if not keys:
             raise
@@ -3702,7 +3704,8 @@ def _validate_wiring(opts: dict, changes: dict, lang: str) -> None:
 def validate_options(changes: dict, lang: str = "ru") -> dict[str, str]:
     """Errors the panel shows next to each field while typing; nothing is saved."""
     filtered, cleared, _, errors = _check_changes(changes, lang)
-    wiring = {"extra_pv_arrays", "panel_name", "panel_mppt", "panel_inverter", "extra_inverters", "inverter_topology", "battery_layout", "entity_battery_soc"}
+    wiring = {"entity_pv_counter", "entity_export_counter", "entity_pv_power",
+              "extra_pv_arrays", "panel_name", "panel_mppt", "panel_inverter", "extra_inverters", "inverter_topology", "battery_layout", "entity_battery_soc"}
     if not errors and (filtered.keys() | set(cleared)) & wiring:
         opts = {**options(), **filtered}
         for key in cleared:
@@ -3875,6 +3878,7 @@ def validate_entities() -> list[dict]:
     ]
     specs += [
         ("SOC батареи", "Battery SOC", str(ent["soc"] or ""), "number", "entity_battery_soc"),
+        ("Счётчик выработки панелей", "PV production meter", str(opts.get("entity_pv_counter") or ""), "number", "entity_pv_counter"),
         ("Счётчик экспорта", "Export counter", str(ent["export_counter"] or ""), "number", "entity_export_counter"),
         ("Статус сети", "Grid status", str(ent["grid_binary"] or ""), "binary", "entity_grid_status"),
     ]
@@ -3927,6 +3931,7 @@ def validate_entities() -> list[dict]:
     extra_labels = [
         *((ENTITY_CHECK_LABELS[f], ENTITY_CHECK_LABELS_EN[f], MEAN_SENSOR_FIELDS[f][0]) for f in SUMMED_FIELDS),
         ("SOC батареи", "Battery SOC", "entity_battery_soc"),
+        ("Счётчик выработки панелей", "PV production meter", "entity_pv_counter"),
         ("Счётчик экспорта", "Export counter", "entity_export_counter"),
     ]
     template_labels = [

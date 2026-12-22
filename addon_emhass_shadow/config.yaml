@@ -9,7 +9,7 @@ description: >-
   хуже, определяет ёмкость батареи и ориентацию панелей. По умолчанию
   только советует; с «Применять план к инвертору» пишет цели в инвертор.
 
-version: "0.48.0"
+version: "0.49.0"
 slug: emhass_shadow
 init: false
 arch:
@@ -74,6 +74,7 @@ schema:
       entity_load_power: str?
       entity_critical_load_power: str?
       entity_pv_power: str?
+      entity_pv_counter: str?
       entity_battery_power: str?
       entity_grid_power: str?
       entity_export_counter: str?
@@ -106,6 +107,7 @@ schema:
   entity_load_power: str?
   entity_critical_load_power: str?
   entity_pv_power: str?
+  entity_pv_counter: str?
   entity_battery_power: str?
   entity_grid_power: str?
   entity_battery_soc: str?
@@ -171,7 +173,7 @@ translations:
         description: 0 = лежат горизонтально, 90 = вертикально. Например 26.
       panel_mppt:
         name: Мощность MPPT основного массива
-        description: Датчик мощности sensor.* для карты затенения.
+        description: Датчик мощности sensor.* для расчёта выработки и карты затенения.
       panel_name:
         name: Название основного массива
         description: Имя массива на схеме и в отчётах.
@@ -208,6 +210,9 @@ translations:
       entity_critical_load_power:
         name: Сущность — критическая нагрузка
         description: "Что: мощность резервируемых (UPS) потребителей. Единицы: ватты. Пример: sensor.inverter_load_ups_power. По ней считается резерв на случай отключения сети. Поиск — только по кнопке «Автоматический поиск». Пустое поле не назначает сущность; none — отключить."
+      entity_pv_counter:
+        name: Счётчик выработки панелей
+        description: Total Production или Today Production этого инвертора в кВт·ч или Вт·ч для сверки выработки массивов.
       entity_pv_power:
         name: Сущность — мощность солнца
         description: "Что: мощность солнечных панелей. Единицы: ватты. Пример: sensor.inverter_pv_power. Ряд для обучения модели солнечной генерации. Поиск — только по кнопке «Автоматический поиск». Пустое поле не назначает сущность; none — отключить."
@@ -380,7 +385,7 @@ translations:
         description: 0 = flat, 90 = vertical. E.g. 26.
       panel_mppt:
         name: Main array MPPT power
-        description: Power sensor (sensor.*) for the shading map.
+        description: Power sensor (sensor.*) for array yield and shading analysis.
       panel_name:
         name: Main array name
         description: Array name in the diagram and reports.
@@ -417,6 +422,9 @@ translations:
       entity_critical_load_power:
         name: Entity — critical load power
         description: "What: backup/UPS loads power. Units: watts. Example: sensor.inverter_load_ups_power. Drives the outage reserve sizing. Use Automatic search or configure manually. An empty field assigns no entity; none disables it."
+      entity_pv_counter:
+        name: PV production meter
+        description: This inverter’s Total Production or Today Production in kWh or Wh for array yield checks.
       entity_pv_power:
         name: Entity — PV power
         description: "What: solar array power. Units: watts. Example: sensor.inverter_pv_power. Training series for the solar forecast model. Use Automatic search or configure manually. An empty field assigns no entity; none disables it."

@@ -302,6 +302,31 @@
   .tile.t-sun b { color: #ffd54f; } .tile.t-grid b { color: #ff8a65; } .tile.t-own b { color: var(--good); } .tile.t-home b { color: #4fc3f7; } .tile.t-warn b { color: var(--warn); }
   .daily-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
   .daily-head h3 { margin:0; }
+  #array-energy .yield-tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:10px 0; }
+  #array-energy .yield-tools button, #array-date { font-size:13px; min-height:36px; padding:6px 9px; }
+  #array-energy [aria-pressed=true] { color:var(--accent); background:#203e4a; border-color:var(--accent); }
+  #array-date { color-scheme:dark; width:auto; max-width:100%; border:1px solid var(--border); border-radius:8px; background:var(--bg); color:var(--text); }
+  #array-energy th { text-transform:none; letter-spacing:0; white-space:normal; }
+  #array-energy td, #array-energy th { padding:7px 5px; font-variant-numeric:tabular-nums; }
+  #array-energy td:first-child { max-width:200px; white-space:normal; overflow-wrap:anywhere; }
+  #array-energy details { margin-top:10px; }
+  #array-energy summary { cursor:pointer; color:var(--accent); }
+  #array-energy .yield-scroll { overflow:auto; max-height:290px; }
+  #array-energy .yield-scroll table { min-width:410px; margin:0; }
+  #array-chart { height:260px; }
+  @media (max-width:640px) {
+    #array-energy .yield-scroll table, #array-energy tbody { display:block; min-width:0; }
+    #array-energy .yield-scroll thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+    #array-energy tr { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; padding:8px 0; border-bottom:1px solid var(--border); }
+    #array-energy .yield-scroll td { padding:0; border:none; min-width:0; max-width:none; white-space:normal; }
+    #array-energy td::before { content:attr(data-label); display:block; font-size:11px; color:var(--muted); }
+    #array-energy #array-totals td:first-child { font-weight:600; align-self:end; }
+    #array-energy #array-totals td:first-child::before { display:none; }
+    #array-energy #array-totals td:nth-child(2) { text-align:right; padding-right:8px; }
+    #array-energy #array-totals td:nth-child(3) { grid-column:1; }
+    #array-energy #array-totals td:nth-child(6) { grid-column:3; grid-row:1; text-align:right; color:var(--good); }
+    #array-energy #array-totals td:nth-child(5) { text-align:right; }
+  }
   .daily-scroll { overflow:auto; max-height:62vh; margin-top:10px; }
   .daily-scroll table { margin:0; }
   .daily-scroll thead { position:sticky; top:0; background:var(--card); z-index:2; }
@@ -1089,6 +1114,27 @@
     </div>
   </div>
 
+  <div class="card full" id="array-energy">
+    <h3 data-i18n="array_title"></h3>
+    <div class="yield-tools" id="array-ranges">
+      <button type="button" class="secondary" data-range="today" data-i18n="array_today" aria-pressed="true"></button>
+      <button type="button" class="secondary" data-range="yesterday" data-i18n="array_yesterday"></button>
+      <button type="button" class="secondary" data-range="7" data-i18n="array_week"></button>
+      <button type="button" class="secondary" data-range="30" data-i18n="array_month"></button>
+      <label class="muted"><span data-i18n="array_date"></span> <input type="date" id="array-date"></label>
+    </div>
+    <p class="sub" id="array-status" role="status"></p>
+    <div id="array-results" hidden>
+      <div class="yield-scroll" id="array-totals"></div>
+      <div class="yield-tools">
+        <button type="button" class="secondary" id="array-absolute" aria-pressed="true" data-i18n="array_abs"></button>
+        <button type="button" class="secondary" id="array-specific" aria-pressed="false" data-i18n="array_spec"></button>
+      </div>
+      <div id="array-chart" class="echart"></div>
+      <div id="array-check"></div>
+    </div>
+  </div>
+
   <div class="card full">
     <h3 data-i18n="saved_title"></h3>
     <p class="sub" data-i18n="saved_note"></p>
@@ -1215,7 +1261,7 @@ const I18N = {
     arr_inverter: "Инвертор", inv_new: "Новый инвертор", inv_remove_confirm: "Удалить «{name}» из настроек? Его массивы перейдут на основной инвертор. История измерений будет пересобрана.",
     inv_new_note: "Для общей АКБ задайте датчик мощности. Для отдельной АКБ укажите её ёмкость и датчик заряда в карточке инвертора.", inv_unsaved: "Сначала сохраните или отмените несохранённые изменения.",
     inv_tou_soc: "Шаблон SOC зоны", inv_tou_time: "Шаблон времени зоны", inv_tou_grid: "Шаблон заряда из сети",
-    fld_entity_load_power: "Нагрузка", fld_entity_critical_load_power: "Критичная нагрузка", fld_entity_pv_power: "PV",
+    fld_entity_load_power: "Нагрузка", fld_entity_critical_load_power: "Критичная нагрузка", fld_entity_pv_power: "PV", fld_entity_pv_counter: "Счётчик выработки",
     fld_entity_battery_power: "Батарея", fld_entity_grid_power: "Сеть", fld_entity_export_counter: "Счётчик экспорта",
     fld_entity_battery_soc: "SOC батареи",
     jump_site:"Система", jump_sensors:"Датчики", jump_options:"Параметры",
@@ -1237,6 +1283,8 @@ const I18N = {
     th_load: "Нагрузка", th_window: "Окно", th_on_sun: "На солнце", th_from_curtailment: "Из усечения",
     gc_title: "Заряд из сети по зонам",
     th_now: "Сейчас", th_needed: "Нужно", th_why: "Почему",
+    array_title: "Выработка по массивам", array_today: "Сегодня", array_yesterday: "Вчера",
+    array_week: "7 дней", array_month: "30 дней", array_date: "Дата", array_abs: "кВт·ч", array_spec: "кВт·ч / кВтп",
     daily_title: "Энергия по дням (кВт·ч)",
     th_consumption: "Потребление", th_pv_plan: "Прогноз до восхода", th_pv_solcast: "Solcast", th_pv_fact: "Факт",
     th_curtailment_loss: "Не использовано", th_batt_charge: "Заряд",
@@ -1421,7 +1469,7 @@ const I18N = {
     arr_inverter: "Inverter", inv_new: "New inverter", inv_remove_confirm: "Remove «{name}» from the settings? Its arrays will move to the primary inverter. Measurement history will be rebuilt.",
     inv_new_note: "Set a power sensor for a shared battery or capacity and SOC sensor for a separate battery.", inv_unsaved: "Save or cancel the unsaved changes first.",
     inv_tou_soc: "Zone SOC template", inv_tou_time: "Zone time template", inv_tou_grid: "Grid-charge template",
-    fld_entity_load_power: "Load", fld_entity_critical_load_power: "Critical load", fld_entity_pv_power: "PV",
+    fld_entity_load_power: "Load", fld_entity_critical_load_power: "Critical load", fld_entity_pv_power: "PV", fld_entity_pv_counter: "PV production meter",
     fld_entity_battery_power: "Battery", fld_entity_grid_power: "Grid", fld_entity_export_counter: "Export counter",
     fld_entity_battery_soc: "Battery SOC",
     jump_site:"System", jump_sensors:"Sensors", jump_options:"Options",
@@ -1443,6 +1491,8 @@ const I18N = {
     th_load: "Load", th_window: "Window", th_on_sun: "On solar", th_from_curtailment: "From clipping",
     gc_title: "Grid charging by zone",
     th_now: "Now", th_needed: "Needed", th_why: "Why",
+    array_title: "Array yield", array_today: "Today", array_yesterday: "Yesterday",
+    array_week: "7 days", array_month: "30 days", array_date: "Date", array_abs: "kWh", array_spec: "kWh / kWp",
     daily_title: "Daily energy (kWh)",
     th_consumption: "Consumption", th_pv_plan: "Forecast before sunrise", th_pv_solcast: "Solcast", th_pv_fact: "Actual",
     th_curtailment_loss: "Unused", th_batt_charge: "Charge",
@@ -1670,6 +1720,7 @@ function setLang(value, save = true) {
   LANG = value;
   langWrite(LANG);
   if (shadeData) renderShadeMap(shadeData);
+  if (yieldData) renderArrayEnergy();
   refreshPower();
   if (save) savePrefs({lang: LANG});
   applyStatic();
@@ -1720,6 +1771,7 @@ async function load() {
     if (archiveDays && recentDays.length)
       archiveDays = archiveDays.filter(d => d.date < recentDays[0].date).concat(recentDays);
     renderDaily(archiveDays || recentDays);
+    if (!document.getElementById("view-history").hidden) loadArrayEnergy();
     renderHistory(history);
     if (latest) render(latest);
   } catch (e) {
@@ -1980,7 +2032,7 @@ function discoveryBody(candidate) {
 // extra inverters, summed limits, and what the save would drop.
 let discoveryPreviewSeq = 0;
 const EXTRA_BINDING_KEYS = ["entity_load_power", "entity_critical_load_power", "entity_pv_power", "entity_battery_power",
-  "entity_grid_power", "entity_export_counter", "entity_battery_soc", "tou_soc_entity_template",
+  "entity_grid_power", "entity_export_counter", "entity_pv_counter", "entity_battery_soc", "tou_soc_entity_template",
   "tou_time_entity_template", "tou_grid_charge_entity_template"];
 async function renderDiscoveryPreview() {
   const candidate = discoveryChoice();
@@ -2156,7 +2208,7 @@ function removeFlexibleLoad(button) {
 const INVERTER_FIELDS = [
   ["name", "inv_name", "text"],
   ["entity_load_power", "fld_entity_load_power", "text"], ["entity_critical_load_power", "fld_entity_critical_load_power", "text"],
-  ["entity_pv_power", "fld_entity_pv_power", "text"], ["entity_battery_power", "fld_entity_battery_power", "text"],
+  ["entity_pv_power", "fld_entity_pv_power", "text"], ["entity_pv_counter", "fld_entity_pv_counter", "text"], ["entity_battery_power", "fld_entity_battery_power", "text"],
   ["entity_grid_power", "fld_entity_grid_power", "text"], ["entity_export_counter", "fld_entity_export_counter", "text"],
   ["entity_battery_soc", "fld_entity_battery_soc", "text"],
   ["tou_soc_entity_template", "inv_tou_soc", "text"], ["tou_time_entity_template", "inv_tou_time", "text"],
@@ -2260,7 +2312,7 @@ function pvRow(item, order, owners, meta) {
     select+(main?'':'<button type="button" class="pv-remove" onclick="removeArray(this)" aria-label="'+esc(t('arr_remove'))+'">×</button>')+'</div>'+
     '<div class="pv-geometry">'+numeric('kwp','arr_kwp',main?0.5:0.1,100)+numeric('tilt_deg','arr_tilt',0,90)+
     numeric('azimuth_deg','arr_azimuth',0,360)+'</div>'+
-    '<label style="display:block;margin-top:10px">'+copyFor('Мощность MPPT · для карты затенения','MPPT power · for shading map')+
+    '<label style="display:block;margin-top:10px">'+copyFor('Мощность MPPT · выработка и затенение','MPPT power · yield and shading')+
     '<input list="entity-ids" placeholder="sensor.…" '+field('mppt',item.mppt||'')+' value="'+esc(item.mppt||'')+'"><small class="pv-error"></small></label>'+
     '<div class="pv-facing"><svg aria-hidden="true" viewBox="0 0 44 44"><circle cx="22" cy="22" r="19"/>'+
     '<path d="M22 3v5M22 36v5M3 22h5M36 22h5"/><path class="needle" d="M22 7 28 29 22 25 16 29Z"/></svg>'+
@@ -2414,7 +2466,10 @@ function quickInverter(index, isNew) {
     (index ? copyFor('Название и датчик панелей','Name and PV sensor') : copyFor('Датчики панелей и дома','PV and load sensors'))+
     '</summary><div class="bank-fields">'+(index ? field('name',copyFor('Название','Name')) :
     field('entity_load_power',copyFor('Нагрузка, Вт','Load, W')))+field('entity_pv_power',copyFor('Мощность панелей, Вт','PV power, W'))+
-    '</div><p>'+copyFor('Если датчик уже измеряет всю станцию, укажите его один раз. Остальные показания складываются.',
+    field('entity_pv_counter',copyFor('Счётчик выработки, кВт·ч','PV production meter, kWh'))+
+    '</div><p>'+copyFor('Для сверки массивов выберите Total Production или Today Production этого инвертора.',
+    'Select this inverter’s Total Production or Today Production to check array yields.')+
+    '</p><p>'+copyFor('Если датчик уже измеряет всю станцию, укажите его один раз. Остальные показания складываются.',
       'Enter a site-wide meter only once. Readings from different inverters are added together.')+'</p></details>';
 }
 

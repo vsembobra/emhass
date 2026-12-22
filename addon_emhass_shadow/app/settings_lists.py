@@ -62,6 +62,7 @@ INVERTER_ENTITY_KEYS = (
     "entity_battery_power",
     "entity_grid_power",
     "entity_export_counter",
+    "entity_pv_counter",
     "entity_battery_soc",
 )
 POWER_SENSOR_KEYS = (
@@ -129,6 +130,10 @@ def extra_inverters(value, lang: str = "ru") -> list[dict]:
             if not isinstance(raw, str):
                 raise ValueError(error + f"{key}: " + ("text expected" if lang == "en" else "нужна строка"))
             text = raw.strip()
+            if key == "entity_pv_counter":
+                if text:
+                    item[key] = options_meta.coerce_entity(key, text, lang)
+                continue
             if text and not _is_number(text) and not options_meta._ENTITY_RE.match(text):
                 raise ValueError(
                     error
@@ -230,6 +235,24 @@ def battery_banks(opts: dict, lang: str = "ru") -> dict[str, float]:
     return banks
 
 
+def check_pv_meters(opts, sensors, lang="ru"):
+    """A grid counter also reports kWh, so unit checks cannot distinguish it."""
+    rows = [opts, *(opts.get("extra_inverters") or [])]
+    used = set(sensors)
+    for row in rows:
+        used.update(row.get(key) for key in ("entity_export_counter", "entity_pv_power"))
+    for i, row in enumerate(rows):
+        meter = row.get("entity_pv_counter")
+        if not meter or meter.lower() == "none":
+            continue
+        if meter in used:
+            key = f"extra_inverters.{i-1}." if i else ""
+            raise WiringError(key + "entity_pv_counter",
+                              "Укажите отдельный счётчик выработки панелей этого инвертора"
+                              if lang != "en" else "Use a separate PV production meter for this inverter")
+        used.add(meter)
+
+
 def check_topology(opts: dict, lang: str = "ru") -> None:
     """Cross-field checks of the inverter topology; raises ValueError."""
     ru = lang != "en"
@@ -239,6 +262,7 @@ def check_topology(opts: dict, lang: str = "ru") -> None:
     arrays = opts.get("extra_pv_arrays") or []
     sensors = [opts.get("panel_mppt"), *(a.get("mppt") for a in arrays)]
     sensors = [s for s in sensors if s]
+    check_pv_meters(opts, sensors, lang)
     if len(sensors) != len(set(sensors)):
         raise WiringError("extra_pv_arrays", "Для каждого массива нужен отдельный MPPT" if ru
                           else "Each array needs a different MPPT sensor")
