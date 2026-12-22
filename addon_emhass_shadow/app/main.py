@@ -705,8 +705,16 @@ class Handler(BaseHTTPRequestHandler):
         elif path.endswith("/api/entity_ids") or path == "/api/entity_ids":
             try:
                 states = pipeline.ha_get("/api/states", timeout=30)
-                ids = sorted(s["entity_id"] for s in states if "entity_id" in s)
-                self._json(200, {"entity_ids": ids})
+                details = {}
+                for state in states:
+                    entity = state.get("entity_id")
+                    attrs = state.get("attributes") or {}
+                    if entity:
+                        details[entity] = {
+                            "name": attrs.get("friendly_name") or "",
+                            "unit": attrs.get("unit_of_measurement") or "",
+                        }
+                self._json(200, {"entity_ids": sorted(details), "details": details})
             except Exception:
                 self._json(200, {"entity_ids": [], "error": traceback.format_exc(limit=3)})
         elif path.endswith("/api/status") or path == "/api/status":

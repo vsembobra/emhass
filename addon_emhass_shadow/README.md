@@ -873,9 +873,18 @@ zone times); or, in shared battery mode, the inverters' SOCs differ by more than
 for two runs in a row, which usually means separate batteries. Writes go out in one
 pass, followed by one read-back after a pause. In `independent` mode each
 unconfirmed value gets one retry; there is no rollback. When inverters
-disagree on a zone in `independent` mode (an unconfirmed write, a zone changed
-by hand), that zone is written to the plan at once, without waiting for the
-write interval.
+share a battery in `independent` mode, each full planning run compares the
+SOC targets and grid-charge states of the inverters. If they disagree, the
+add-on corrects only the values that differ from the common plan, even for
+a future zone, a small SOC difference or a battery with ample charge.
+Already aligned zones retain the usual write-saving rules. Event-triggered
+reserve updates keep their narrower scope. Start times are checked only.
+
+If an option cannot be selected or a retry limit has been reached, the
+affected shared zone is skipped for all inverters and the error is reported.
+Grid charging is enabled only after all required SOC reductions for that zone
+are confirmed. Device commands are separate, so a communication failure can
+still leave the inverters out of sync until a later successful run.
 
 **Discovery.** The automatic search lists every compatible inverter. Tick the
 ones that share the battery, pick the master (by default the first one with
@@ -900,6 +909,11 @@ Change the inverter in the array's dropdown to move it without retyping.
 array ("Поле 1", from the panel settings). The clear-sky production is summed over the arrays, so
 an east plus west site gets a two-humped curve. Estimating the orientation from
 data is turned off while the site has several arrays or inverters.
+
+**Finding sensors.** Type part of the Home Assistant name or entity ID into
+a sensor field. Multiple words can match in any order. Check the unit and
+ID, then tap a result or use the arrow keys and Enter. Escape restores the
+previous value. You can also enter an ID manually. Save to apply changes.
 
 **MPPT power (optional).** Keep the station or inverter total in `entity_pv_power`.
 Assign one distinct power sensor with hourly Home Assistant statistics (W or kW)

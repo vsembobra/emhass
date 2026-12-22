@@ -64,7 +64,7 @@ test('reserve shortfall and relaxed floors remain visible', () => {
 const fs = require('node:fs');
 const vm = require('node:vm');
 const panelHtml = fs.readFileSync(require('node:path').join(__dirname,'../addon_emhass_shadow/app/panel.html'),'utf8');
-const setupFunction = panelHtml.slice(panelHtml.indexOf('async function loadSetup()'),panelHtml.indexOf('let entityIdsLoaded'));
+const setupFunction = panelHtml.slice(panelHtml.indexOf('async function loadSetup()'),panelHtml.indexOf('initEntityPicker();'));
 for (const failure of ['http', 'payload']) {
   test('settings fetch '+failure+' failure preserves the existing editors and pending edits', async () => {
     const rendered = [];
@@ -560,4 +560,33 @@ test('shade hours join adjacent local observations without inventing missing hou
   assert.equal(shadeHours([{hit_hours:[9,10]},{hit_hours:[9,14]}]), '09:00–11:00, 14:00–15:00');
   assert.equal(shadeHours([{hour:8}]),'08:00–09:00');
   assert.equal(shadeHours([]),'');
+});
+
+const {entityIndex, entityMatches} = require('../addon_emhass_shadow/app/panel_state.js');
+const lookup = {
+  entity_ids:['sensor.load','sensor.east','sensor.west','sensor.production','sensor.no_unit','switch.pv1'],
+  details:{
+    'sensor.east':{name:'Восток PV 1 Power',unit:'W'},
+    'sensor.west':{name:'Запад PV2 Power',unit:'kW'},
+    'sensor.load':{name:'Мощность дома',unit:'W'},
+    'sensor.production':{name:'PV1 Total Production',unit:'kWh'},
+    'switch.pv1':{name:'Восток PV1'}
+  }
+};
+test('MPPT lookup searches names, identifiers and spaced or joined terms',()=>{
+  const index = entityIndex(lookup);
+  const ids = q => entityMatches(index,q,'mppt').map(row=>row.id);
+  assert.deepEqual(ids('power воСток'),['sensor.east']);
+  assert.deepEqual(ids('sensor.EAST'),['sensor.east']);
+  assert.deepEqual(ids('pv1'),['sensor.east']);
+  assert.deepEqual(ids('pv 2'),['sensor.west']);
+  assert.deepEqual(ids('no unit'),['sensor.no_unit']);
+  assert.deepEqual(ids('unknown'),[]);
+  assert.deepEqual(ids('').slice(0,2),['sensor.east','sensor.west']);
+});
+test('entity lookup supports old ID-only responses and prioritizes compatible units',()=>{
+  const index = entityIndex(lookup);
+  assert.equal(entityMatches(index,'','entity_pv_counter')[0].id,'sensor.production');
+  assert.equal(entityMatches(index,'switch.pv1','entity_grid_status')[0].id,'switch.pv1');
+  assert.equal(entityMatches(entityIndex({entity_ids:['sensor.my_pv_1_power']}),'PV1 power','panel_mppt')[0].id,'sensor.my_pv_1_power');
 });

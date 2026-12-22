@@ -2056,7 +2056,8 @@ def write_targets(
 
     One plan: zone_pct (already clamped) and the flags' desired state are the
     same for every inverter; whether to write is decided from that inverter's
-    own current value. Each inverter sets its own grid-charge entity, with its
+    own current value. A full run repairs disagreements on a shared battery
+    before applying write savings. Each inverter sets its own grid-charge entity, with its
     own select options (a slave's flag state comes from its zone read).
     raise_only (a plan the optimizer could not make: stand-in targets) holds
     every lowering back. rules (None: every change goes out) hold back what
@@ -2074,6 +2075,43 @@ def write_targets(
     items: list[dict] = []
     deferred = 0
 
+    shared = ent["topology"] == "independent" and not ent.get("banks") and len(programs_by_inverter) > 1
+    zones_by_index = {i: {p["n"]: p for p in zones} for i, zones in programs_by_inverter.items()}
+    targets_by_index = {}
+    for i, zones in zones_by_index.items():
+        entities = ent["inverters"][i]["tou_grid_charge"]
+        targets_by_index[i] = [
+            _inverter_flag(f, entities[f["n"] - 1], zones.get(f["n"]), opts) for f in flags
+        ]
+    sync_soc, sync_flags, wait_for_plan = set(), set(), set()
+    full_run = rules is None or rules.scheduled
+    if shared:
+        if full_run:
+            for n in zone_pct:
+                if len({zones[n]["soc_pct"] for zones in zones_by_index.values()}) > 1:
+                    sync_soc.add(n)
+        for pos, flag in enumerate(flags):
+            n = flag["n"]
+            if not full_run and not (n in rules.urgent or (flag.get("for_reserve") and flag["desired"])):
+                continue
+            # Compare the grid function, not the spelling (switch vs select,
+            # with or without generator charging).
+            matched = {
+                i for i, targets in targets_by_index.items()
+                if targets[pos]["current"] == targets[pos]["target_state"]
+            }
+            if not matched or len(matched) == len(targets_by_index):
+                continue
+            sync_flags.add(n)
+            if flag["desired"]:
+                sync_soc.add(n)
+                # An already enabled peer keeps its last good charge target
+                # on a fallback plan. Do not lower just the other inverters.
+                if raise_only and n in zone_pct and any(
+                    zones_by_index[i][n]["soc_pct"] > zone_pct[n] for i in matched
+                ):
+                    wait_for_plan.add(n)
+
     def hold(inverter: dict, n: int, kind: str) -> None:
         # Preserve the existing deferred counter. The panel also needs the
         # changes skipped because of timing, step size or ample charge.
@@ -2085,11 +2123,10 @@ def write_targets(
         if index not in programs_by_inverter:
             continue
         prefix = f"{inverter['name']}: " if ent["topology"] == "independent" else ""
-        zones = {p["n"]: p for p in programs_by_inverter[index]}
+        zones = zones_by_index[index]
         charging_on: set[int] = set()  # zones whose flag this pass switches on
-        for flag in flags:
-            entity = inverter["tou_grid_charge"][flag["n"] - 1]
-            item = _inverter_flag(flag, entity, zones.get(flag["n"]), opts)
+        for flag, item in zip(flags, targets_by_index[index], strict=True):
+            entity = item["entity"]
             label = f"заряд из сети, зона {flag['n']}"
             wanted = item["target_state"]
             if wanted is None:
@@ -2097,11 +2134,15 @@ def write_targets(
                 continue
             if item["current"] == wanted:
                 continue
+            if flag["n"] in wait_for_plan:
+                deferred += 1
+                hold(inverter, flag["n"], "flag")
+                continue
             attempts = (rules.failures.get(f"{entity}|{wanted}", 0) if rules else 0)
             if rules and (attempts >= RETRY_LIMIT or (f"flag {flag['n']}", wanted) in rules.exhausted):
                 items.append({"prefix": prefix, "n": flag["n"], "error": _gave_up(label, wanted)})
                 continue
-            if rules is not None and not (
+            if rules is not None and flag["n"] not in sync_flags and not (
                 (flag.get("for_reserve") and flag["desired"]) or flag["n"] in rules.urgent
             ):
                 if not rules.scheduled:
@@ -2111,6 +2152,7 @@ def write_targets(
                 if flag["n"] not in rules.due:
                     hold(inverter, flag["n"], "flag")
                     continue
+            needs = set()
             if flag["desired"]:
                 n = flag["n"]
                 soc_entity = inverter["tou_soc"][n - 1]
@@ -2125,10 +2167,18 @@ def write_targets(
                     items.append({"prefix": prefix, "n": n, "error": _gave_up(label, target)})
                     continue
                 charging_on.add(n)
+                # Enabling grid charge turns the SOC into a purchase target.
+                # Confirm all required lowerings on the shared battery first.
+                needs = {
+                    ent["inverters"][i]["tou_soc"][n - 1]
+                    for i, peer in zones_by_index.items()
+                    if (shared or i == index) and peer[n]["soc_pct"] > target
+                }
             items.append({
                 "inverter": inverter["name"], "prefix": prefix, "n": flag["n"], "label": label,
                 "entity": entity, "service": adapter.flag_service(entity, wanted), "expected": wanted,
-                "flag_of": (index, flag["n"]), "before": item["current"], "prior": attempts,
+                **({"needs": needs} if needs else {}),
+                "before": item["current"], "prior": attempts,
                 "reason": flag["reason"], "reason_en": flag.get("reason_en"),
                 "ok": f"заряд из сети зона {flag['n']}: {wanted} ({flag['reason']})",
             })
@@ -2137,11 +2187,12 @@ def write_targets(
             enabling = p["n"] in charging_on
             if target is None or target == p["soc_pct"]:
                 continue
-            if not enabling and 0 < p["soc_pct"] - target < step_pct:
+            align = p["n"] in sync_soc
+            if not enabling and not align and 0 < p["soc_pct"] - target < step_pct:
                 hold(inverter, p["n"], "soc")
                 continue
             flagged = any(f["n"] == p["n"] and f["desired"] for f in flags)
-            if rules is not None and not flagged and rules.waits(p["n"], p["soc_pct"], target):
+            if rules is not None and not align and not flagged and rules.waits(p["n"], p["soc_pct"], target):
                 hold(inverter, p["n"], "ample")
                 continue
             entity = inverter["tou_soc"][p["n"] - 1]
@@ -2149,8 +2200,15 @@ def write_targets(
             if rules and (attempts >= RETRY_LIMIT or (p["n"], float(target)) in rules.exhausted):
                 items.append({"prefix": prefix, "n": p["n"], "error": _gave_up(f"зона {p['n']}", target)})
                 continue
-            if rules is not None and not enabling:
+            if rules is not None and not enabling and not align:
                 held = _held_by_rules(rules, p, target, step_pct, entity)
+                # Equal settings must not diverge because one inverter wrote
+                # this period and another reached the same value earlier.
+                if shared and held and rules.scheduled and any(
+                    _held_by_rules(rules, p, target, step_pct, other["tou_soc"][p["n"] - 1]) is None
+                    for other in ent["inverters"]
+                ):
+                    held = None
                 if held == "deferred":
                     deferred += 1
                 if held:
@@ -2168,20 +2226,19 @@ def write_targets(
                 reason = "charging"
             elif rules and p["soc_pct"] < rules.reserve.get(p["n"], 0):
                 reason = "reserve"
-            if enabling and target < p["soc_pct"]:
-                # The flag makes the zone's Batt% a grid-charge target: it goes
-                # on only once the lower target is confirmed (execute_writes).
-                for item in items:
-                    if item.get("flag_of") == (index, p["n"]):
-                        item["needs"] = entity
             items.append({
                 "inverter": inverter["name"], "prefix": prefix, "n": p["n"], "label": f"зона {p['n']}",
                 "entity": entity, "service": ("number", "set_value", {"entity_id": entity, "value": target}),
                 "expected": float(target), "before": p["soc_pct"], "reason": reason, "prior": attempts,
                 # A device that ignored a raise of under one step must not read back as written.
-                "step": min(step_pct, abs(target - p["soc_pct"])),
+                "step": min(1 if shared else step_pct, abs(target - p["soc_pct"])),
                 "ok": f"зона {p['n']} ({p['from'][:5]}) {p['soc_pct']:.0f}→{target}%",
             })
+    if shared:
+        # A known failure (bad option or retry cap) must not split a zone
+        # before the first service call. Other zones can proceed.
+        blocked = {item["n"] for item in items if "error" in item}
+        items = [item for item in items if "error" in item or item["n"] not in blocked]
     return items, deferred
 
 
@@ -2385,8 +2442,8 @@ def execute_writes(
     below half of what the write moves the value by (one step at most), so a
     device that ignored it does not read back as written. Nothing is rolled
     back: the next run aligns again. An item with "needs" (a grid-charge flag
-    going on over a zone that is being lowered) is sent only after that
-    entity's write is confirmed. Returns the confirmed items and the errors;
+    going on over a zone that is being lowered) is sent only after every
+    prerequisite SOC write is confirmed. Returns the confirmed items and the errors;
     sent items are marked "sent".
     """
     waiting = [item for item in items if "needs" in item]
@@ -2395,11 +2452,11 @@ def execute_writes(
             [item for item in items if "needs" not in item], step_pct, pause_s, retry
         )
         lowered = {item["entity"] for item in confirmed}
-        ready = [item for item in waiting if item["needs"] in lowered]
+        ready = [item for item in waiting if item["needs"] <= lowered]
         errors += [
             f"{item['prefix']}{item['label']} (не включён: цель зоны не понижена)"
             for item in waiting
-            if item["needs"] not in lowered
+            if not item["needs"].issubset(lowered)
         ]
         for item in ready:
             del item["needs"]

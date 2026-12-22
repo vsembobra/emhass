@@ -1879,3 +1879,150 @@ function renderArrayEnergy() {
     }))
   },true);
 }
+
+// One list outside the cards so narrow tables and scrolling editors cannot clip it.
+function initEntityPicker() {
+  const box = document.getElementById('entity-picker');
+  let index, loading, expires = 0, field, original, results = [], selected = -1;
+  const selector = 'input[data-entity-picker]';
+  const manual = value => !value || /^([a-z_][a-z0-9_]*\.[a-z0-9_]+|none)$/i.test(value) || Number.isFinite(Number(value));
+
+  function position() {
+    if (!field || box.hidden) return;
+    if (!field.getClientRects().length) return close();
+    const rect = field.getBoundingClientRect(), view = window.visualViewport;
+    const top = view?.offsetTop || 0, bottom = top + (view?.height || innerHeight);
+    const left = view?.offsetLeft || 0, right = left + (view?.width || innerWidth);
+    const width = Math.min(Math.max(380,rect.width),right-left-16);
+    const above = rect.top-top-12, below = bottom-rect.bottom-12;
+    const up = below<220 && above>below;
+    box.style.width = width+'px';
+    box.style.left = Math.max(left+8,Math.min(rect.left,right-width-8))+'px';
+    box.style.maxHeight = Math.max(0,Math.min(320,up?above:below))+'px';
+    box.style.top = (up?rect.top-4-box.offsetHeight:rect.bottom+4)+'px';
+    box.style.visibility = rect.bottom<top || rect.top>bottom ? 'hidden' : '';
+  }
+
+  function render() {
+    if (!field) return;
+    const key = field.dataset.key || field.dataset.field || field.dataset.link || field.dataset.soc;
+    const query = field.value===original ? '' : field.value.trim();
+    const matches = index ? PanelState.entityMatches(index,query,key) : [];
+    results = matches.slice(0,60);
+    selected = -1;
+    field.removeAttribute('aria-activedescendant');
+    const tr = copyFor;
+    const note = loading && !index ? tr('Загрузка датчиков…','Loading sensors…') :
+      !index ? tr('Список недоступен. Введите ID вручную.','List unavailable. Enter an ID manually.') :
+      !matches.length ? tr('Совпадений нет. Введите другой запрос или полный ID.','No matches. Try another search or enter an ID.') :
+      (matches.length>results.length ? tr('Первые 60 из ','First 60 of ')+matches.length+' · ' : '')+
+      tr('Поиск по названию или ID','Search by name or ID');
+    box.innerHTML = '<div class="muted" role="status">'+note+'</div>'+results.map((row,i)=>
+      '<div role="option" aria-selected="false" id="entity-choice-'+i+'" data-index="'+i+'"><span>'+
+      esc(row.name || row.id)+'</span>'+(row.name?'<small>'+esc(row.id)+'</small>':'')+
+      (row.unit?'<b>'+esc(row.unit)+'</b>':'')+'</div>').join('');
+    box.scrollTop = 0;
+    box.hidden = false;
+    position();
+  }
+
+  async function loadList() {
+    if (loading || Date.now()<expires) return;
+    loading = true;
+    try {
+      const response = await fetch('api/entity_ids');
+      if (!response.ok) throw new Error('Entity list unavailable');
+      const data = await response.json();
+      if (data.error) throw new Error('Entity list unavailable');
+      index = PanelState.entityIndex(data);
+      expires = Date.now()+300000;
+    } catch {
+      index = null;
+    } finally {
+      loading = false;
+      render();
+    }
+  }
+
+  function open(input) {
+    field = input;
+    original = input.value;
+    field.setAttribute('role','combobox');
+    field.setAttribute('aria-autocomplete','list');
+    field.setAttribute('aria-controls',box.id);
+    field.setAttribute('aria-expanded','true');
+    field.select();
+    loadList();
+    render();
+  }
+
+  function close(value) {
+    if (!field) return;
+    const input = field;
+    field = null;
+    input.setAttribute('aria-expanded','false');
+    input.removeAttribute('aria-activedescendant');
+    box.hidden = true;
+    // A search phrase is not a new binding. Keep manual IDs and constants.
+    const next = value ?? (manual(input.value.trim()) ? input.value : original);
+    original = next;
+    if (input.value !== next) {
+      input.value = next;
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+  }
+
+  document.addEventListener('focusin',e=>{
+    if (e.target.matches(selector)) open(e.target);
+  });
+  document.addEventListener('focusout',e=>{ if (e.target===field) close(); });
+  document.addEventListener('click',e=>{
+    if (e.target.matches(selector) && field!==e.target) open(e.target);
+  });
+  document.addEventListener('input',e=>{
+    if (!e.target.matches(selector) || document.activeElement!==e.target) return;
+    if (!field && e.isTrusted) {
+      // Typing again after accepting a suggestion reopens the list.
+      field = e.target;
+      field.setAttribute('aria-expanded','true');
+      loadList();
+    }
+    if (field!==e.target) return;
+    if (!manual(field.value.trim())) e.stopPropagation();
+    render();
+    requestAnimationFrame(position);
+  }, true);
+  document.addEventListener('keydown',e=>{
+    if (e.isComposing || !e.target.matches(selector)) return;
+    if (!field && e.key==='ArrowDown') open(e.target);
+    if (field!==e.target) return;
+    if (e.key==='Escape') {
+      e.preventDefault();
+      close(original);
+    } else if (e.key==='Enter') {
+      e.preventDefault();
+      const choice = selected>=0 ? results[selected] : !manual(field.value.trim()) && results[0];
+      // Keep the search intact while HA is still responding or when there
+      // are no matches. Escape explicitly restores the previous binding.
+      if (choice || manual(field.value.trim())) close(choice?.id);
+    } else if (results.length && ['ArrowDown','ArrowUp'].includes(e.key)) {
+      e.preventDefault();
+      if (selected>=0) box.children[selected+1].setAttribute('aria-selected','false');
+      selected = e.key==='ArrowDown' ? Math.min(results.length-1,selected+1) :
+        selected<0 ? results.length-1 : Math.max(0,selected-1);
+      const option = box.children[selected+1];
+      option.setAttribute('aria-selected','true');
+      field.setAttribute('aria-activedescendant',option.id);
+      option.scrollIntoView({block:'nearest'});
+    }
+  });
+  box.addEventListener('pointerdown',e=>e.preventDefault());
+  box.addEventListener('click',e=>{
+    const option = e.target.closest('[role=option]');
+    if (option) close(results[option.dataset.index].id);
+  });
+  window.addEventListener('resize',position);
+  window.addEventListener('scroll',e=>{ if (e.target!==box) position(); },true);
+  window.visualViewport?.addEventListener('resize',position);
+  window.visualViewport?.addEventListener('scroll',position);
+}

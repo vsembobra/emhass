@@ -414,7 +414,36 @@
     return ranges.map(pair=>pair.map(h=>String(h).padStart(2,'0')+':00').join('–')).join(', ');
   }
 
-  const api = {requiredSensors, stationCheck, shadeHours, bankSummary, powerPort, journalSummary, summary, plan, chartForecast, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, accuracy, solarMiss};
+  const entityText = text => String(text).toLowerCase().replace(/ё/g,'е').replace(/[\s_.-]+/g,'');
+  function entityIndex({entity_ids, details = {}}) {
+    return entity_ids.map(id=>{
+      const {name='',unit=''} = details[id] || {};
+      const text = entityText(id)+' '+entityText(name);
+      return {id,name,unit,text,pv:/mppt|pv\d|панел|солнеч/.test(text)};
+    });
+  }
+
+  function entityMatches(index, query, key) {
+    const role = key.split('.').at(-1);
+    const mppt = role === 'mppt' || role === 'panel_mppt';
+    const meter = role === 'entity_pv_counter';
+    const units = mppt || role.endsWith('_power') ? ['W','kW'] :
+      meter || role === 'entity_export_counter' ? ['kWh','Wh'] :
+      ['entity_battery_soc','entity_battery_soh'].includes(role) ? ['%'] :
+      role === 'entity_grid_voltage' ? ['V'] : role === 'entity_outdoor_temperature' ? ['°C'] : [];
+    const terms = query.trim().split(/\s+/).map(entityText);
+    function rank(row) {
+      if (row.id === query) return 0;
+      if (units.includes(row.unit)) return mppt && row.pv ? 1 : 2;
+      return row.id.startsWith('sensor.') ? 3 : 4;
+    }
+    return index.filter(row=>{
+      if ((mppt || meter) && (!row.id.startsWith('sensor.') || (row.unit && !units.includes(row.unit)))) return false;
+      return terms.every(term=>row.text.includes(term));
+    }).sort((a,b)=>rank(a)-rank(b));
+  }
+
+  const api = {entityIndex, entityMatches, requiredSensors, stationCheck, shadeHours, bankSummary, powerPort, journalSummary, summary, plan, chartForecast, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, accuracy, solarMiss};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

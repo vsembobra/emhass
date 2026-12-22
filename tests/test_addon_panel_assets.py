@@ -153,3 +153,21 @@ def test_settings_hide_nothing_behind_a_switch():
     source = "".join((ADDON / "app" / name).read_text() for name in ("panel.html", "panel_ui.js"))
     assert "settings-advanced" not in source and "settings_advanced" not in source
     assert "basicSettings" not in source
+
+
+def test_sensor_search_metadata(monkeypatch):
+    rows = [
+        {"entity_id": "switch.z", "attributes": {}},
+        {"entity_id": "sensor.pv1", "state": "1900", "attributes": {
+            "friendly_name": "PV1 Восток", "unit_of_measurement": "W", "unrelated": "private",
+        }},
+    ]
+    monkeypatch.setattr(main.pipeline, "ha_get", lambda *a, **kw: rows)
+    handler = object.__new__(main.Handler)
+    handler.path = "/api/entity_ids"
+    replies = []
+    handler._json = lambda code, data: replies.append((code, data))
+    handler.do_GET()
+    code, data = replies.pop()
+    assert code == 200 and data["entity_ids"] == ["sensor.pv1", "switch.z"]
+    assert data["details"]["sensor.pv1"] == {"name": "PV1 Восток", "unit": "W"}

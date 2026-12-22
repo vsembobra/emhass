@@ -58,6 +58,14 @@
   .error { background: rgba(239,83,80,.1); border-color: var(--bad); color: var(--bad); }
   #refresh { margin-left: auto; }
   .arrow { color: var(--good); font-weight: 600; }
+  #entity-picker { position:fixed; z-index:30; overflow:auto; overscroll-behavior:contain; background:#19212b; border:1px solid #41556a; border-radius:10px; box-shadow:0 8px 28px #0008; }
+  #entity-picker [role=option] { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:1px 10px; min-height:46px; padding:8px 12px; cursor:pointer; border-top:1px solid var(--border); overflow-wrap:anywhere; font-size:14px; }
+  #entity-picker [role=option][aria-selected=true] { background:#234458; box-shadow:inset 3px 0 var(--accent); }
+  #entity-picker small { grid-column:1; color:#acbbcb; font-size:12px; }
+  #entity-picker b { grid-column:2; grid-row:1 / span 2; color:var(--accent); font-size:12px; }
+  #entity-picker .muted { padding:8px 12px; }
+  @media (hover:hover) { #entity-picker [role=option]:hover { background:#27394a; } }
+  #view-settings [data-entity-picker]:focus { outline:2px solid var(--accent); outline-offset:1px; }
   .entinput { width: 100%; background: #141821; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 13px; }
   .entinput.changed, .optinput.changed { border-color: var(--warn); }
   .optgroup h4 { font-size: 13px; color: var(--accent); font-weight: 600; margin: 14px 0 4px; }
@@ -776,7 +784,7 @@
 </style>
 </head>
 <body>
-<datalist id="entity-ids"></datalist>
+<div id="entity-picker" role="listbox" hidden></div>
 <header>
   <h1><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 19h26M7 24h18m-13 5h8M8 19a8 8 0 0 1 16 0M16 3v4M5 8l3 3m19-3-3 3M2 14l2 1m26-1-2 1"/></svg> <span data-i18n="title">Solar Reserve</span></h1>
   <span class="badge" id="modebadge"></span>
@@ -1737,7 +1745,7 @@ const pp = v => (v > 0 ? "+" + v : v) + t("pp");
 
 // The minute refresh reads only the add-on's own files. Entity checks and the
 // options ask Home Assistant / the Supervisor, so they load once (loadSetup)
-// and after a save; the full entity list only when the entities card opens.
+// and after a save. The sensor picker loads the entity list on first focus.
 async function load() {
   let data;
   try {
@@ -1916,11 +1924,6 @@ function renderDaily(days) {
       "</td><td>" + (d.min_soc_pct == null ? "—" : d.min_soc_pct + "%") +
       "</td><td>" + (d.grid_down_hours ? "<span style='color:var(--warn)'>" + d.grid_down_hours + " " + t("hours_short") + "</span>" : "—") + "</td></tr>";
   }).join("");
-}
-
-function renderEntityIds(ids) {
-  document.getElementById("entity-ids").innerHTML =
-    ids.map(id => "<option value='" + id + "'>").join("");
 }
 
 let discoveryCandidates = [];
@@ -2146,7 +2149,7 @@ function renderEntities(checks) {
     previousGroup = group;
     const [text, color] = label[c.status] || [c.status, "var(--muted)"];
     const entityCell = c.key
-      ? "<input class='entinput'" + (c.plain ? "" : " list='entity-ids'") + " aria-label='" + esc(pick(c, "label")) + "' data-key='" + c.key + "' data-original='" +
+      ? "<input class='entinput'" + (c.plain ? "" : " data-entity-picker autocomplete='off' autocapitalize='none' spellcheck='false'") + " aria-label='" + esc(pick(c, "label")) + "' data-key='" + c.key + "' data-original='" +
         esc(c.entity || "") + "' value='" + esc(c.entity || "") + "' oninput='onEntityInput()' " +
         "placeholder='" + esc(c.plain ? "" : t("ent_placeholder")) + "'>"
       : "<span class='muted'>" + (esc(c.entity) || "—") + "</span>";
@@ -2232,7 +2235,7 @@ function newInverterBlock(count) {
   return "<tr class='entitygroup inverter'><th colspan='4'>" + esc(t("inv_new")) + " <span class='muted'>" + esc(t("inv_new_note")) + "</span> " +
     "<button type='button' class='secondary' onclick='returnToArrays()'>↑ " + copyFor("К массивам", "Back to arrays") + "</button></th></tr>" +
     INVERTER_FIELDS.map(([key, labelKey]) => "<tr data-search='" + esc((t(labelKey) + " " + key).toLocaleLowerCase()) + "'><td>" + esc(t(labelKey)) +
-      "</td><td><input class='entinput'" + (key === "name" ? " data-new-name required" : "") + (key.startsWith("entity_") ? " list='entity-ids'" : "") + " aria-label='" + esc(t(labelKey)) +
+      "</td><td><input class='entinput'" + (key === "name" ? " data-new-name required" : "") + (key.startsWith("entity_") ? " data-entity-picker autocomplete='off' autocapitalize='none' spellcheck='false'" : "") + " aria-label='" + esc(t(labelKey)) +
       "' data-key='extra_inverters." + index + "." + key + "' data-original='' value='" + (key === "name" ? esc(name) : "") +
       "' oninput='onEntityInput()'></td><td>—</td><td></td></tr>").join("");
 }
@@ -2313,7 +2316,7 @@ function pvRow(item, order, owners, meta) {
     '<div class="pv-geometry">'+numeric('kwp','arr_kwp',main?0.5:0.1,100)+numeric('tilt_deg','arr_tilt',0,90)+
     numeric('azimuth_deg','arr_azimuth',0,360)+'</div>'+
     '<label style="display:block;margin-top:10px">'+copyFor('Мощность MPPT · выработка и затенение','MPPT power · yield and shading')+
-    '<input list="entity-ids" placeholder="sensor.…" '+field('mppt',item.mppt||'')+' value="'+esc(item.mppt||'')+'"><small class="pv-error"></small></label>'+
+    '<input data-entity-picker autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="'+copyFor('Поиск по названию или ID','Search by name or ID')+'" '+field('mppt',item.mppt||'')+' value="'+esc(item.mppt||'')+'"><small class="pv-error"></small></label>'+
     '<div class="pv-facing"><svg aria-hidden="true" viewBox="0 0 44 44"><circle cx="22" cy="22" r="19"/>'+
     '<path d="M22 3v5M22 36v5M3 22h5M36 22h5"/><path class="needle" d="M22 7 28 29 22 25 16 29Z"/></svg>'+
     '<label>'+copyFor('Направление','Facing')+'<select class="pv-dir" onchange="pointArray(this)">'+
@@ -2460,7 +2463,7 @@ function renderConnections(banks) {
 function quickInverter(index, isNew) {
   const prefix = index ? 'extra_inverters.'+(index-1)+'.' : '';
   const field = (key,title) => '<label>'+title+'<input data-link="'+prefix+key+'" '+
-    (key==='name' ? '' : 'list="entity-ids" placeholder="sensor.…"')+
+    (key==='name' ? '' : 'data-entity-picker autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="'+copyFor('Поиск по названию или ID','Search by name or ID')+'"')+
     ' oninput="editLinkedField(this)"><small></small></label>';
   return '<details class="pv-quick" '+(isNew?'open':'')+'><summary>'+
     (index ? copyFor('Название и датчик панелей','Name and PV sensor') : copyFor('Датчики панелей и дома','PV and load sensors'))+
@@ -2537,7 +2540,7 @@ function renderArrays(items, pending) {
     slot.innerHTML = '<div class="bank-fields"><label>'+copyFor('АКБ, кВт·ч','Battery, kWh')+
       '<input class="optinput" id="opt-'+key+'" data-key="'+key+'" data-type="float" inputmode="decimal" data-original="'+esc(value)+'" value="'+esc(value)+'">'+
       '<small></small></label><label>'+copyFor('Датчик заряда, %','SOC sensor, %')+
-      '<input data-soc="'+prefix+'entity_battery_soc" list="entity-ids" oninput="editLinkedField(this)"><small></small><small class="reading"></small></label></div>';
+      '<input data-soc="'+prefix+'entity_battery_soc" data-entity-picker autocomplete="off" autocapitalize="none" spellcheck="false" oninput="editLinkedField(this)"><small></small><small class="reading"></small></label></div>';
   });
   root.querySelector('#opt-extra_pv_arrays').dataset.original = JSON.stringify(original);
   const slots = root.querySelectorAll('.pv-rows');
@@ -3530,21 +3533,7 @@ async function loadSetup() {
   } catch (e) { console.error(e); setupError = true; renderOverview(); }
 }
 
-let entityIdsLoaded = false;
-document.getElementById("entscard").addEventListener("toggle", e => {
-  if (e.target.open) loadEntityIds();
-});
-document.getElementById("pv-editor").addEventListener("focusin", e => {
-  if (e.target.matches('[list="entity-ids"]')) loadEntityIds();
-});
-async function loadEntityIds() {
-  if (entityIdsLoaded) return;
-  entityIdsLoaded = true;
-  try {
-    const ids = await fetch("api/entity_ids").then(r => r.ok ? r.json() : {entity_ids: []});
-    renderEntityIds(ids.entity_ids || []);
-  } catch (err) { entityIdsLoaded = false; }
-}
+initEntityPicker();
 
 // Extra unit keys used in dynamic strings.
 I18N.ru.unit_kwh = "кВт·ч"; I18N.ru.unit_kw = "кВт";

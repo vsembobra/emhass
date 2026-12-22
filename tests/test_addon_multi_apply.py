@@ -15,6 +15,7 @@ from tests.fixture_clock import fixture_clock  # noqa: E402
 from tests.test_addon_multi_state import _setup  # noqa: E402
 from tests.test_addon_pipeline_run import (  # noqa: E402, F401
     DEYE_OPTIONS,
+    _flag,
     _write_outages,
     fake_site,
 )
@@ -108,16 +109,17 @@ def test_independent_writes_same_targets_to_all(site):
 
 
 @fixture_clock()
-def test_only_second_inverter_holds_a_raise(site, monkeypatch):
+def test_shared_battery_corrects_only_lagging_soc_even_with_ample_charge(site, monkeypatch):
     _independent(site, optimizer_enabled=False, reduce_inverter_writes=True, min_soc_pct=30, capacity_kwh=30)
     monkeypatch.setattr(pipeline, "WRITE_MARGIN", pipeline.timedelta(minutes=30))
     site["states"].update({"sensor.inverter_battery": "100", "sensor.i2_soc": "100", f"{SLAVE}4_soc": "10"})
     report = pipeline.run()
-    assert not report["advisory"]["applied"]
-    assert "изменения отложены" in report["summary"].splitlines()[0]
-    assert report["advisory"]["ample_zones"] == [4]
-    assert "Инвертор 2" in report["notification"]
-    assert report["advisory"]["held_commands"] == [{"inverter": "Инвертор 2", "n": 4, "kind": "ample"}]
+    assert not _writes(site, MASTER)
+    assert _writes(site, SLAVE) == {f"{SLAVE}4_soc": 30}
+    assert not report["advisory"].get("held_commands")
+    site["events"].clear()
+    pipeline.run()
+    assert not _writes(site, MASTER) and not _writes(site, SLAVE)
 
 
 def test_lagging_inverter_catches_up(site):
@@ -260,16 +262,15 @@ def test_flag_template_on_some_inverters_only_blocks_every_write(site):
 
 
 @fixture_clock()
-def test_only_second_inverter_holds_a_future_flag(site, monkeypatch):
+def test_shared_battery_corrects_only_lagging_future_flag(site, monkeypatch):
     _independent_switches(site, optimizer_enabled=False, min_soc_pct=30, replan_minutes=60)
     pipeline.run()
     monkeypatch.setattr(pipeline, "WRITE_MARGIN", pipeline.timedelta(minutes=30))
     site["states"]["switch.i2_program_3_charging"] = "on"
     report = pipeline.run()
-    assert not report["advisory"]["applied"]
-    assert "изменения отложены" in report["summary"].splitlines()[0]
-    assert report["advisory"]["held_commands"] == [{"inverter": "Инвертор 2", "n": 3, "kind": "flag"}]
-    assert "Инвертор 2" in report["notification"]
+    assert not report["advisory"].get("held_commands")
+    assert len(report["advisory"]["applied"]) == 1
+    assert site["states"]["switch.i2_program_3_charging"] == "off"
 
 
 def test_lagging_flag_catches_up(site):
@@ -368,7 +369,7 @@ def test_duplicate_names_block_writes_at_runtime(site):
     assert _skipped(report)
 
 
-def test_disagreeing_zone_within_a_step_of_the_plan_is_only_raised(site):
+def test_shared_battery_corrects_both_sides_of_plan_even_within_one_step(site):
     _independent(site)
     pipeline.run()
     targets = {n: int(float(site["states"][f"{MASTER}{n}_soc"])) for n in range(1, 7)}
@@ -378,8 +379,9 @@ def test_disagreeing_zone_within_a_step_of_the_plan_is_only_raised(site):
     site["states"][f"{SLAVE}{n}_soc"] = str(target + 3)
     site["events"].clear()
     report = pipeline.run()
-    # Below the plan is raised however little; above it by under a step stays.
-    assert [e for e in site["events"] if e[0] == "write"] == [("write", f"{MASTER}{n}_soc", target)], report["notification"]
+    assert not report["advisory"]["apply_errors"]
+    assert _writes(site, MASTER) == {f"{MASTER}{n}_soc": target}
+    assert _writes(site, SLAVE) == {f"{SLAVE}{n}_soc": target}
 
 
 def test_the_emptiest_battery_decides_whether_there_is_plenty_of_charge(site):
@@ -409,3 +411,101 @@ def test_separate_batteries_one_plan_and_no_partial_soc_writes(site):
     with pytest.raises(RuntimeError, match="SOC"):
         pipeline.run()
     assert not [e for e in site["events"] if e[0] == "write"]
+
+
+def _shared_zone(site, first, second, flags=False):
+    if flags:
+        _independent_switches(site)
+    else:
+        _independent(site)
+    opts = pipeline.options()
+    ent = pipeline.resolve_entities(opts)
+    site["states"][f"{MASTER}1_soc"] = str(first)
+    site["states"][f"{SLAVE}1_soc"] = str(second)
+    programs, notes = pipeline.inverter_programs(ent)
+    assert not notes
+    return ent, programs, opts
+
+
+def test_one_inverters_journal_cannot_split_identical_zones(site):
+    ent, programs, opts = _shared_zone(site, 20, 20)
+    first = f"{MASTER}1_soc"
+    rules = pipeline.WriteRules(due={1}, period={1: "period"}, written={first: ("period", 20)})
+    items, _ = pipeline.write_targets(ent, programs, {1: 25}, [], 5, opts, rules=rules)
+    assert {i["entity"]: i["expected"] for i in items} == {first: 25, f"{SLAVE}1_soc": 25}
+
+
+def test_shared_sync_respects_stand_in_events_retry_limits_and_separate_banks(site):
+    ent, programs, opts = _shared_zone(site, 30, 35)
+    target = {1: 30}
+    for rules, stand_in in [(pipeline.WriteRules(scheduled=False), False), (pipeline.WriteRules(), True)]:
+        items, _ = pipeline.write_targets(ent, programs, target, [], 5, opts, rules=rules, raise_only=stand_in)
+        assert not items
+    rules = pipeline.WriteRules(failures={f"{SLAVE}1_soc|30.0": pipeline.RETRY_LIMIT})
+    items, _ = pipeline.write_targets(ent, programs, target, [], 5, opts, rules=rules)
+    assert len(items) == 1 and "error" in items[0]
+    ent["banks"] = {"sensor.inverter_battery": 20, "sensor.i2_soc": 30}
+    items, _ = pipeline.write_targets(ent, programs, target, [], 5, opts, rules=pipeline.WriteRules())
+    assert not items
+
+
+def test_shared_charge_switch_aligns_soc_already_enabled_elsewhere(site):
+    ent, programs, opts = _shared_zone(site, 43, 43, flags=True)
+    programs[1][0]["grid_charge"] = "off"
+    items, _ = pipeline.write_targets(ent, programs, {1: 40}, [_flag("on")], 5, opts, rules=pipeline.WriteRules())
+    assert {i["entity"] for i in items} == {f"{MASTER}1_soc", f"{SLAVE}1_soc", "switch.i2_program_1_charging"}
+    site["ignore"][f"{MASTER}1_soc"] = 2
+    confirmed, errors = pipeline.execute_writes(items, 5, retry=True)
+    assert errors and [i["entity"] for i in confirmed] == [f"{SLAVE}1_soc"]
+    assert not _writes(site, "switch.")
+
+
+def test_equal_shared_zones_keep_write_savings(site):
+    ent, programs, opts = _shared_zone(site, 20, 20)
+    rules = pipeline.WriteRules(due={1}, reduce_writes=True, ample_pct=65)
+    held = []
+    items, _ = pipeline.write_targets(ent, programs, {1: 30}, [], 5, opts, rules=rules, held_commands=held)
+    assert not items
+    assert [h["kind"] for h in held] == ["ample", "ample"]
+
+
+def test_shared_zone_with_exhausted_peer_does_not_create_new_split(site):
+    ent, programs, opts = _shared_zone(site, 50, 50)
+    rules = pipeline.WriteRules(due={1}, failures={f"{SLAVE}1_soc|30.0": pipeline.RETRY_LIMIT})
+    items, _ = pipeline.write_targets(ent, programs, {1: 30}, [], 5, opts, rules=rules)
+    assert len(items) == 1 and "error" in items[0]
+
+
+def test_shared_flag_bad_select_cannot_switch_other_inverter_alone(site):
+    ent, programs, opts = _shared_zone(site, 40, 40, flags=True)
+    ent["inverters"][1]["tou_grid_charge"][0] = "select.bad"
+    programs[1][0].update(grid_charge="Disabled", grid_charge_options=["Disabled"])
+    items, _ = pipeline.write_targets(ent, programs, {1: 40}, [_flag("off")], 5, opts)
+    assert len(items) == 1 and "error" in items[0]
+
+
+def test_shared_battery_three_peers_only_correct_nonmatching_values(site):
+    ent, programs, opts = _shared_zone(site, 30, 35, flags=True)
+    third = dict(ent["inverters"][1], name="Third", tou_soc=["number.third"], tou_grid_charge=["switch.third"])
+    ent["inverters"].append(third)
+    programs[2] = [dict(programs[1][0], soc_pct=30, grid_charge="off")]
+    flag = dict(_flag("on"), for_reserve=False)
+    items, _ = pipeline.write_targets(ent, programs, {1: 30}, [flag], 5, opts, rules=pipeline.WriteRules())
+    assert {i["entity"]: i["expected"] for i in items} == {f"{SLAVE}1_soc": 30, "switch.third": "on"}
+
+
+def test_shared_reserve_activation_does_not_split_an_equal_zone_on_event(site):
+    ent, programs, opts = _shared_zone(site, 43, 43, flags=True)
+    programs[1][0]["grid_charge"] = "off"
+    rules = pipeline.WriteRules(scheduled=False, reserve={1: 40})
+    items, _ = pipeline.write_targets(ent, programs, {1: 40}, [_flag("on")], 5, opts, rules=rules)
+    assert {i["entity"] for i in items} == {f"{MASTER}1_soc", f"{SLAVE}1_soc", "switch.i2_program_1_charging"}
+
+
+def test_fallback_cannot_split_shared_soc_when_only_one_flag_needs_enabling(site):
+    ent, programs, opts = _shared_zone(site, 50, 50, flags=True)
+    programs[1][0]["grid_charge"] = "off"
+    items, _ = pipeline.write_targets(
+        ent, programs, {1: 40}, [_flag("on")], 5, opts, rules=pipeline.WriteRules(), raise_only=True
+    )
+    assert not [i for i in items if "service" in i]
