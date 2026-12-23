@@ -995,7 +995,7 @@ function restoreEdits(edits, selector) {
     const el = [...document.querySelectorAll(selector)].find(e=>e.dataset.key === edit.key);
     if (!el) continue;
     if (el.dataset.type === 'loads') el.querySelector('#flexible-load-rows').innerHTML = edit.value.map(flexibleLoadRow).join('');
-    else if (el.dataset.type === 'arrays') continue; // restored with their inverter cards
+    else if (['arrays','history'].includes(el.dataset.type)) continue; // restored with their inverter cards
     else if (el.type === 'checkbox') el.checked = edit.value;
     else el.value = edit.value;
   }
@@ -1196,7 +1196,7 @@ function showFieldErrors(errors) {
     }
     if (note) { note.textContent = message; note.hidden = !message; }
     if (message) {
-      el.closest('details.card')?.setAttribute('open','');
+      el.closest('details')?.setAttribute('open','');
       el.closest('.optgroup')?.setAttribute('open','');
     }
   });
@@ -1219,7 +1219,10 @@ async function validateSettings() {
 }
 async function saveSettings() {
   const invalid = document.querySelector('#pv-editor :invalid');
-  if (invalid) { invalid.focus(); return; }
+  if (invalid) {
+    invalid.closest('details')?.setAttribute('open','');
+    invalid.focus(); invalid.reportValidity(); return;
+  }
   clearTimeout(validateTimer);
   validateSeq++;
   const inputs = [...document.querySelectorAll('.optinput.changed,.entinput.changed')];
@@ -1854,34 +1857,32 @@ function renderArrayEnergy() {
   const date = d => d.slice(8)+'.'+d.slice(5,7);
   const limited = new Set(data.limited || []);
   const estimated = d => d.arrays.some(a=>a.estimated);
-  const comparable = single ? days : days.filter(d=>!d.partial);
+  const {rows,total,count,summary:totals} = PanelState.yieldComparison(arrays,days);
   const partial = days.filter(d=>d.partial).length;
   const notes = [single ? last.date : days[0].date+' — '+last.date];
   if (last.live) notes.push(tr('сегодня без коррекции до конца суток','today is provisional until midnight'));
   if (partial) notes.push(single ? tr('Неполные данные, доли скрыты','Missing data, shares hidden') :
     tr('Пропущено неполных дней — ','Incomplete days excluded — ')+partial);
+  if (!single && count !== days.length) notes.push(tr('Общих полных дней для сравнения — ','Complete shared days compared — ')+count);
+  if (days.some(d=>d.pv_change)) notes.push(tr('◆ изменение состава панелей','◆ PV configuration changed'));
   if (days.some(estimated)) notes.push(tr('≈ оценка по часовой статистике HA','≈ estimated from HA hourly statistics'));
   if (days.some(d=>limited.has(d.date))) notes.push(tr('† инвертор ограничивал выработку','† inverter limited production'));
   status.textContent = notes.join(' · ');
   yieldEl('date').max = data.today;
   if (document.activeElement !== yieldEl('date')) yieldEl('date').value = single ? last.date : '';
   const colors = arrays.map((a,i)=>[EC.actual,EC.forecast,EC.soc,'#bba0ef','#ff8275'][i] || 'hsl('+i*137%360+',65%,65%)');
-  const sum = values => values.length && values.every(Number.isFinite) ? values.reduce((a,b)=>a+b,0) : null;
-  const rows = arrays.map((a,i)=>({
-    name:a.name, kwp:a.kwp, raw:sum(comparable.map(d=>d.arrays[i].raw)), kwh:sum(comparable.map(d=>d.arrays[i].kwh))
-  }));
-  const total = single && partial ? null : sum(rows.map(r=>r.kwh));
-  if (total != null) rows.push({name:tr('Всего','Total'),kwp:sum(rows.map(r=>r.kwp)),raw:sum(rows.map(r=>r.raw)),kwh:total});
+  if (total != null) rows.push({...totals,name:tr('Всего','Total')});
   const header = cells => '<thead><tr>'+cells.map(v=>'<th>'+v+'</th>').join('')+'</tr></thead>';
   yieldEl('totals').innerHTML = '<table>'+header([tr('Массив','Array'),kwp,'MPPT · '+kwh,tr('Итог','Yield')+' · '+kwh,tr('Доля','Share'),t('array_spec')])+
     '<tbody>'+rows.map((r,i)=>{
       const a = single && last.arrays[i];
-      const warning = !arrays[i] ? '' : !arrays[i].mppt ? tr('Нет датчика','No sensor') :
+      const warning = !arrays[i] ? '' : r.inactive ? (arrays[i].retired ? tr('Снят с эксплуатации','Retired') :
+        tr('Ещё не подключён','Not connected yet')) : !arrays[i].mppt ? tr('Нет датчика','No sensor') :
         a?.partial ? (a.raw == null ? tr('Нет данных','No data') : tr('Пропуск ','Missing ')+(a.missing_s<60?'&lt;1':Math.round(a.missing_s/60))+tr(' мин',' min')) : '';
       return '<tr><td>'+(colors[i]?'<span style="color:'+colors[i]+'">●</span> ':'')+esc(r.name)+
-        (warning?'<div style="color:var(--warn)">'+warning+'</div>':'')+'</td><td>'+r.kwp+'</td><td>'+fmt(r.raw)+
-        '</td><td><strong>'+fmt(r.kwh)+'</strong></td><td>'+(total>0?fmt(100*r.kwh/total)+'%':'—')+
-        '</td><td>'+fmt(r.kwh==null?null:r.kwh/r.kwp)+'</td></tr>';
+        (warning?'<div style="color:var(--warn)">'+warning+'</div>':'')+'</td><td>'+(r.kwp??'—')+'</td><td>'+fmt(r.raw)+
+        '</td><td><strong>'+fmt(r.kwh)+'</strong></td><td>'+(total>0 && r.kwh!=null?fmt(100*r.kwh/total)+'%':'—')+
+        '</td><td>'+fmt(r.specific)+'</td></tr>';
     }).join('')+'</tbody></table>';
   const checks = days.slice().reverse().flatMap(d=>d.meters.map(m=>({...m,date:d.date})));
   const labels = {
@@ -1910,7 +1911,7 @@ function renderArrayEnergy() {
   }
   yieldEl('absolute').setAttribute('aria-pressed',String(!yieldSpecific));
   yieldEl('specific').setAttribute('aria-pressed',String(yieldSpecific));
-  const axis = single ? last.labels : days.map(d=>date(d.date)+(d.partial?' *':estimated(d)?' ≈':'')+(limited.has(d.date)?' †':''));
+  const axis = single ? last.labels : days.map(d=>(d.pv_change?'◆ ':'')+date(d.date)+(d.partial?' *':estimated(d)?' ≈':'')+(limited.has(d.date)?' †':''));
   const chart = chartOf('array-chart');
   chart.resize();
   chart.setOption({
@@ -1922,7 +1923,9 @@ function renderArrayEnergy() {
     series:arrays.map((a,i)=>({
       name:a.name, type:single?'line':'bar',showSymbol:false,
       data:(single?last.arrays[i].hours:days.map(d=>d.partial?null:d.arrays[i].kwh))
-        .map(v=>v==null?null:yieldSpecific?v/a.kwp:v)
+        .map((v,j)=>v==null?null:yieldSpecific?v/((single?last:days[j]).arrays[i].kwp??a.kwp):v),
+      markLine:i || single ? undefined : {symbol:'none',silent:true,label:{show:false},
+        lineStyle:{type:'dashed',color:EC.forecast},data:days.flatMap((d,j)=>d.pv_change?[{xAxis:j}]:[])}
     }))
   },true);
 }

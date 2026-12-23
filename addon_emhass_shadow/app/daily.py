@@ -20,6 +20,7 @@ import learning
 import numpy as np
 import pandas as pd
 import pipeline
+import pv_periods
 import weather_models
 
 from emhass.pv_quantiles import try_load
@@ -90,9 +91,13 @@ def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[
     if audit.empty:
         return []
 
-    bundle = try_load(weather_models.scoped(MODELS, weather_models.selected(opts)) / pipeline.PV_MODEL)
+    folder = weather_models.scoped(MODELS, weather_models.selected(opts)) / pipeline.PV_MODEL
+    bundle = try_load(folder) if pv_periods.compatible(folder, opts) else None
+    boundaries = pv_periods.boundaries(opts)
     limited = charts.throttled_hours(audit)
     curtailed = audit[limited]
+    if boundaries:
+        curtailed = curtailed.loc[pv_periods.local_dates(curtailed.index + pd.Timedelta(minutes=30), opts) > boundaries[-1]]
     potential = None
     if bundle is not None and not curtailed.empty:
         potential = _potential_pv(bundle, curtailed.index)
@@ -141,14 +146,18 @@ def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[
         if potential is not None and len(cur_hours):
             # Loss is the part of the potential ABOVE what was actually
             # produced; summing the raw potential would count production too.
-            values = potential.loc[cur_hours]
+            values = potential.reindex(cur_hours)
             measured = pd.to_numeric(chunk.loc[cur_hours, "pv_measured_kw"], errors="coerce")
             diff = (values - measured).clip(lower=0)
             if diff.notna().all():
                 lost = float(diff.sum())
+        stamp = day.date().isoformat()
         rows.append(
             {
-                "date": day.date().isoformat(),
+                "date": stamp,
+                "pv_period": max((d for d in boundaries if d <= stamp), default=""),
+                "pv_change": stamp in boundaries,
+                "pv_kwp": pv_periods.capacity(opts, stamp) if boundaries else None,
                 "today": bool(day == today),  # still running: its sums are partial
                 "partial": bool(partial),
                 "autonomous_kwh": float(autonomous.sum()),

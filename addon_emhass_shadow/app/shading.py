@@ -4,6 +4,7 @@ import learning
 import numpy as np
 import pandas as pd
 import pvlib
+from pv_periods import arrays
 
 from emhass.pv_quantiles import PvGeometry, clear_sky_power_kw
 
@@ -11,13 +12,6 @@ MIN_DAYS = 5
 DEFICIT = 0.20
 REPEAT = 0.70
 SILENT_DAYS = 7
-
-
-def arrays(opts):
-    main = {"name": opts.get("panel_name") or "PV", "mppt": opts.get("panel_mppt")}
-    for key in ("kwp", "tilt_deg", "azimuth_deg"):
-        main[key] = opts.get("panel_" + key)
-    return [main, *(opts.get("extra_pv_arrays") or [])]
 
 
 def cells(samples):
@@ -67,6 +61,10 @@ def operating_power(opts, power):
     """Mask unused inputs and long zero-output periods, separately per array."""
     dates = (power.index + pd.Timedelta(minutes=30)).tz_convert(opts["time_zone"]).date
     sizes = {a["mppt"]: float(a["kwp"]) for a in arrays(opts) if a.get("mppt")}
+    power = power.copy()
+    for a in arrays(opts):
+        if a.get("start") and a.get("mppt") in power:
+            power.loc[dates < pd.Timestamp(a["start"]).date(), a["mppt"]] = np.nan
     fraction = power.div(pd.Series(sizes))
     peaks = fraction.groupby(dates).max()
     clean = power.copy()

@@ -12,6 +12,7 @@ import charts
 import data_store
 import pandas as pd
 import pipeline
+import pv_periods
 import settings_lists
 import shading
 
@@ -216,14 +217,68 @@ def limited_dates(days, zone):
         return []
 
 
+def _dated_row(day, arrays, meters, opts):
+    """Apply amended dates to a copy. Keep the detailed Recorder cache intact."""
+    date = day["date"]
+    versions = pv_periods.versions(opts)
+    active = {pv_periods.identity(a): a for a in versions if pv_periods.active(a, date)}
+    parts = []
+    readings = iter(day["arrays"])
+    complete_layout = len(day["arrays"]) == len(arrays)
+    for array in arrays:
+        a = active.get(pv_periods.identity(array))
+        if not a:
+            if complete_layout:
+                next(readings)  # legacy cache includes inputs which were idle
+            parts.append({
+                "raw": None, "kwh": None, "hours": [None] * len(day["labels"]),
+                "inactive": True, "partial": False, "estimated": False, "kwp": None,
+            })
+            continue
+        saved = next(readings)
+        # A matched cache stores adjusted hourly values. Undo that adjustment
+        # before reconciling the subset installed on the selected day.
+        ratio = saved["raw"] / saved["kwh"] if saved["kwh"] else 1
+        parts.append(dict(saved, kwp=a["kwp"], kwh=saved["raw"],
+                          hours=[v * ratio if v is not None else None for v in saved["hours"]]))
+    checks = []
+    for check in day["meters"]:
+        name = check["name"]
+        wired = [p for a, p in zip(arrays, parts) if a["inverter"] == name and not p.get("inactive")]
+        if wired:
+            checks.append(dict(name=name, **_reconcile(wired, check["meter"], bool(meters[name]), day["live"])))
+    return dict(day, arrays=parts, meters=checks, partial=any(p["partial"] for p in parts),
+                pv_change=date in pv_periods.boundaries(opts))
+
+
 def report(opts, selected="", days=1, now=None):
     """Read one day or a trailing window. Never download a month of raw data at once."""
     global _live
     arrays = shading.arrays(opts)
-    if not any(a.get("mppt") for a in arrays):
+    if not any(a.get("mppt") for a in pv_periods.versions(opts)):
         return {"status": "setup"}
     if not opts.get("time_zone"):
         return {"status": "timezone"}
+    zone = ZoneInfo(opts["time_zone"])
+    now = (now or datetime.now(UTC)).astimezone(UTC)
+    today = now.astimezone(zone).date()
+    last = (
+        today - timedelta(days=1)
+        if selected == "yesterday"
+        else date.fromisoformat(selected)
+        if selected
+        else today
+    )
+    if not 1 <= days <= 30 or last > today or last.year < 1970:
+        raise ValueError("Invalid calendar range")
+    first = (last - timedelta(days=days-1)).isoformat()
+    for old in opts.get("pv_history") or []:
+        if old["until"] <= first or (old.get("start") or "") > last.isoformat():
+            continue
+        if not any(pv_periods.identity(a) == pv_periods.identity(old) for a in arrays):
+            arrays.append(dict(old, retired=True))
+    if not any(a.get("mppt") for a in arrays):
+        return {"status": "setup"}
     master = opts.get("inverter_name") or settings_lists.MASTER_INVERTER_NAME
     arrays[0]["inverter"] = opts.get("panel_inverter")
     arrays = [dict(a, inverter=a.get("inverter") or master) for a in arrays]
@@ -242,36 +297,32 @@ def report(opts, selected="", days=1, now=None):
         or any(a["inverter"] not in meters for a in arrays)
     ):
         return {"status": "wiring"}
-    zone = ZoneInfo(opts["time_zone"])
-    now = (now or datetime.now(UTC)).astimezone(UTC)
-    today = now.astimezone(zone).date()
-    last = (
-        today - timedelta(days=1)
-        if selected == "yesterday"
-        else date.fromisoformat(selected)
-        if selected
-        else today
-    )
-    if not 1 <= days <= 30 or last > today or last.year < 1970:
-        raise ValueError("Invalid calendar range")
-    identity = [
-        str(zone),
-        opts.get("latitude"),
-        opts.get("longitude"),
-        meters,
-        [(a.get("mppt"), a["inverter"]) for a in arrays],
-    ]
-    scope = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:20]
-    root = pipeline.DATA / "array_energy" / scope
+
+    def cache_root(layout):
+        identity = [
+            str(zone), opts.get("latitude"), opts.get("longitude"), meters,
+            [(a.get("mppt"), a["inverter"]) for a in layout],
+        ]
+        scope = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:20]
+        return pipeline.DATA / "array_energy" / scope
+
+    root = cache_root(arrays)
+    dated = bool(pv_periods.latest(opts))
     result = []
-    stats = None
+    statistics = {}
     with _LOCK:
         for offset in range(days):
             day = last - timedelta(days=offset)
             start = datetime.combine(day, time.min, zone).astimezone(UTC)
             stop = datetime.combine(day + timedelta(days=1), time.min, zone).astimezone(UTC)
             live = day == today
-            path = root / (day.isoformat() + ".json")
+            layout = arrays
+            if dated:
+                active = {pv_periods.identity(a) for a in pv_periods.versions(opts)
+                          if pv_periods.active(a, day.isoformat())}
+                layout = [a for a in arrays if pv_periods.identity(a) in active]
+            directory = cache_root(layout) if len(layout) != len(arrays) else root
+            path = directory / (day.isoformat() + ".json")
             if (
                 live
                 and _live.get("path") == path
@@ -282,18 +333,21 @@ def report(opts, selected="", days=1, now=None):
             if not live and data_store.exists(path):
                 result.append(data_store.read_json(path))
                 continue
+            if not live and directory != root and data_store.exists(root / path.name):
+                # Legacy caches also stored idle inputs before commissioning.
+                result.append(data_store.read_json(root / path.name))
+                continue
             end = min(stop, now)
-            history = pipeline.fetch_history(start - MAX_HOLD, end, ids)
-            if (
-                not live
-                and stats is None
-                and any(a.get("mppt") and not history.get(a["mppt"]) for a in arrays)
-            ):
+            sensors = [a["mppt"] for a in layout if a.get("mppt")]
+            inputs = sensors + [m for m in meters.values() if m]
+            history = pipeline.fetch_history(start - MAX_HOLD, end, inputs) if inputs else {}
+            if not live and directory not in statistics and any(not history.get(key) for key in sensors):
                 try:
-                    stats = _load_statistics(arrays, start - timedelta(days=days), stop)
+                    statistics[directory] = _load_statistics(layout, start - timedelta(days=days), stop)
                 except Exception:
-                    stats = {}
-            row = _day(opts, arrays, meters, start, end, live, history, stats or {})
+                    statistics[directory] = {}
+            stats = statistics.get(directory)
+            row = _day(opts, layout, meters, start, end, live, history, stats or {})
             if live:
                 _live = {"at": now, "path": path, "row": row}
             elif any(a["raw"] is not None for a in row["arrays"]):
@@ -302,4 +356,6 @@ def report(opts, selected="", days=1, now=None):
                 if not row["partial"] or (now - stop >= HOUR and stats is None):
                     data_store.write_json(path, row)
             result.append(row)
+    if dated:
+        result = [_dated_row(row, arrays, meters, opts) for row in result]
     return {"status": "ok", "today": today.isoformat(), "arrays": arrays, "days": result[::-1]}

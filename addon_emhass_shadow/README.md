@@ -937,6 +937,25 @@ and, when available, `mppt_hourly_w.json` with the raw hourly means in watts.
 Run `python tools/shade_lab.py ARCHIVE.zip` from the add-on directory to
 replay the map offline. Older archives require a separate statistics file.
 
+**Array installation dates.** Enter the local commissioning date in
+**In operation since** (`panel_start` for the main array, `start` for the
+others). Leave it blank for automatic detection when all arrays have
+distinct MPPT sensors. Detection requires at least two arrays and evidence
+of zero output while another array was producing. Check the suggested date
+on the dashboard, especially after repairs. A manual date takes priority.
+
+Before editing capacity or orientation, choose **Replace or retire** to copy
+the old settings to **PV history** (`pv_history`). Enter the first date of
+the new configuration in `until`. Update the current array or remove the
+retired extra array. The same MPPT inherits the change date if its start
+date is blank. Use **Add previous period** to enter earlier changes.
+
+The station model skips change days and needs 24 usable daylight hours
+under the current setup. Until then, the planner uses its physical forecast.
+Older periods can contribute to training when their own panel geometry
+improves forecasts on recent measurements. Historical measurements and
+issued forecasts remain available. Forecast accuracy is grouped by period.
+
 **History → Array yield.** Choose today, yesterday or a date for hourly kWh,
 or compare the last 7 or 30 days (including today) by day. Use kWh/kWp to
 compare arrays of different sizes. One MPPT reading shared by several strings
@@ -948,7 +967,8 @@ The MPPT column integrates the last recorded power over actual elapsed time,
 split at local day boundaries and elapsed hours. Restricted output still counts.
 A missing daylight interval or a positive reading held for more than ten
 minutes makes the day partial. Single days show the recorded portion.
-Multi-day comparisons exclude partial days across all arrays. The add-on
+Multi-day comparisons use complete shared days and exclude change days
+marked ◆. Specific yield uses the capacity installed on each day. The add-on
 archives yesterday automatically and reads older days on demand. When only
 hourly HA statistics remain, ≈ marks estimates without meter correction.
 

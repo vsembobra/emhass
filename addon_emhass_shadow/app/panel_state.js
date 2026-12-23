@@ -329,18 +329,56 @@
       },
     };
   }
-  // The accuracy table: how the fixed forecast of each finished day did, and
-  // the mean of the last seven scored days.
+  // Integrate specific yields with each day's installed capacity.
+  function yieldComparison(arrays, days) {
+    const single = days.length === 1;
+    const sum = values => values.length && values.every(Number.isFinite) ? values.reduce((a,b)=>a+b,0) : null;
+    const active = arrays.map((a,i)=>days.some(d=>!d.arrays[i].inactive));
+    const shared = single ? days : days.filter(d=>!d.partial && !d.pv_change &&
+      active.every((included,i)=>!included || !d.arrays[i].inactive));
+    const rows = arrays.map((a,i)=>{
+      const ratings = shared.map(d=>d.arrays[i].kwp ?? a.kwp);
+      const values = shared.map(d=>d.arrays[i]);
+      return {name:a.name, inactive:!active[i], kwp:active[i] && new Set(ratings).size===1 ? ratings[0] : null,
+        raw:sum(values.map(v=>v.raw)), kwh:sum(values.map(v=>v.kwh)),
+        specific:sum(values.map((v,j)=>v.kwh!=null && ratings[j]>0 ? v.kwh/ratings[j] : null))};
+    });
+    const used = rows.filter(r=>!r.inactive);
+    const total = single && days[0].partial ? null : sum(used.map(r=>r.kwh));
+    const specific = sum(shared.map(d=>{
+      const capacity = sum(d.arrays.map((v,i)=>v.inactive?0:v.kwp??arrays[i].kwp));
+      const energy = sum(d.arrays.map(v=>v.inactive?0:v.kwh));
+      return capacity>0 && energy!=null ? energy/capacity : null;
+    }));
+    return {rows,total,count:shared.length,summary:{kwp:sum(used.map(r=>r.kwp)),raw:sum(used.map(r=>r.raw)),kwh:total,specific}};
+  }
+
   function accuracy(days) {
     const rows = (Array.isArray(days) ? days : []).filter(d => d.pv_score || d.load_score);
     const recent = rows.slice(-7);
+    const latest = Array.isArray(days) && days.at(-1)?.pv_period || '';
+    const current = recent.filter(d=>!d.pv_change && (d.pv_period || '') === latest);
+    const sample = key => key === 'pv_score' ? current : recent;
     const mean = (key, field) => {
-      const values = recent.map(d => number(d[key]?.[field])).filter(v => v != null);
+      const values = sample(key).map(d=>number(d[key]?.[field])).filter(v=>v!=null);
       return values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length * 10) / 10 : null;
     };
-    const of = key => recent.some(d => d[key])
+    const of = key => sample(key).some(d=>d[key])
       ? {errorKwh: mean(key, 'total_error_kwh'), coveragePct: mean(key, 'coverage_pct')} : null;
-    return {rows, average: {days: recent.length, pv: of('pv_score'), load: of('load_score')}};
+    const result = {rows, average: {days: recent.length, pv: of('pv_score'), load: of('load_score')}};
+    if (latest) {
+      const groups = new Map();
+      for (const d of rows) {
+        const error = number(d.pv_score?.total_error_kwh);
+        if (d.pv_change || error == null) continue;
+        const key = d.pv_period || '';
+        if (!groups.has(key)) groups.set(key, {first:d.date, kwp:d.pv_kwp, count:0, sum:0});
+        const group = groups.get(key);
+        group.last = d.date; group.count++; group.sum += error;
+      }
+      result.periods = [...groups.values()].map(g=>({...g, errorKwh:g.sum/g.count}));
+    }
+    return result;
   }
   // The bars of the day chart are the day's own forecast; the latest run's is
   // drawn apart (updated_kw), today only and for the hours not over yet.
@@ -464,7 +502,7 @@
     }).sort((a,b)=>rank(a)-rank(b));
   }
 
-  const api = {entityIndex, entityMatches, requiredSensors, stationCheck, shadePeriod, shadeHours, bankSummary, powerPort, journalSummary, summary, plan, chartForecast, remainingSolar, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, accuracy, solarMiss};
+  const api = {yieldComparison, entityIndex, entityMatches, requiredSensors, stationCheck, shadePeriod, shadeHours, bankSummary, powerPort, journalSummary, summary, plan, chartForecast, remainingSolar, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, accuracy, solarMiss};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

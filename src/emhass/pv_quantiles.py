@@ -264,7 +264,11 @@ class PvQuantileBundle:
         for column in ("pv_measured_kw", "poa_forecast_kw", "cloud_cover_pct", "temp_air_c"):
             if column not in frame.columns:
                 raise ValueError(f"frame must contain {column}")
-        clearsky = clear_sky_power_kw(self.geometry, frame.index)
+        # Training may span several installations. Inference always uses the live geometry.
+        if not self.boosters and "historical_clearsky_kw" in frame:
+            clearsky = frame["historical_clearsky_kw"]
+        else:
+            clearsky = clear_sky_power_kw(self.geometry, frame.index)
         features = pd.DataFrame(index=frame.index)
         features["clearsky_kw"] = clearsky
         features["poa_forecast_kw"] = pd.to_numeric(frame["poa_forecast_kw"], errors="coerce")

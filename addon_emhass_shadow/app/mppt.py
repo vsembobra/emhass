@@ -8,6 +8,7 @@ import data_store
 import learning
 import numpy as np
 import pandas as pd
+import pv_periods
 import shading
 
 from emhass.pv_quantiles import PvQuantileBundle
@@ -21,7 +22,7 @@ def scope(opts, inverter_set):
     if len(ids) < 2 or not all(ids) or len(set(ids)) != len(ids):
         return None
     identity = [
-        "operating-days-v1",
+        "installation-dates-v2",
         opts["time_zone"],
         opts["latitude"],
         opts["longitude"],
@@ -32,12 +33,14 @@ def scope(opts, inverter_set):
             for a in arrays
         ],
     ]
+    if any(a.get("start") for a in arrays):
+        identity.append([(a["mppt"], a.get("start")) for a in arrays])
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:20]
 
 
-def train(folder, site, audit, weather):
+def training_history(root, site, audit):
+    """Read once so the station and individual models see the same start dates."""
     import pipeline
-    import retrain
 
     arrays = shading.arrays(site)
     ids = [a["mppt"] for a in arrays]
@@ -51,6 +54,28 @@ def train(folder, site, audit, weather):
     power = shading.hourly_power(stats, ids, audit.index, pipeline._stat_hour)
     total = audit.pv_measured_kw
     valid = power.ge(0).all(axis=1) & ((power.sum(axis=1) - total).abs() <= 0.1 + 0.1 * total)
+    pv_periods.remember(root, site, power.where(valid))
+    return power
+
+
+def train(folder, site, audit, weather, power=None):
+    import pipeline
+    import retrain
+
+    if power is None:
+        power = training_history(retrain.DATA, site, audit)
+    audit = audit.loc[power.index]
+    arrays = shading.arrays(site)
+    dates = pv_periods.local_dates(power.index + pd.Timedelta(minutes=30), site)
+    # A missing sensor is zero only for the station sum before installation.
+    # Never fill an outage in an operating array with that assumption.
+    checked = power.copy()
+    for a in arrays:
+        if a.get("start"):
+            before = dates < a["start"]
+            checked.loc[before, a["mppt"]] = checked.loc[before, a["mppt"]].fillna(0)
+    total = audit.pv_measured_kw
+    valid = checked.ge(0).all(axis=1) & ((checked.sum(axis=1) - total).abs() <= 0.1 + 0.1 * total)
     exact = (
         valid
         & learning.pv_target_mask(audit)
@@ -65,9 +90,12 @@ def train(folder, site, audit, weather):
     for i, array in enumerate(arrays):
         # Battery/grid filters and curtailment evidence remain station-wide.
         part = audit.assign(pv_measured_kw=power[array["mppt"]])
+        if array.get("start"):
+            part.loc[dates == array["start"], "pv_measured_kw"] = np.nan
         params = dict(
             site,
             extra_pv_arrays=[],
+            panel_start="", pv_history=[], _pv_starts={},
             panel_kwp=array["kwp"],
             panel_tilt_deg=array["tilt_deg"],
             panel_azimuth_deg=array["azimuth_deg"],
@@ -75,13 +103,13 @@ def train(folder, site, audit, weather):
         retrain._fit_pv(folder / str(i), part, params, weather)
 
 
-def schedule(root, key, site, audit, weather):
+def schedule(root, key, site, audit, weather, power=None):
     """Fit outside the planning thread. Mark the set ready only after every fit."""
 
     def work():
         try:
             data_store.write_json(root / "mppt.json", {"status": "training", "key": key})
-            train(root / ("mppt_" + key), site, audit, weather)
+            train(root / ("mppt_" + key), site, audit, weather, power)
             data_store.write_json(root / "mppt.json", {"status": "ready", "key": key})
         except Exception as exc:
             print(f"MPPT fit skipped: {exc}", flush=True)

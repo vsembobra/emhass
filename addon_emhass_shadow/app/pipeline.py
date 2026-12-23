@@ -47,6 +47,7 @@ import options_meta
 import pandas as pd
 import policy
 import pv_lab
+import pv_periods
 import settings_lists
 import snow
 import solcast
@@ -3762,7 +3763,7 @@ def _validate_wiring(opts: dict, changes: dict, lang: str) -> None:
             raise OptionErrors({error.key: str(error)}) from error
         keys = [k for k in changes if _INVERTER_EDIT.match(k)]
         related = ("battery_layout", "entity_battery_soc", "capacity_kwh", "extra_inverters",
-                   "extra_pv_arrays", "panel_name", "panel_mppt", "panel_inverter", "inverter_topology",
+                   "extra_pv_arrays", "panel_name", "panel_mppt", "panel_start", "pv_history", "panel_inverter", "inverter_topology",
                    "entity_pv_counter", "entity_export_counter", "entity_pv_power")
         keys.extend(k for k in related if k in changes)
         if not keys:
@@ -3774,7 +3775,7 @@ def validate_options(changes: dict, lang: str = "ru") -> dict[str, str]:
     """Errors the panel shows next to each field while typing; nothing is saved."""
     filtered, cleared, _, errors = _check_changes(changes, lang)
     wiring = {"entity_pv_counter", "entity_export_counter", "entity_pv_power",
-              "extra_pv_arrays", "panel_name", "panel_mppt", "panel_inverter", "extra_inverters", "inverter_topology", "battery_layout", "entity_battery_soc"}
+              "extra_pv_arrays", "panel_name", "panel_mppt", "panel_start", "pv_history", "panel_inverter", "extra_inverters", "inverter_topology", "battery_layout", "entity_battery_soc"}
     if not errors and (filtered.keys() | set(cleared)) & wiring:
         opts = {**options(), **filtered}
         for key in cleared:
@@ -4351,6 +4352,8 @@ def pv_scope(site, opts, inverter_set, method):
     geometry = sorted((a["kwp"], a["tilt_deg"], a["azimuth_deg"]) for a in pv_arrays_report(opts))
     config = [site["latitude"], site["longitude"], weather_models.selected(site), geometry,
               inverter_set, opts.get("entity_pv_power"), opts.get("solcast_rooftop_id"), method]
+    if signature := pv_periods.signature(opts):
+        config.append(signature)
     return hashlib.sha256(json.dumps(config).encode()).hexdigest()[:20]
 
 
@@ -4362,7 +4365,7 @@ def _ecmwf_curve(directory, inputs, opts, inverter_set):
     if bundle_inverter_set(directory) != inverter_set:
         return None
     bundle = PvQuantileBundle.load(directory)
-    if geometry_changed(bundle.geometry, opts):
+    if geometry_changed(bundle.geometry, opts) or not pv_periods.compatible(directory, opts):
         return None
     power = bundle.predict(inputs).pv_p50_kw.where(inputs.poa_forecast_kw.notna())
     return [round(float(v), 4) if np.isfinite(v) and v >= 0 else None for v in power]
@@ -4469,7 +4472,7 @@ def _forecast(
         # Use the same tolerances as retraining, even on manual replans.
         from retrain import geometry_changed
 
-        if geometry_changed(pv_bundle.geometry, opts):
+        if geometry_changed(pv_bundle.geometry, opts) or not pv_periods.compatible(models_dir / PV_MODEL, opts):
             pv_bundle = None
             models_learning = True
             pv_fallback_reason = "модель обучена на другой конфигурации панелей"

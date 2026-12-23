@@ -2,6 +2,10 @@
 
 import math
 import re
+from datetime import date, datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import pv_periods
 
 _WINDOW = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d-(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$")
 
@@ -163,6 +167,36 @@ def mppt_sensor(value, lang):
     return value.strip()
 
 
+def pv_date(value, lang):
+    if value == "":
+        return ""
+    try:
+        if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
+            raise ValueError
+    except ValueError:
+        raise ValueError("Expected YYYY-MM-DD" if lang == "en" else "Укажите дату ГГГГ-ММ-ДД") from None
+    return value
+
+
+def pv_history(value, lang):
+    if not isinstance(value, list):
+        raise ValueError("Expected a list" if lang == "en" else "Ожидается список")
+    result = []
+    for row in value:
+        if not isinstance(row, dict):
+            raise ValueError("Invalid array" if lang == "en" else "Некорректный массив")
+        previous = dict(row)
+        until = pv_date(previous.pop("until", ""), lang)
+        a = extra_pv_arrays([previous], lang)[0]
+        start = a.get("start", "")
+        if until <= start or any(pv_periods.identity(a) == pv_periods.identity(b)
+                                and start < b["until"] and b.get("start", "") < until for b in result):
+            raise ValueError("Invalid or overlapping PV periods" if lang == "en"
+                             else "Проверьте даты и пересечения периодов одного массива")
+        result.append(dict(a, until=until))
+    return result
+
+
 def extra_pv_arrays(value, lang: str = "ru") -> list[dict]:
     label = "Extra PV arrays" if lang == "en" else "Дополнительные поля панелей"
     if not isinstance(value, list):
@@ -172,11 +206,14 @@ def extra_pv_arrays(value, lang: str = "ru") -> list[dict]:
         error = f"{label}, {index}: "
         if (
             not isinstance(row, dict)
-            or set(row) - {"inverter", "mppt"} != {"name", "kwp", "tilt_deg", "azimuth_deg"}
+            or set(row) - {"inverter", "mppt", "start"} != {"name", "kwp", "tilt_deg", "azimuth_deg"}
             or not isinstance(row.get("inverter", ""), str)
         ):
             raise ValueError(error + ("invalid fields" if lang == "en" else "некорректные поля"))
         item = {"name": _name(row, error, lang)}
+        start = pv_date(row.get("start", ""), lang)
+        if start:
+            item["start"] = start
         sensor = mppt_sensor(row.get("mppt", ""), lang)
         if sensor:
             item["mppt"] = sensor
@@ -259,6 +296,18 @@ def check_topology(opts: dict, lang: str = "ru") -> None:
     banks = battery_banks(opts, lang)
     topology = opts.get("inverter_topology", "single")
     extras = opts.get("extra_inverters") or []
+    if pv_periods.latest(opts):
+        try:
+            today = datetime.now(ZoneInfo(opts.get("time_zone") or "UTC")).date().isoformat()
+        except ZoneInfoNotFoundError:
+            today = date.today().isoformat()
+        for a in pv_periods.versions(opts):
+            if (a.get("until") or a.get("start") or "") > today:
+                raise WiringError("pv_history", "Дата в будущем" if ru else "Future date")
+        for a in pv_periods.arrays(opts):
+            for b in opts.get("pv_history") or []:
+                if pv_periods.identity(a) == pv_periods.identity(b) and a["start"] < b["until"]:
+                    raise WiringError("pv_history", "Периоды массива пересекаются" if ru else "Overlapping PV periods")
     arrays = opts.get("extra_pv_arrays") or []
     sensors = [opts.get("panel_mppt"), *(a.get("mppt") for a in arrays)]
     sensors = [s for s in sensors if s]

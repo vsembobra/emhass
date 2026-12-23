@@ -617,3 +617,27 @@ test('remaining solar uses the latest P50 until local midnight even without load
   day.hours.forEach(h=>{h.past=true; h.current=false;});
   assert.equal(remainingSolar(day),0);
 });
+
+test('PV accuracy is separated by installation period while load keeps its history', () => {
+  const rows = [10,2].map((x,i)=>({pv_period:i?'2026-11-06':'', pv_score:{total_error_kwh:x}, load_score:{total_error_kwh:x}}));
+  const stats = accuracy(rows);
+  assert.equal(stats.average.pv.errorKwh,2);
+  assert.equal(stats.average.load.errorKwh,6);
+  assert.equal(stats.periods[0].errorKwh,10);
+});
+
+test('array comparisons use shared days and the rating of each day', () => {
+  const {yieldComparison} = require('../addon_emhass_shadow/app/panel_state.js');
+  const arrays = [{name:'A',kwp:4},{name:'B',kwp:2}];
+  const day = (kwp, b) => ({arrays:[{kwp,kwh:8,raw:8},b ? {kwp:2,kwh:4,raw:4}:{inactive:true,kwh:null,raw:null}]});
+  const before = day(2,false);
+  const past = yieldComparison(arrays,[before]);
+  assert.equal(past.total,8);
+  assert.equal(past.rows[0].specific,4);
+  assert.equal(past.rows[1].inactive,true);
+  const stats = yieldComparison(arrays,[before,day(2,true),day(4,true)]);
+  assert.equal(stats.rows[0].specific,6);
+  assert.equal(stats.rows[0].kwh,16);
+  assert.equal(stats.total,24);
+  assert.equal(stats.count,2);
+});

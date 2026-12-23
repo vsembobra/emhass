@@ -24,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import options_meta
+import pv_periods
 
 DISCOVERY_FILE = "discovery.json"
 VERSION = 1
@@ -519,7 +520,7 @@ def save_ha_location(data_dir: Path, core: dict | None) -> dict:
 def load_options(data_dir: Path) -> dict:
     """Effective options from explicit settings and Home Assistant's location."""
     stored = json.loads((data_dir / "options.json").read_text())
-    return effective(stored, None, ha_location(data_dir))
+    return pv_periods.load(data_dir, effective(stored, None, ha_location(data_dir)))
 
 
 def missing_required(opts: dict) -> list[str]:

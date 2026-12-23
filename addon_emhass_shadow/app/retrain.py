@@ -38,6 +38,7 @@ import numpy as np
 import pandas as pd
 import pipeline
 import pv_lab
+import pv_periods
 import weather_models
 
 from emhass.load_quantiles import (
@@ -47,7 +48,13 @@ from emhass.load_quantiles import (
     LoadQuantileBundle,
     pinball_loss,
 )
-from emhass.pv_quantiles import TARGET_METHOD, PvArrays, PvGeometry, PvQuantileBundle
+from emhass.pv_quantiles import (
+    TARGET_METHOD,
+    PvArrays,
+    PvGeometry,
+    PvQuantileBundle,
+    clear_sky_power_kw,
+)
 
 DATA = Path(os.environ.get("EMHASS_SHADOW_DATA", "/data"))
 SHARE = Path(os.environ.get("EMHASS_SHADOW_SHARE", "/share/emhass_shadow"))
@@ -596,6 +603,26 @@ def _pv_frames(geometry, weather, audit, site):
     # Indexed at mid-hour, inputs aligned to the measured hour (see
     # pipeline.pv_weather_frame).
     frame = pipeline.pv_weather_frame(geometry, weather, audit.index, "_previous_day1")
+    boundaries = pv_periods.boundaries(site)
+    if boundaries:
+        dates = pv_periods.local_dates(frame.index, site)
+        frame["historical_clearsky_kw"] = clear_sky_power_kw(geometry, frame.index)
+        # Never infer which hours belonged to a partially commissioned day.
+        frame.loc[dates.isin(boundaries), "poa_forecast_kw"] = np.nan
+        for start, end in zip(["", *boundaries], boundaries):
+            mask = (dates > start) & (dates < end)
+            if not mask.any():
+                continue
+            installed = [a for a in pv_periods.versions(site) if pv_periods.active(a, dates[mask][0])]
+            if not installed:
+                frame.loc[mask, "poa_forecast_kw"] = np.nan
+                continue
+            old = configured_geometry(dict(site, panel_kwp=installed[0]["kwp"],
+                panel_tilt_deg=installed[0]["tilt_deg"], panel_azimuth_deg=installed[0]["azimuth_deg"],
+                extra_pv_arrays=installed[1:]))
+            past = pipeline.pv_weather_frame(old, weather, audit.index[mask], "_previous_day1")
+            frame.loc[mask, "poa_forecast_kw"] = past.poa_forecast_kw
+            frame.loc[mask, "historical_clearsky_kw"] = clear_sky_power_kw(old, past.index)
     measured = pd.to_numeric(audit["pv_measured_kw"], errors="coerce")
     # Re-check censoring on every stored row: hours recorded before the
     # taper/saturation rules existed still say "keep" in pv_filter, and
@@ -622,24 +649,63 @@ def _pv_frames(geometry, weather, audit, site):
     return frame, fit_frame, lower_bound
 
 
+def _select_history(frame, fit, lower, geometry, site, start, cls, result):
+    """Prefer the current installation. Admit older periods only on forward evidence."""
+    boundary = pv_periods.latest(site)
+    if not boundary:
+        return frame, fit, lower
+    current = pv_periods.local_dates(frame.index, site) > boundary
+    frame = frame.loc[current]
+    usable = frame.pv_measured_kw.notna() & frame.historical_clearsky_kw.ge(0.1)
+    result.update(current_since=boundary, current_hours=int(usable.sum()), history="current")
+    if usable.sum() < 24:
+        raise ValueError("Нужно 24 дневных часа измерений после изменения состава панелей")
+    recent = fit.loc[current]
+    measured = frame.loc[usable & (frame.index >= start) & frame.poa_forecast_kw.gt(0)]
+    if (usable.loc[frame.index < start].sum() >= 24 and len(measured) >= 24
+            and pv_periods.local_dates(measured.index, site).nunique() >= 7
+            and fit.loc[~current, "pv_measured_kw"].notna().any()):
+        errors = {}
+        for label, rows in (("base", recent), ("historical", fit)):
+            train = rows.loc[rows.index < start]
+            model = cls.fit(train, geometry, sample_weight=recency_weights(train.index),
+                            lower_bound=lower.loc[train.index])
+            errors[label] = model.predict(measured).pv_p50_kw - measured.pv_measured_kw
+        errors = pd.DataFrame(errors)
+        result["period_mae_kw"] = errors.abs().mean().round(4).rename({"base": "current"}).to_dict()
+        if pv_lab.winner(errors.tz_convert(site["time_zone"])) == "historical":
+            result["history"] = "historical"
+            return frame, fit, lower
+    return frame, recent, lower.loc[recent.index]
+
+
+def _stamp_pv(folder, site):
+    _write_inverter_set(folder, site)
+    (folder / "pv_periods.json").write_text(json.dumps(pv_periods.signature(site)))
+
+
 def _fit_ecmwf(final, audit, site):
     """Independent P50 for Auto, trained on ECMWF previous-day forecasts."""
     weather = _ensure_weather_history(dict(site, open_meteo_model="ecmwf"), audit.index[0])
     geometry = configured_geometry(site)
-    _, frame, lower = _pv_frames(geometry, weather, audit, site)
+    exact, frame, lower = _pv_frames(geometry, weather, audit, site)
+    _, frame, lower = _select_history(exact, frame, lower, geometry, site,
+                                      _holdout_start(frame.index, None), pv_lab.WeatherBundle, {})
     frame = frame.dropna(subset=["pv_measured_kw", "poa_forecast_kw"])
     bundle = pv_lab.WeatherBundle.fit(
         frame, geometry, sample_weight=recency_weights(frame.index), lower_bound=lower.loc[frame.index]
     )
     tmp = final.with_name(final.name + ".new")
     bundle.save(tmp)
-    _write_inverter_set(tmp, site)
+    _stamp_pv(tmp, site)
     PvQuantileBundle.load(tmp).predict(frame.tail(24))
     _swap_in(tmp, final)
 
 
 def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame | None) -> dict:
     champion = _try_load(PvQuantileBundle.load, final)
+    if champion and not pv_periods.compatible(final, site):
+        champion = None
     other_set = champion is not None and _other_set(final, site)
     moved = champion is not None and not other_set and geometry_changed(champion.geometry, site)
     if champion is not None and not moved and not other_set:
@@ -656,13 +722,15 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
         champion = None
     weather = _ensure_weather_history(site, audit.index[0]) if weather is None else weather
     frame, fit_frame, lower_bound = _pv_frames(geometry, weather, audit, site)
-    weights = recency_weights(frame.index)
     start = _holdout_start(frame.index, champion.trained_until if champion else None)
+    result = {}
+    frame, fit_frame, lower_bound = _select_history(
+        frame, fit_frame, lower_bound, geometry, site, start, PvQuantileBundle, result
+    )
+    weights = recency_weights(fit_frame.index)
     pre, holdout = frame.loc[: start - HOUR], frame.loc[start:]
-    result = {
-        "train_rows": int(frame["pv_measured_kw"].notna().sum()),
-        "holdout_from": start.isoformat(),
-    }
+    result.update(train_rows=int((fit_frame.pv_measured_kw.notna() & ~lower_bound).sum()),
+                  holdout_from=max(start, frame.index[0]).isoformat())
     if moved:
         result["geometry_changed"] = True
     if other_set:
@@ -675,6 +743,8 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
         result["target_method_changed"] = True
     comparable = (
         pre["pv_measured_kw"].notna().sum() >= 48
+        and ("historical_clearsky_kw" not in pre or
+             (pre.pv_measured_kw.notna() & pre.historical_clearsky_kw.ge(min_clearsky)).sum() >= 24)
         and holdout["pv_measured_kw"].notna().sum() >= MIN_HOLDOUT_ROWS // 2
     )
     fit = {"ratio_max": ratio_max, "min_clearsky_kw": min_clearsky}
@@ -691,8 +761,8 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
         except ValueError:
             pass  # too few usable calibration rows: keep zero offsets
     else:
-        train = fit_frame.loc[pre.index]
-        training = dict(**fit, sample_weight=weights.loc[pre.index], lower_bound=lower_bound.loc[pre.index])
+        train = fit_frame.loc[fit_frame.index < start]
+        training = dict(**fit, sample_weight=weights.loc[train.index], lower_bound=lower_bound.loc[train.index])
         challenger = PvQuantileBundle.fit(train, geometry, **training)
         selected = PvQuantileBundle
         measured = holdout[holdout.pv_measured_kw.notna() & (holdout.poa_forecast_kw > 0)]
@@ -739,7 +809,7 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
     if weather_model is not None and selected is PvQuantileBundle and final.name == pipeline.PV_MODEL:
         # Retain the independent weather challenger for the residual ensemble.
         weather_model.save(tmp / "weather")
-    _write_inverter_set(tmp, site)
+    _stamp_pv(tmp, site)
     smoke = PvQuantileBundle.load(tmp)
     smoke.predict(frame.loc[frame.index[-24:]])
     _swap_in(tmp, final)
@@ -797,6 +867,10 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
             "longitude": opts["longitude"],
             "panel_kwp": opts.get("panel_kwp", 7.0),
             "panel_mppt": opts.get("panel_mppt"),
+            "panel_name": opts.get("panel_name"),
+            "panel_start": opts.get("panel_start"),
+            "pv_history": opts.get("pv_history"),
+            "_pv_starts": opts.get("_pv_starts", {}),
             "entity_pv_power": opts.get("entity_pv_power"),
             "panel_tilt_deg": opts.get("panel_tilt_deg", 26.0),
             "panel_azimuth_deg": opts.get("panel_azimuth_deg", 195.0),
@@ -816,6 +890,9 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     )
     # Corrected panels in the settings (or a learned geometry autotune now
     # trusts) mean nothing to a model built on the old geometry: right away too.
+    periods = pv_periods.signature(site)
+    changed_periods = state.get("pv_periods") != periods
+    upgrade = upgrade or changed_periods
     panels = _panel_key(site)
     upgrade = upgrade or (
         state.get("pv_geometry_tried") != panels and pv_geometry_changed(models_dir, site)
@@ -842,6 +919,8 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     # failure. A model that can never be fitted (no PV sensor) must not put
     # the other one through a fresh duel on a three-day holdout every day.
     only: set[str] | None = None
+    if changed_periods and not force and (models_dir / "load_quantiles_v1" / "bundle.json").exists():
+        only = {"pv"}
     if not force and not upgrade and last:
         age = datetime.now(UTC) - datetime.fromisoformat(last)
         # A model whose last retrain failed (no weather, too little history)
@@ -891,9 +970,17 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
         audit = pipeline.assume_no_export(audit, ent, site.get("max_charge_kw"))
     except Exception:
         pass  # options too incomplete to resolve: the rows stay as written
+    power = None
+    if mppt_key and (only is None or "pv" in only):
+        try:
+            power = mppt.training_history(DATA, site, audit)
+            periods = pv_periods.signature(site)
+            mppt_key = mppt.scope(site, site.get("inverter_set"))
+        except Exception as exc:
+            print(f"MPPT history unavailable: {exc}", flush=True)
     for name, fit_model in (("load", _retrain_load), ("pv", _retrain_pv)):
         if only is not None and name not in only:
-            result["models"][name] = (state.get("models") or {}).get(name)
+            result["models"][name] = (state.get("models") or {}).get(name) or {"status": "kept"}
             continue
         try:
             result["models"][name] = fit_model(audit, site, weather)
@@ -912,8 +999,9 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
             _fit_ecmwf(models_dir / pipeline.ECMWF_MODEL, audit, site)
         except Exception as exc:
             print(f"ECMWF retrain skipped: {exc}", flush=True)
-    if mppt_key and weather is not None and (only is None or "pv" in only):
-        mppt.schedule(models_dir, mppt_key, site, audit, weather)
+    if mppt_key and (only is None or "pv" in only):
+        if power is not None and weather is not None:
+            mppt.schedule(models_dir, mppt_key, site, audit, weather, power)
         state["mppt_key"] = mppt_key
     # Stamp only once a model is live: until then every run retries, so a
     # site whose history is still too short trains the day it is not.
@@ -924,6 +1012,7 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     # Once per panel setting: a rebuild that could not be promoted is not
     # retried on every run, only on the schedule or the next settings change.
     state["pv_geometry_tried"] = _panel_key(site)
+    state["pv_periods"] = periods
     state["models"] = result["models"]
     _save_state(state, model)
     return retrain_status(model)
