@@ -27,7 +27,7 @@ def test_rebuilt_history_is_reported(fake_site):  # noqa: F811
     info = {"changed": True, "rebuilt_rows": 312, "excluded_rows": 48}
     report = pipeline.run(inverter_set_refresh=info)
     line = (
-        "• Состав инверторов изменился: история пересобрана за 312 ч, 48 ч исключены "
+        "• Состав инверторов или датчик солнца изменился: история пересобрана за 312 ч, 48 ч исключены "
         "из обучения — прогноз уточнится за несколько дней"
     )
     assert line in _lines(report)
@@ -39,7 +39,7 @@ def test_failed_rebuild_is_reported(fake_site):  # noqa: F811
     _setup(fake_site, "parallel")
     report = pipeline.run(inverter_set_refresh={"error": "recorder timeout"})
     assert (
-        "• Состав инверторов изменился, но историю пересобрать не удалось — "
+        "• Состав инверторов или датчик солнца изменился, но историю пересобрать не удалось — "
         "попробую при следующем расчёте"
     ) in _lines(report)
 

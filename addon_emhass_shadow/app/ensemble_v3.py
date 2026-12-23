@@ -189,3 +189,22 @@ def blend_ecmwf(entry, v3, paired, lower, upper, report):
             result[i] = float(np.clip(v3[i] + info["weight"] * (value - v3[i]), lower[i], upper[i]))
             info["active"] += 1
     return result, pure
+
+
+def blend_cold(entry, plan, paired, lower, upper, report):
+    """Equal shares of the base model and ECMWF until V3 has learned the site.
+
+    V3 needs three weeks of one configuration. In walk-forward tests this
+    average beat the base model alone on every period. Only advance hours the
+    base model still owns: the near ones already follow the latest measurements.
+    """
+    result = list(plan)
+    for group, _, i in _groups(entry):
+        value = _value(entry["ecmwf_kw"], i)
+        if group != "ahead" or paired[i] is not None or not isfinite(value):
+            continue
+        if plan[i] != entry["baseline_kw"][i]:
+            continue  # a promoted candidate already proved itself here
+        result[i] = float(np.clip((plan[i] + value) / 2, lower[i], upper[i]))
+        report[group]["cold"] = report[group].get("cold", 0) + 1
+    return result

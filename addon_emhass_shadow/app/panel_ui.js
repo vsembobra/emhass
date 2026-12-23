@@ -1629,6 +1629,7 @@ function renderPvSources(data) {
     const score = mix || v;
     const active = score.active;
     const state = active ? text('В плане','In use')+' · '+active+'/'+(key==='near'?4:20)+text(' ч',' h') :
+      v.cold ? text('В плане P50 + ECMWF','Using P50 + ECMWF')+' · '+v.cold+'/20'+text(' ч',' h') :
       v.active ? text('В плане V3','Using V3') :
       (v.hours < 100 || v.days < 21 ? text('Сбор данных','Learning') : text('Резервная модель','Fallback'));
     const detail = mix && active ? 'V3 '+displayNumber(100*(1-mix.weight),0)+'% · ECMWF '+
@@ -1653,7 +1654,32 @@ function renderPvSources(data) {
     '<div class="source-bars">'+values.map(([key,v])=>'<div>'+labels[key]+'<b>'+displayNumber(v,2)+
     text(' кВт·ч',' kWh')+'</b><i style="--fill:'+100*v/max+'%;--bar:'+
     (key==='physical'?'#a695fc':key==='solcast'?'#53c9fa':'#ffcb58')+'"></i></div>').join('')+
-    '</div>'+auto+experiment+mpptLine+'<div class="sub">'+hint+'</div>';
+    '</div>'+dailyPvAccuracy(data.daily)+auto+experiment+mpptLine+'<div class="sub">'+hint+'</div>';
+}
+
+function dailyPvAccuracy(d) {
+  if (!d || !d.window) return '';
+  const t = copyFor;
+  const unit = t(' кВт·ч',' kWh');
+  const num = v => displayNumber(v,2);
+  const bias = d.bias_pct;
+  const title = Number.isFinite(bias) ?
+    (bias<0 ? t('Занижение ','Underforecast ') : bias>0 ? t('Завышение +','Overforecast +') :
+      t('Отклонение ','Bias '))+displayNumber(bias,1)+'%' : t('Недостаточно данных','Not enough data');
+  const count = displayNumber(d.days,0)+t(' из ',' of ')+displayNumber(d.window,0);
+  const error = Number.isFinite(d.mae_kwh) ?
+    '<br>'+t('Средняя абсолютная ошибка за день ','Daily mean absolute error ')+num(d.mae_kwh)+unit : '';
+  const limited = d.limited_days ? '<div><b>'+t('Возможное ограничение · ','Possible curtailment · ')+
+    displayNumber(d.limited_days,0)+t(' дн.',' days')+'</b><div class="sub">'+
+    t('За часы ограничения прогноз занижен минимум на ','Underforecast during affected hours at least ')+
+    num(d.limited_min_kwh)+unit+'<br>'+t('За эти дни в целом минимум ','Across affected daily totals at least ')+
+    num(d.limited_day_min_kwh)+unit+'</div></div>' : '';
+  const trial = d.shadow_days ? '<div><b>'+t('Проверка поправки · не влияет на план','Trial only · no effect on plan')+
+    '</b><div class="sub">'+t('Средняя абсолютная ошибка за одинаковые дни · ','Mean absolute error on matched days · ')+
+    displayNumber(d.shadow_days,0)+'<br>'+num(d.paired_mae_kwh)+' → '+num(d.shadow_mae_kwh)+unit+'</div></div>' : '';
+  return '<h4>'+t('Прогноз до восхода','Pre-sunrise forecast')+'</h4><div class="v3-bands"><div><b>'+
+    title+'</b><div class="sub">'+t('Полных дней без ограничений · ','Complete unrestricted days · ')+
+    count+error+'</div></div>'+limited+trial+'</div>';
 }
 
 // Solar coordinates keep a recurring shadow in the same cell across seasons.

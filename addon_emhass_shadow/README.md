@@ -1100,6 +1100,11 @@ across at least 7 UTC days in a band, each forecast gets a weight proportional
 to `1 / (MAE in kW + 0.05)²` over the last 45 days. The result stays within
 P10–P90. Missing ECMWF hours retain V3. Manual weather choices skip this blend.
 
+Until V3 has its 21 days and 100 hours, hours 5–24 use an equal average of the
+base model and ECMWF, bounded by P10–P90. In walk-forward tests on two station
+layouts this cut the mean daily error by 11–13%. The first four hours and any
+candidate already promoted for the plan stay as they are.
+
 The Forecast tab compares V3 and the issued blend by mean absolute error
 in watts. Each band counts only completed daylight hours with both forecasts
 and a usable measurement, using the latest matching issue for each hour.

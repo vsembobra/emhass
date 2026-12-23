@@ -641,3 +641,32 @@ test('array comparisons use shared days and the rating of each day', () => {
   assert.equal(stats.total,24);
   assert.equal(stats.count,2);
 });
+
+test('daily solar diagnostics separate limited generation and observations and tolerate earlier reports', () => {
+  const render = uiSource.slice(uiSource.indexOf('function renderPvSources('), uiSource.indexOf('// Solar coordinates'));
+  const root = {};
+  const data = {sources:{}, agreement:'unknown', plan:12};
+  const draw = () => {
+    vm.runInNewContext(render+'; renderPvSources(data)', {
+      data, document:{getElementById:()=>root}, copyFor:ru=>ru,
+      displayNumber:(v,n)=>Number(v).toLocaleString('en',{maximumFractionDigits:n}), esc:String,
+    });
+    return root.innerHTML;
+  };
+  assert.doesNotMatch(draw(), /Точность за/);
+  const learning = {hours:20, days:4, compared:0, active:0, inputs:[], hybrid:{active:0, weight:0.5, compared:0}};
+  data.v3 = {near:learning, ahead:{...learning, cold:20}};
+  assert.match(draw(), /5–24 ч · В плане P50 \+ ECMWF · 20\/20 ч/);
+  assert.match(draw(), /1–4 ч · Сбор данных/);
+  delete data.v3;
+  data.daily = {days:0, window:14, bias_pct:null, mae_kwh:null, limited_days:0, shadow_days:0};
+  assert.doesNotMatch(draw(), /NaN|null%|undefined/);
+  data.daily = {...data.daily, days:9, bias_pct:-20, mae_kwh:3, limited_days:2, limited_hours:5,
+    limited_min_kwh:7, limited_day_min_kwh:6, shadow_days:4, paired_mae_kwh:3, shadow_mae_kwh:2};
+  const result = draw();
+  assert.match(result, /-20%/);
+  assert.match(result, /9 из 14/);
+  assert.match(result, /минимум на 7 кВт·ч/);
+  assert.match(result, /3 → 2 кВт·ч/);
+  assert.match(result, /не влияет на план/);
+});

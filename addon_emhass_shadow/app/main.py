@@ -21,6 +21,7 @@ import discovery
 import options_meta
 import pipeline
 import power_flow
+import pv_source
 import retrain
 import storage_migration
 import ui_prefs
@@ -79,7 +80,11 @@ def _report_retrain_problems(status: dict) -> None:
 
 
 def _refresh_inverter_set() -> bool:
-    """Rebuild audit hours of another inverter set; True when any changed."""
+    """Rebuild audit hours of another inverter set or PV sensor; True when any changed."""
+    try:
+        pv_source.check(DATA, pipeline.options(), pipeline.shared_pv_hours, datetime.now(UTC))
+    except Exception as error:  # no recorder answer: ask again on the next run
+        print(f"PV sensor comparison skipped: {error!r}", flush=True)
     opts = pipeline.options()
     site = {
         "latitude": opts["latitude"],

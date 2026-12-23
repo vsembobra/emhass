@@ -69,6 +69,8 @@ def test_shadow_roundtrip_and_location_change(fake_site, monkeypatch):  # noqa: 
     monkeypatch.setattr(pv, "weights", spy)
     report = p.run()
     [saved] = lab.learning.read_forecast_log(fake_site["data"] / "forecast_log.jsonl")
+    assert report["data"]["pv_sources"]["daily"] == saved["source_summary"]["daily"]
+    assert saved["source_summary"]["daily"]["days"] == 0
     assert len(saved["shadow_nowcast"]) == len(saved["starts_utc"])
     assert report["data"]["pv_sources"]["plan"] == pytest.approx(
         sum(saved["pv_p50_used"][:24]), abs=0.02

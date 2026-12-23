@@ -46,8 +46,10 @@ import optimize
 import options_meta
 import pandas as pd
 import policy
+import pv_daily
 import pv_lab
 import pv_periods
+import pv_source
 import settings_lists
 import snow
 import solcast
@@ -205,7 +207,7 @@ def inverter_set_fingerprint(ent: dict) -> str | None:
     Sorted, so reordering the extra inverters keeps the set (and its history).
     """
     if len(ent["inverters"]) <= 1:
-        return None
+        return ent.get("pv_source")  # set once a replaced PV sensor proved different
     sensors = {field: sorted(map(list, pairs)) for field, pairs in ent["sum_sensors"].items()}
     identity = [sensors, sorted(ent["export_counters"])]
     if ent.get("banks"):
@@ -304,6 +306,7 @@ def resolve_entities(opts: dict) -> dict:
     return {
         "banks": settings_lists.battery_banks(opts),
         "topology": opts.get("inverter_topology", "single"),
+        "pv_source": opts.get("_pv_source"),
         "inverters": inverters,
         "sum_sensors": sum_sensors,
         "export_counters": export_counters,
@@ -1245,6 +1248,19 @@ def _has_target_values(row: dict) -> bool:
     return any(pd.notna(row.get(f)) for f in ("load_kw", "pv_measured_kw"))
 
 
+def shared_pv_hours(old: str, new: str, start, end) -> list[tuple]:
+    """(hour, old kW, new kW) from the recorder, for pv_source.check."""
+    pairs = []
+    while start < end:
+        chunk_end = min(start + timedelta(days=BACKFILL_CHUNK_DAYS), end)
+        history = fetch_history(start, chunk_end, [old, new])
+        a, b = (gauge_samples(history.get(e, []), 0.001) for e in (old, new))
+        while start < chunk_end:
+            pairs.append((start, hourly_mean(a, start), hourly_mean(b, start)))
+            start += timedelta(hours=1)
+    return pairs
+
+
 def refresh_inverter_set(site, ent, statistics_days: float, recorder_days: float = 14) -> dict:
     """Rebuild audit hours stamped with another inverter set.
 
@@ -1294,12 +1310,21 @@ def refresh_inverter_set(site, ent, statistics_days: float, recorder_days: float
                         fresh[pd.Timestamp(row["start_utc"])] = row
             cursor = chunk_end
     excluded = [h for h in stale if h not in fresh]
+    # Only the PV sensor was replaced: the load history is still the house's.
+    pv_only = len(ent["inverters"]) <= 1 and all(
+        value is None or str(value).startswith(pv_source.PREFIX) for value in (*stamped, target)
+    )
+    if pv_only:
+        for at, row in fresh.items():
+            if row.get("load_kw") is None:
+                row.update({k: audit.at[at, k] for k in ("load_kw", "critical_load_kw", "load_filter")
+                            if k in audit and pd.notna(audit.at[at, k])})
     kept = audit.copy()
     for column in ("load_filter", "pv_filter", "inverter_set"):
         if column not in kept:
             kept[column] = None
         kept[column] = kept[column].astype(object)
-    kept.loc[excluded, ["load_filter", "pv_filter"]] = "inverter_set"
+    kept.loc[excluded, ["pv_filter"] if pv_only else ["load_filter", "pv_filter"]] = "inverter_set"
     kept.loc[excluded, "inverter_set"] = target  # None: field dropped on write
     kept = kept.drop(index=list(fresh))
     if fresh:
@@ -2594,12 +2619,12 @@ def _inverter_set_line(refresh: dict | None) -> str | None:
         return None
     if "error" in refresh:
         return (
-            "• Состав инверторов изменился, но историю пересобрать не удалось — "
+            "• Состав инверторов или датчик солнца изменился, но историю пересобрать не удалось — "
             "попробую при следующем расчёте"
         )
     if refresh.get("changed"):
         return (
-            f"• Состав инверторов изменился: история пересобрана за {refresh.get('rebuilt_rows', 0)} ч, "
+            f"• Состав инверторов или датчик солнца изменился: история пересобрана за {refresh.get('rebuilt_rows', 0)} ч, "
             f"{refresh.get('excluded_rows', 0)} ч исключены из обучения — прогноз уточнится за несколько дней"
         )
     return None
@@ -4758,10 +4783,18 @@ def _forecast(
                     candidates["v3_reference_kw"] = paired
                     if model == "auto" and v3:
                         selected, pure = ensemble_v3.blend_ecmwf(shadow, selected, paired, pv_p10, pv_p90, v3)
+                        selected = ensemble_v3.blend_cold(shadow, selected, paired, pv_p10, pv_p90, v3)
                         candidates.update(v3_kw=pure, ecmwf_kw=shadow["ecmwf_kw"])
                 except Exception as exc:
                     print(f"Ensemble V3 unavailable: {exc}", flush=True)
             summary = pv_lab.summary(shadow, selected, weather_stale)
+            # Diagnostics only. Never substitute the trial for a planner input.
+            try:
+                summary["daily"] = pv_daily.observe(
+                    pv_log, shadow, audit, site, tz, selected, pv_p10, pv_p90, blocked
+                )
+            except Exception as exc:
+                print(f"Daily PV diagnostics skipped: {exc}", flush=True)
             if v3:
                 summary["v3"] = v3
             if key:
