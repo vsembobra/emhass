@@ -183,6 +183,7 @@ def run_retrain() -> None:
     try:
         if not configuration_ready():
             return
+        _refresh_inverter_set()
         _report_retrain_problems(retrain.retrain_if_due(force=True))
     except Exception:
         _record_error()
@@ -231,7 +232,7 @@ def run_backfill() -> None:
             info["statistics_error"] = str(error)[:200]
         info["added_rows"] = added + info["statistics_rows"]
         STATE["last_backfill"] = info
-        if info["added_rows"]:
+        if _refresh_inverter_set() or info["added_rows"]:
             retrain.retrain_if_due(force=True)
     except Exception:
         _record_error()

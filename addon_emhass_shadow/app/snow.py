@@ -20,8 +20,7 @@ plane receives in winter: the snow leaves slightly later than in the model.
 How deep the snow is cannot be known, so the three scenarios part ways.
 The expected one (P50) lets light through the covered share by the depth of
 the layer, the snowfall summed since it covered the array: exp(-depth / 1 cm),
-an estimate of ours (about a third through 1 cm, 5 % through 3 cm, nothing to
-speak of from 5 cm on). The pessimistic one (P10) takes the covered array to
+with effective depth capped at one e-folding until daylight confirms cover. The pessimistic one (P10) takes the covered array to
 give nothing for as long as any snow is left on it. The optimistic one (P90)
 is the forecast without snow: it never fell, or it was thin and went at once.
 
@@ -125,6 +124,10 @@ def _held(audit, log, after, before) -> bool:
     pv = pd.Series(pd.to_numeric(audit["pv_measured_kw"], errors="coerce").to_numpy(), index=index)
     sun = pd.Series(pd.to_numeric(audit["solar_elevation_deg"], errors="coerce").to_numpy(), index=index)
     window = (index >= after) & (index < before) & (sun > DAYLIGHT_DEG).to_numpy()
+    if "pv_filter" in audit:
+        window &= audit.pv_filter.isin(["keep", "grid_quality", FILTER]).to_numpy()
+    if "possible_pv_curtailment" in audit:
+        window &= ~audit.possible_pv_curtailment.eq(True).fillna(False).to_numpy(dtype=bool)
     for start in index[window].sort_values()[::-1]:
         expected = learning._forecast_before(log, start, SNOW_FREE_KEYS) or 0.0
         if expected >= HELD_MIN_KW and np.isfinite(pv[start]):
@@ -318,6 +321,9 @@ def factor(state: dict | None, starts: pd.DatetimeIndex, quantile: str = "p50") 
     elif quantile == "p90":
         left = np.zeros(len(starts)) if state.get("held") else np.ones(len(starts))
     else:
+        if not state.get("held"):
+            # Forecast snowfall alone cannot establish an opaque layer on the glass.
+            through = np.maximum(through, np.exp(-1.0))
         left = 1.0 - share * (1.0 - through)
     return np.where(starts < begin, 1.0, np.clip(left, 0.0, 1.0))
 

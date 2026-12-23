@@ -1648,13 +1648,19 @@ function renderPvSources(data) {
   const auto = data.v3 ? '<h4>Ensemble V3'+(data.v3.near.hybrid?' + ECMWF':'')+
     '</h4><div class="v3-bands">'+band('1–4','near')+band('5–24','ahead')+'</div>' :
     data.selection ? decision('1–4',data.selection.near)+decision('5–24',data.selection.ahead) : '';
+  const upper = data.upper;
+  const coverage = upper && upper.hours ? '<div class="sub">'+text('Выше P90 · ','Above P90 · ')+
+    displayNumber(upper.exceeded,0)+text(' из ',' of ')+displayNumber(upper.hours,0)+
+    text(' ч · прогноз на 5–24 ч',' h · 5–24 h ahead')+
+    (upper.active ? text(' · поправка до +',' · adjustment up to +')+
+      displayNumber(upper.shift_kw,2)+text(' кВт',' kW') : '')+'</div>' : '';
   root.innerHTML = '<div class="source-head"><h3>'+text('Прогнозы на ближайшие 24 часа','Next 24 hours')+
     '</h3><b style="color:'+color+'">'+text('Согласие · ','Agreement · ')+levels[data.agreement]+'</b></div>'+
     '<div class="sub">'+text('По плану · ','Plan · ')+displayNumber(data.plan,2)+unit+weight+'</div>'+
     '<div class="source-bars">'+values.map(([key,v])=>'<div>'+labels[key]+'<b>'+displayNumber(v,2)+
     text(' кВт·ч',' kWh')+'</b><i style="--fill:'+100*v/max+'%;--bar:'+
     (key==='physical'?'#a695fc':key==='solcast'?'#53c9fa':'#ffcb58')+'"></i></div>').join('')+
-    '</div>'+dailyPvAccuracy(data.daily)+auto+experiment+mpptLine+'<div class="sub">'+hint+'</div>';
+    '</div>'+dailyPvAccuracy(data.daily)+coverage+auto+experiment+mpptLine+'<div class="sub">'+hint+'</div>';
 }
 
 function dailyPvAccuracy(d) {

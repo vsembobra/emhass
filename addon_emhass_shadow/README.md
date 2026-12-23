@@ -473,8 +473,9 @@ Each hour receives quality flags:
   is cut by that share instead of being closed outright. The depth of the
   snow is unknown, so the scenarios part ways: P50 lets light through the
   covered share by the depth of the layer (the snowfall summed since it
-  covered the array, exp(−depth / 1 cm), an estimate), P10 has no sun for as
-  long as any snow is left, P90 is the forecast without snow. Measured production
+  covered the array, exp(−depth / 1 cm), an estimate). Until an unrestricted
+  daylight reading confirms cover, P50 uses at most 1 cm of effective depth.
+  P10 has no sun while snow remains. P90 initially assumes clear panels. Measured production
   overrules the model: a daylight hour that produces at least half of the
   snow-free forecast and at least 0.3 kW proves the panels clear at once, and
   an hour that should have given 0.6 kW or more and gave under a tenth of it

@@ -51,7 +51,7 @@ def test_a_switched_off_snow_closure_is_logged_but_not_applied(fake_site, monkey
 
     def snowy(site):
         weather, name, stale = clear_sky(site)
-        # Frost: the snow stays on the panels (snow.py), the closure is full.
+        # Frost: the snow stays on the panels (snow.py), depth alone does not prove opacity.
         weather = weather.assign(snow_depth=0.2, snowfall=0.0, temperature_2m=-15.0)
         weather.iloc[40, weather.columns.get_loc("snowfall")] = 10.0
         return weather, name, stale
@@ -67,4 +67,6 @@ def test_a_switched_off_snow_closure_is_logged_but_not_applied(fake_site, monkey
     assert "Снег на панелях" not in report["notification"]
     [entry] = learning.read_forecast_log(fake_site["data"] / "forecast_log.jsonl")
     assert entry["pv_stages"]["snow"]["on"] is False
-    assert max(entry["pv_stages"]["snow"]["p50"]) == 0.0  # what it would have done
+    snow = entry["pv_stages"]["snow"]
+    assert max(snow["p10"]) == 0.0
+    assert 0 < max(snow["p50"]) < max(entry["pv_p50_before_snow"])

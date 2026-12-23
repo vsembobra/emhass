@@ -658,6 +658,9 @@ test('daily solar diagnostics separate limited generation and observations and t
   data.v3 = {near:learning, ahead:{...learning, cold:20}};
   assert.match(draw(), /5–24 ч · В плане P50 \+ ECMWF · 20\/20 ч/);
   assert.match(draw(), /1–4 ч · Сбор данных/);
+  data.upper = {hours:100, exceeded:25, active:8, shift_kw:0.5};
+  assert.match(draw(), /Выше P90 · 25 из 100/);
+  assert.match(draw(), /0.5 кВт/);
   delete data.v3;
   data.daily = {days:0, window:14, bias_pct:null, mae_kwh:null, limited_days:0, shadow_days:0};
   assert.doesNotMatch(draw(), /NaN|null%|undefined/);

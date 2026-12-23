@@ -41,9 +41,17 @@ def predict(past, day, inputs, issue):
     features = meta_features(past, inputs)
     age = np.asarray((issue - past.index) / DAY)
     rhs = features.T * np.exp2(-age / 60)
+    penalty = 20 * np.eye(features.shape[1])
+    residual = (past.target - past.P50).to_numpy(dtype=float, copy=True)
+    exact = ~past.bound.to_numpy() if "bound" in past else np.ones(len(past), dtype=bool)
     coef = np.linalg.solve(
-        rhs @ features + 20 * np.eye(features.shape[1]), rhs @ (past.target - past.P50).to_numpy()
+        rhs[:, exact] @ features[exact] + penalty, rhs[:, exact] @ residual[exact]
     )
+    if not exact.all():
+        # One conservative update. A lower bound above the fitted value
+        # proves a shortfall. All other bounds contribute zero gradient.
+        residual[~exact] = np.maximum(residual[~exact], features[~exact] @ coef)
+        coef = np.linalg.solve(rhs @ features + penalty, rhs @ residual)
     return day.P50.to_numpy() + meta_features(day, inputs) @ coef
 
 
@@ -79,11 +87,14 @@ def _groups(entry):
             yield "near" if lead <= NEAR else "ahead", t, i
 
 
-def apply(log, entry, actual, reference, lower, upper, site):
+def apply(log, entry, actual, reference, lower, upper, site, bounds=None):
     """Use the latest advance issue per hour and lead band, never a revised actual."""
     cutoff = pd.Timestamp(entry["issue_utc"]).floor("h")
     key = entry.get("mppt_key")
     targets = actual.loc[actual.index < cutoff].dropna().to_dict()
+    limited = {}
+    if bounds is not None and not bounds.empty:
+        limited = bounds.loc[bounds.index < cutoff].dropna().to_dict()
     history = {"near": {}, "ahead": {}}
     future = {"near": {}, "ahead": {}}
     errors = {"near": {}, "ahead": {}}
@@ -91,19 +102,23 @@ def apply(log, entry, actual, reference, lower, upper, site):
         if not row.get("baseline_kw"):
             continue  # stale weather, fallback, snow or pre-candidate logs
         for group, t, i in _groups(row):
-            if t in targets:
+            if t in targets or t in limited:
+                bound = t not in targets
+                y = limited[t] if bound else targets[t]
                 history[group][t] = dict(
                     _row(row, i, key),
-                    target=targets[t],
+                    target=y,
+                    bound=bound,
+                    trial=_value(row.get("v3_limited_kw"), i),
                     previous=_value(row.get("v3_reference_kw"), i),
                     used=_value(row.get("v3_kw", row.get("pv_p50_used")), i),
                 )
-                if row.get("ecmwf_kw") and cutoff - t <= 45 * DAY:
+                if not bound and row.get("ecmwf_kw") and cutoff - t <= 45 * DAY:
                     forecasts = [
                         _value(row.get(k), i) for k in ("v3_kw", "ecmwf_kw", "pv_p50_used")
                     ]
                     if all(map(isfinite, forecasts)):
-                        errors[group][t] = [abs(v - targets[t]) for v in forecasts]
+                        errors[group][t] = [abs(v - y) for v in forecasts]
     for group, t, i in _groups(entry):
         future[group][t] = dict(_row(entry, i, key), slot=i)
     hours = pd.DatetimeIndex(sorted(set().union(*history.values(), *future.values())))
@@ -121,24 +136,38 @@ def apply(log, entry, actual, reference, lower, upper, site):
     )
     for group, rows in history.items():
         past = pd.DataFrame.from_dict(rows, orient="index").reindex(
-            columns=[*CORE[:3], *OPTIONAL, "target", "previous", "used"]
+            columns=[*CORE[:3], *OPTIONAL, "target", "bound", "trial", "previous", "used"]
         )
         if rows:
             past = past.join(sun).dropna(subset=CORE)
-        matched = past.dropna(subset=["previous", "used"])
+        exact = past.loc[past.bound.eq(False)]
+        matched = exact.dropna(subset=["previous", "used"])
         info = report[group] = {
-            "hours": len(past),
-            "days": past.index.normalize().nunique() if len(past) else 0,
+            "hours": len(exact),
+            "days": exact.index.normalize().nunique() if len(exact) else 0,
             "compared": len(matched),
             "active": 0,
             "inputs": [],
         }
+        if len(past) > len(exact):
+            info["limited"] = len(past) - len(exact)
+            checks = past.dropna(subset=["used", "trial"])
+            precise = checks.loc[~checks.bound]
+            limited_checks = checks.loc[checks.bound]
+            trial = info["trial"] = {"hours": len(precise), "limited": len(limited_checks)}
+            for key, prefix in (("trial", ""), ("used", "base_")):
+                gap = limited_checks.target - limited_checks[key]
+                trial[prefix + "shortfall_kwh"] = round(float(gap.clip(lower=0).sum()), 3)
+                if len(precise):
+                    trial[prefix + "mae_w"] = round(
+                        1000 * (precise.target - precise[key]).abs().mean()
+                    )
         if "ecmwf_kw" in entry:
             info["hybrid"] = _comparison(errors[group])
         if len(matched):
             for name in ("previous", "used"):
                 info[name] = round(1000 * (matched[name] - matched.target).abs().mean())
-        if not ready(past) or not future[group]:
+        if not ready(exact) or not future[group]:
             continue
         remaining = (
             pd.DataFrame.from_dict(future[group], orient="index").join(sun).dropna(subset=CORE)
@@ -151,9 +180,18 @@ def apply(log, entry, actual, reference, lower, upper, site):
                 inputs = ["P50", *subset, "physical"]
                 day = remaining.dropna(subset=inputs)
                 train = past.dropna(subset=inputs)
-                if day.empty or not ready(train):
+                if day.empty or not ready(train.loc[~train.bound]):
                     continue
-                prediction = predict(train, day, inputs, cutoff)
+                # A lower bound proves a miss but not its size. Keep this fit
+                # in shadow until it proves itself on later exact readings.
+                prediction = predict(train.loc[~train.bound], day, inputs, cutoff)
+                if train.bound.any():
+                    trial_values = predict(train, day, inputs, cutoff)
+                    for i, kw in zip(day.slot, trial_values, strict=True):
+                        if isfinite(kw):
+                            info.setdefault("trial_kw", {})[i] = float(
+                                np.clip(kw, lower[i], upper[i])
+                            )
                 for i, kw in zip(day.slot, prediction, strict=True):
                     if isfinite(kw):
                         values[i] = float(np.clip(kw, lower[i], upper[i]))
@@ -208,3 +246,56 @@ def blend_cold(entry, plan, paired, lower, upper, report):
         result[i] = float(np.clip((plan[i] + value) / 2, lower[i], upper[i]))
         report[group]["cold"] = report[group].get("cold", 0) + 1
     return result
+
+
+def calibrate_upper(log, entry, actual, upper, ceiling):
+    """Check P90 at 4–24 h lead. Validate on the latest three observed days."""
+    cutoff = pd.Timestamp(entry["issue_utc"]).floor("h")
+    since = cutoff - 28 * DAY
+    targets = actual.loc[(actual.index >= since) & (actual.index < cutoff)].dropna().to_dict()
+    pairs = {}
+    for row in sorted(log, key=lambda e: e["issue_utc"]):
+        if not row.get("baseline_kw") or pd.Timestamp(row["issue_utc"]) < since - DAY:
+            continue
+        for group, t, i in _groups(row):
+            if group != "ahead" or t not in targets:
+                continue
+            issued = _value(row.get("pv_p90_used"), i)
+            raw = _value(row.get("pv_p90_before_calibration", row.get("pv_p90_used")), i)
+            limit = _value(row.get("pv_ceiling_kw"), i)
+            if isfinite(raw) and isfinite(issued):
+                pairs[t] = (
+                    targets[t] - raw,
+                    targets[t] > issued,
+                    max(0, limit - raw) if isfinite(limit) else np.inf,
+                )
+    days = sorted({t.date() for t in pairs})
+    result = list(upper)
+    info = {
+        "hours": len(pairs),
+        "days": len(days),
+        "active": 0,
+        "exceeded": sum(int(v[1]) for v in pairs.values()),
+        "before": sum(int(v[0] > 0) for v in pairs.values()),
+    }
+    if len(days) < 10:
+        return result, info
+    train = [v[0] for t, v in pairs.items() if t.date() < days[-3]]
+    check = [v for t, v in pairs.items() if t.date() >= days[-3]]
+    if len(train) < 30 or len(check) < 10 or np.mean(np.asarray(train) > 0) <= 0.20:
+        return result, info
+    shift = float(np.quantile(train, 0.9))
+    errors, _, room = np.asarray(check).T
+
+    def loss(delta):
+        return np.mean(np.maximum(0.9 * delta, -0.1 * delta))
+
+    info["validated"] = bool(loss(errors - np.minimum(shift, room)) < loss(errors))
+    if not info["validated"]:
+        return result, info
+    for group, _, i in _groups(entry):
+        if group == "ahead" and ceiling[i] > upper[i]:
+            result[i] = float(min(ceiling[i], upper[i] + shift))
+            info["active"] += 1
+    info["shift_kw"] = round(shift, 3)
+    return result, info

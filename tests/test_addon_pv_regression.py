@@ -100,3 +100,31 @@ def test_no_charge_regression_can_hide_a_reserve_shortfall():
     assert suite.check_nights(night.assign(candidate_below=2), night)
     with pytest.raises(ValueError):
         suite.check_nights(night.assign(synthetic_tariff=True), night)
+
+
+def test_preparation_keeps_gaps_and_filters_frozen_positive_telemetry():
+    hours = pd.date_range("2026-12-11", periods=6, tz="UTC", freq="h")
+    audit = pd.DataFrame({"pv_measured_kw": [1., 1., 1., 2., 2.], "pv_filter": "keep",
+                          "load_kw": 2., "soc_mean": [.5, .5, .5, .7, .75],
+                          "battery_power_kw_raw_sign": .4, "grid_power_kw_raw_sign": .1},
+                         index=hours.delete(3))
+    result = suite.prepare_audit(audit)
+    assert result.index.equals(hours)
+    assert result.pv_measured_kw.iloc[:4].isna().all()
+    assert result.pv_measured_kw.iloc[4:].tolist() == [2., 2.]
+    assert audit.pv_measured_kw.notna().all()
+
+
+def test_pack_comparison_never_reads_future_measurements_or_mutates_p10():
+    day = pd.Timestamp("2026-12-01", tz="UTC")
+    hours = pd.date_range(day, periods=24, freq="h")
+    forecast = pd.DataFrame({"pv_p10_kw": 0.5, "pv_p50_kw": 1., "pv_p90_kw": 2.,
+                             "physical_kw": 1., "cloud_pct": 30., "ecmwf_kw": 2.,
+                             "ceiling": 2.}, index=hours)
+    site = {"latitude": 41, "longitude": 30, "time_zone": "UTC"}
+    history = []
+    result = suite.compare_day(site, day, forecast, history, pd.Series(9., index=hours))
+    assert result["fixed_kwh"] == result["v3_kwh"] == 33.5  # 05:00 through 23:00
+    assert result["v3_hours"] == 0
+    assert (forecast.pv_p10_kw == .5).all()
+    assert len(history) == 1

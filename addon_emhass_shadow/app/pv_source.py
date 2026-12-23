@@ -30,9 +30,17 @@ def read(root) -> dict:
     return state if isinstance(state, dict) and state.get("entity") else {}
 
 
+def _replacement(state, entity):
+    payload = json.dumps([state.get("id"), state["entity"], entity])
+    return PREFIX + hashlib.sha256(payload.encode()).hexdigest()[:12]
+
+
 def load(root, opts):
-    """Options plus the confirmed identity of the PV history (None: the original sensor)."""
-    opts["_pv_source"] = read(root).get("id")
+    """Isolate an unverified replacement even if the recorder is offline."""
+    state = read(root)
+    entity = str(opts.get("entity_pv_power") or "").strip()
+    pending = state and entity and entity != state["entity"] and not opts.get("extra_inverters")
+    opts["_pv_source"] = _replacement(state, entity) if pending else state.get("id")
     return opts
 
 
@@ -74,7 +82,6 @@ def check(root, opts, compare, now) -> None:
     if result == "unknown":
         state["asked"] = [entity, today]
     else:
-        state = {"entity": entity, "id": state.get("id")}
-        if result == "different":
-            state["id"] = PREFIX + hashlib.sha256(json.dumps([entity, today]).encode()).hexdigest()[:12]
+        identity = _replacement(state, entity) if result == "different" else state.get("id")
+        state = {"entity": entity, "id": identity}
     data_store.write_json(root / STATE_FILE, state)

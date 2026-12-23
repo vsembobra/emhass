@@ -8,13 +8,18 @@ WINDOW = 14
 MIN_DAYS = 7
 
 
-def classify(chunk):
+def classify(chunk, max_charge_kw=None):
     """Valid daylight measurements and the mask of lower bounds, or None."""
     import charts
+    import pipeline
 
     if chunk.empty or not {"pv_measured_kw", "pv_filter"}.issubset(chunk):
         return None
     limited = charts.throttled_hours(chunk).fillna(False)
+    daylight = chunk.pv_filter.isin(["keep", "grid_quality"])
+    if "solar_elevation_deg" in chunk:
+        daylight &= chunk.solar_elevation_deg.gt(10)
+    limited |= daylight & pipeline.pv_sink_limited_mask(chunk, max_charge_kw)
     valid = learning.pv_target_mask(chunk) | chunk.pv_filter.eq("outside_daylight")
     valid |= limited & chunk.pv_filter.isin(["possible_curtailment", "grid_quality"])
     y = pd.to_numeric(chunk.pv_measured_kw, errors="coerce").to_numpy(dtype=float, na_value=np.nan)
@@ -58,7 +63,7 @@ def observe(log, entry, audit, site, tz, base, lower, upper, blocked):
         if positions is None or positions.max() >= len(run["pv_p50_used"]):
             continue
         pred = np.asarray(run["pv_p50_used"], dtype=float)[positions]
-        measured = classify(audit.reindex(hours))
+        measured = classify(audit.reindex(hours), site.get("max_charge_kw"))
         if measured is None or not np.isfinite(pred).all() or (pred < 0).any():
             continue
         actual, mask = measured

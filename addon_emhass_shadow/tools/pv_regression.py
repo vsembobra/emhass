@@ -84,7 +84,21 @@ def hourly(data, name):
     return frame.sort_index()
 
 
-def predict(case, site, audit, weather, folder):
+def prepare_audit(audit):
+    """Align the UTC grid and reject repeated inverter snapshots, never fill power gaps."""
+    audit = pipeline.clear_false_curtailment(audit).asfreq("h")
+    signals = ["pv_measured_kw", "load_kw", "soc_mean", "battery_power_kw_raw_sign",
+               "grid_power_kw_raw_sign"]
+    if all(col in audit for col in signals):
+        values = audit[signals]
+        runs = values.ne(values.shift()).any(axis=1).cumsum()
+        frozen = runs.groupby(runs).transform("size").ge(3) & values.pv_measured_kw.ge(0.05)
+        audit.loc[frozen, "pv_measured_kw"] = float("nan")
+        audit.loc[frozen, "pv_filter"] = "invalid_target"
+    return audit
+
+
+def predict(case, site, audit, weather, folder, ecmwf=None):
     """Carry the incumbent across blocks, never across stations or installations."""
     days = pd.date_range(case["start"], case["end"], tz=site["time_zone"])
     step = case["step"]
@@ -98,8 +112,46 @@ def predict(case, site, audit, weather, folder):
         forecast = model.predict(inputs).set_axis(hours)
         known = inputs[["poa_forecast_kw", "cloud_cover_pct", "temp_air_c"]].notna().all(axis=1)
         forecast.loc[~known.to_numpy(), :] = np.nan
+        if case.get("compare_models"):
+            forecast["physical_kw"] = inputs.poa_forecast_kw.to_numpy()
+            forecast["cloud_pct"] = inputs.cloud_cover_pct.to_numpy()
+            if ecmwf is not None:
+                directory = folder.with_name("ecmwf")
+                try:
+                    retrain._fit_ecmwf(directory, audit.loc[audit.index < cutoff], site, ecmwf.loc[:cutoff])
+                except ValueError:
+                    pass  # too little ECMWF history yet
+                else:
+                    alt = pipeline.pv_weather_frame(model.geometry, ecmwf, hours, "_previous_day1")
+                    forecast["ecmwf_kw"] = pipeline._ecmwf_curve(
+                        directory, alt, site, site.get("inverter_set")
+                    )
         for day in block:
             yield day, forecast.loc[charts.day_hours(day)]
+
+
+def compare_day(site, day, forecast, history, actual):
+    """Midnight walk-forward replay with the same issued curves for both strategies."""
+    v3 = pipeline.ensemble_v3
+    lo, base, hi = (forecast[f"pv_{q}_kw"].tolist() for q in ("p10", "p50", "p90"))
+    entry = {
+        "issue_utc": day.tz_convert("UTC").isoformat(),
+        "starts_utc": [t.isoformat() for t in forecast.index],
+        "pv": {"p50": base}, "baseline_kw": base,
+        "physical_kw": forecast.physical_kw.tolist(), "cloud_pct": forecast.cloud_pct.tolist(),
+        "ecmwf_kw": forecast.ecmwf_kw.tolist() if "ecmwf_kw" in forecast else None,
+    }
+    values, paired, report = v3.apply(history, entry, actual, base, lo, hi, site)
+    hybrid, pure = v3.blend_ecmwf(entry, values, paired, lo, hi, report)
+    used = v3.blend_cold(entry, hybrid, paired, lo, hi, report)
+    entry.update(v3_reference_kw=paired, v3_kw=pure, pv_p50_used=used)
+    history.append(entry)
+    del history[:-learning.LOG_RETENTION_DAYS]
+    result = {"v3_kwh": sum(used), "v3_hours": sum(x is not None for x in paired)}
+    if entry["ecmwf_kw"] is not None and np.isfinite(entry["ecmwf_kw"]).all():
+        fixed = v3.blend_cold(entry, base, [None] * len(base), lo, hi, {"ahead": {}})
+        result["fixed_kwh"] = sum(fixed)
+    return result
 
 
 def strict_soc(audit):
@@ -113,27 +165,36 @@ def strict_soc(audit):
 
 def evaluate(case, data, folder, *, strict=False):
     site = settings(case, data)
-    audit = hourly(data, "hourly_audit.jsonl")
+    audit = prepare_audit(hourly(data, "hourly_audit.jsonl"))
     weather = hourly(data, "weather_previous_day1.jsonl")
     rows, curves = [], {}
     training = strict_soc(audit) if strict else audit
-    for day, forecast in predict(case, site, training, weather, folder):
+    ecmwf, history = None, []
+    if case.get("compare_models"):
+        actuals, _ = pipeline.pv_observations(training, site.get("max_charge_kw"))
+        path = "weather_models/ecmwf/weather_previous_day1.jsonl"
+        if data_store.exists(data / path):
+            ecmwf = hourly(data, path)
+    for day, forecast in predict(case, site, training, weather, folder, ecmwf):
         light = charts.daylight_hours(day, site, audit)
-        if not len(light) or forecast.isna().any().any():
+        if not len(light) or forecast.drop(columns="ecmwf_kw", errors="ignore").isna().any().any():
             continue
         lo, mid, hi = (forecast[f"pv_{q}_kw"] for q in ("p10", "p50", "p90"))
         if (
-            not np.isfinite(forecast).all().all()
+            not np.isfinite(forecast[["pv_p10_kw", "pv_p50_kw", "pv_p90_kw"]]).all().all()
             or not ((0 <= lo) & (lo <= mid) & (mid <= hi)).all()
         ):
             raise ValueError("Invalid forecast band")
+        comparison = {}
+        if case.get("compare_models"):
+            comparison = compare_day(site, day, forecast, history, actuals)
         chunk = audit.reindex(light)
         actual = chunk.pv_measured_kw
         if actual.isna().any() or not np.isfinite(actual).all() or (actual < 0).any():
             continue
-        measured = pv_daily.classify(chunk)
+        measured = pv_daily.classify(chunk, site.get("max_charge_kw"))
         clean = measured is not None and not measured[1].any()
-        limited = charts.throttled_hours(chunk)
+        limited = charts.throttled_hours(chunk) if measured is None else measured[1]
         missing = (actual - mid.loc[light]).clip(lower=0)
         rows.append(
             {
@@ -143,6 +204,7 @@ def evaluate(case, data, folder, *, strict=False):
                 "clean": clean,
                 "actual": actual.sum(),
                 "forecast": mid.sum(),
+                **comparison,
                 "limited_hours": int(limited.sum()),
                 "limited_min_kwh": missing[limited].sum() if measured is not None else None,
             }

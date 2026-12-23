@@ -512,3 +512,10 @@ def test_separate_banks_use_same_weighting_in_recorder_statistics_and_live_flow(
     sensors.states.pop("sensor.i2_soc")
     assert sensors.values()["soc"] is None
     assert pipeline.inverter_set_fingerprint(ent) != pipeline.inverter_set_fingerprint(_ent())
+
+
+def test_manual_training_refreshes_history_first(monkeypatch, tmp_path):
+    order = []
+    main = _main_with_audit(monkeypatch, tmp_path, order, lambda: order.append("refresh"))
+    main.run_retrain()
+    assert order == ["refresh", "retrain force=True"]

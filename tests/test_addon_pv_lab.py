@@ -226,7 +226,7 @@ def test_v3_reaches_live_plan_and_comparison_log(fake_site, monkeypatch, provide
     monkeypatch.setattr(p.PvQuantileBundle, "load", lambda path: Bundle())
     real_apply = p.ensemble_v3.apply
 
-    def warmed(log, shadow, actual, reference, lower, upper, site):
+    def warmed(log, shadow, actual, reference, lower, upper, site, bounds):
         assert shadow["solcast"] is None
         issue = pd.Timestamp(shadow["issue_utc"])
         prior = []
@@ -254,3 +254,66 @@ def test_v3_reaches_live_plan_and_comparison_log(fake_site, monkeypatch, provide
     assert report["data"]["pv_sources"]["plan"] == pytest.approx(
         sum(row["pv_p50_used"][:24]), abs=0.02
     )
+
+
+def test_upper_calibration_requires_out_of_sample_gain_and_respects_ceiling():
+    log = []
+    hours = []
+    for day in pd.date_range("2026-12-01", periods=11, tz="UTC"):
+        targets = pd.date_range(day + pd.Timedelta(hours=8), periods=6, freq="h")
+        hours.extend(targets)
+        log.append({"issue_utc": day.isoformat(), "starts_utc": [t.isoformat() for t in targets],
+                        "baseline_kw": [1]*6, "pv_p90_before_calibration": [2]*6, "pv_p90_used": [3]*6})
+    actual = pd.Series(3.0, index=hours)
+    upper = [2.0]*6
+    for short, recent, expected in [(True, 3, 2), (False, 1, 2), (False, 3, 2.5)]:
+        actual.iloc[-24:-6] = recent
+        result, info = p.ensemble_v3.calibrate_upper(
+            log[-4:] if short else log, log[-1], actual, upper, [2.5]*6
+        )
+        assert result == [expected]*6
+        assert info["hours"] == (18 if short else 60)
+        assert info["exceeded"] == 0
+        assert upper == [2.0]*6
+
+
+def test_censored_power_only_rewards_correction_of_proven_shortfalls():
+    hours = pd.date_range("2026-12-01", periods=3, tz="UTC")
+    frame = pd.DataFrame({"P50": 1., "physical": 2., "cloud": 0., "elevation": 30., "azimuth": 180.,
+                              "bound": [False, False, True], "target": [1., 1., 0.5]}, index=hours)
+    def predict():
+        return p.ensemble_v3.predict(frame, frame.iloc[:1], ["P50", "physical"], hours[-1])[0]
+    assert predict() == pytest.approx(1.)
+    frame.loc[hours[-1], "target"] = 2.
+    assert predict() > 1.
+
+
+def test_trace_survives_log_roundtrip(fake_site):  # noqa: F811
+    p.run()
+    [row] = lab.learning.read_forecast_log(fake_site["data"] / "forecast_log.jsonl")
+    trace = row["pv_trace"]
+    assert trace["arrays"][0]["kwp"] > 0
+    assert trace["version"] == row["pv"]["version"]
+    assert len(trace["weather"]["temperature_2m"]) == len(row["starts_utc"])
+    assert len(trace["provider_p50"]) == len(row["pv_p50_used"])
+    assert trace["final_p50"] == row["pv_p50_used"]
+
+
+def test_limited_trial_is_scored_separately_and_leaves_plan_untouched():
+    log, targets, bounds = [], {}, {}
+    for day in pd.date_range("2026-11-01", periods=23, tz="UTC"):
+        hours = pd.date_range(day + pd.Timedelta(hours=8), periods=7, freq="h")
+        log.append({"issue_utc": day.isoformat(), "starts_utc": [t.isoformat() for t in hours],
+                    "baseline_kw": [1]*7, "pv": {"p50": [1]*7}, "physical_kw": [2]*7,
+                    "cloud_pct": [0]*7, "v3_kw": [1]*7, "v3_limited_kw": [1.5]*7})
+        targets.update(dict.fromkeys(hours[:6], 1.))
+        bounds[hours[-1]] = 3.
+    current = log.pop()
+    args = log, current, pd.Series(targets), [1]*7, [0]*7, [5]*7, {"latitude": 45, "longitude": 30}
+    control = p.ensemble_v3.apply(*args)[0]
+    plan, _, summary = p.ensemble_v3.apply(*args, bounds=pd.Series(bounds))
+    assert plan == control
+    assert summary["ahead"]["trial"]["hours"] == 132
+    assert summary["ahead"]["trial"]["limited"] == 22
+    assert summary["ahead"]["trial"]["shortfall_kwh"] == 33
+    assert max(summary["ahead"]["trial_kw"].values()) > 1

@@ -123,12 +123,12 @@ def test_retrain_site_carries_the_current_inverter_set(fake_site, monkeypatch): 
     monkeypatch.setattr(retrain, "DATA", fake_site["data"])
     monkeypatch.setattr(retrain, "STATE", fake_site["data"] / "retrain_state.json")
     monkeypatch.setattr(retrain, "MODELS", fake_site["data"] / "models")
-    monkeypatch.setattr(retrain, "_audit_frame", lambda: _audit(3))
+    expected = pipeline.inverter_set_fingerprint(pipeline.resolve_entities(pipeline.options()))
+    monkeypatch.setattr(retrain, "_audit_frame", lambda: _audit(3).assign(inverter_set=expected))
     monkeypatch.setattr(retrain, "_ensure_weather_history", lambda site, start: None)
     monkeypatch.setattr(retrain, "_retrain_load", lambda a, site, w: seen.setdefault("load", site) and {})
     monkeypatch.setattr(retrain, "_retrain_pv", lambda a, site, w: seen.setdefault("pv", site) and {})
     retrain.retrain_if_due(force=True)
-    expected = pipeline.inverter_set_fingerprint(pipeline.resolve_entities(pipeline.options()))
     assert expected and seen["load"]["inverter_set"] == expected
 
 
@@ -338,3 +338,36 @@ def test_new_array_stops_old_pv_model_before_successful_retrain(fake_site, monke
     assert data["models_learning"] and "панел" in data["pv_fallback_reason"]
     log = json.loads(pipeline.data_store.read_text(fake_site["data"] / "forecast_log.jsonl").splitlines()[-1])
     assert log["pv"]["method"] == "fallback"
+
+
+def test_foreign_bundle_and_audit_cannot_train_as_new_set(monkeypatch, tmp_path):
+    from datetime import timedelta
+
+    _scheduled_env(monkeypatch, tmp_path, timedelta(hours=1))
+    retrain._write_inverter_set(tmp_path / "models" / pipeline.PV_MODEL, {"inverter_set": "old"})
+    monkeypatch.setattr(retrain, "_enabled", lambda: False)
+    audit = _audit(3)
+    audit["inverter_set"] = "old"
+    audit.loc[audit.index[-1], "inverter_set"] = "new"
+    monkeypatch.setattr(retrain, "_audit_frame", lambda: audit)
+    seen = []
+    monkeypatch.setattr(retrain, "_retrain_pv",
+                        lambda a, site, w: seen.extend(a.inverter_set.dropna()) or {"status": "failed"})
+    site = {"latitude": 1, "longitude": 2, "inverter_set": "new"}
+    retrain.retrain_if_due(site=site)
+    retrain.retrain_if_due(site=site)
+    assert seen == ["new"]
+
+
+def test_stale_period_sidecar_is_detected_even_after_state_was_saved(monkeypatch, tmp_path):
+    from datetime import timedelta
+
+    ran = _scheduled_env(monkeypatch, tmp_path, timedelta(hours=1))
+    monkeypatch.setattr(retrain, "_enabled", lambda: False)
+    directory = tmp_path / "models" / pipeline.PV_MODEL
+    (directory / "pv_periods.json").write_text('"old"')
+    retrain.retrain_if_due()
+    assert ran
+    ran.clear()
+    retrain.retrain_if_due()
+    assert not ran

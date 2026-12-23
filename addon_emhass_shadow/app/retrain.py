@@ -684,9 +684,10 @@ def _stamp_pv(folder, site):
     (folder / "pv_periods.json").write_text(json.dumps(pv_periods.signature(site)))
 
 
-def _fit_ecmwf(final, audit, site):
+def _fit_ecmwf(final, audit, site, weather=None):
     """Independent P50 for Auto, trained on ECMWF previous-day forecasts."""
-    weather = _ensure_weather_history(dict(site, open_meteo_model="ecmwf"), audit.index[0])
+    if weather is None:
+        weather = _ensure_weather_history(dict(site, open_meteo_model="ecmwf"), audit.index[0])
     geometry = configured_geometry(site)
     exact, frame, lower = _pv_frames(geometry, weather, audit, site)
     _, frame, lower = _select_history(exact, frame, lower, geometry, site,
@@ -841,6 +842,18 @@ def _inverter_set(opts: dict) -> str | None:
         return None
 
 
+def _incompatible_models(models_dir, site):
+    foreign = any(
+        (models_dir / name / "bundle.json").exists() and _other_set(models_dir / name, site)
+        for name in ("load_quantiles_v1", pipeline.PV_MODEL)
+    )
+    live = models_dir / pipeline.PV_MODEL
+    wrong_pv = (live / "bundle.json").exists() and (
+        not pv_periods.compatible(live, site) or pv_geometry_changed(models_dir, site)
+    )
+    return foreign, wrong_pv
+
+
 def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     """Retrain both bundles when the configured interval elapsed (or forced).
 
@@ -892,13 +905,19 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     # trusts) mean nothing to a model built on the old geometry: right away too.
     periods = pv_periods.signature(site)
     changed_periods = state.get("pv_periods") != periods
-    upgrade = upgrade or changed_periods
+    # A crash after rebuilding the audit can leave an incompatible live bundle.
+    target = site.get("inverter_set")
     panels = _panel_key(site)
-    upgrade = upgrade or (
-        state.get("pv_geometry_tried") != panels and pv_geometry_changed(models_dir, site)
-    )
+    foreign, wrong_pv = _incompatible_models(models_dir, site)
+    # Compare the on-disk bundle even when the schedule state already records
+    # the new configuration. Retry a failed rebuild daily, never every hour.
+    incompatible = foreign or wrong_pv
+    pending = state.get("pv_rebuild_pending", False)
+    changed_set = foreign and state.get("set_tried", "") != target
+    changed_geometry = wrong_pv and state.get("pv_geometry_tried") != panels
+    upgrade = upgrade or changed_periods or changed_set or changed_geometry or (incompatible and not pending)
     mppt_key = mppt.scope(site, site.get("inverter_set"))
-    if mppt_key and _enabled():
+    if mppt_key:
         upgrade = upgrade or state.get("mppt_key") != mppt_key
     # So does a better fitting method: the old model keeps the errors it learned.
     upgrade = upgrade or (
@@ -911,6 +930,7 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
         and (models_dir / f"{name}.other_set" / "bundle.json").exists()
         for name in ("load_quantiles_v1", pipeline.PV_MODEL)
     )
+    set_aside = set_aside or incompatible or pending
     if not force and not upgrade and not set_aside and not _enabled():
         return retrain_status(model)
     interval = _interval_days()
@@ -919,7 +939,7 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     # failure. A model that can never be fitted (no PV sensor) must not put
     # the other one through a fresh duel on a three-day holdout every day.
     only: set[str] | None = None
-    if changed_periods and not force and (models_dir / "load_quantiles_v1" / "bundle.json").exists():
+    if changed_periods and not foreign and not force and (models_dir / "load_quantiles_v1" / "bundle.json").exists():
         only = {"pv"}
     if not force and not upgrade and last:
         age = datetime.now(UTC) - datetime.fromisoformat(last)
@@ -948,6 +968,13 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     result = {"started_utc": datetime.now(UTC).isoformat(), "models": {}}
     try:
         audit = _audit_frame()
+        if "inverter_set" in site:
+            # Keep the hourly grid for lag features, but never fit a foreign reading.
+            stamps = audit.get("inverter_set", pd.Series(index=audit.index, dtype=object))
+            current = stamps.eq(target).fillna(False) if target is not None else stamps.isna()
+            audit = audit.where(current)
+            if audit.dropna(how="all").empty:
+                raise ValueError("no history for the current inverter set")
     except (OSError, ValueError) as error:
         # No audit yet (fresh install before its first history pull): do not
         # stamp the attempt, or the next try would wait a whole interval.
@@ -1013,6 +1040,12 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     # retried on every run, only on the schedule or the next settings change.
     state["pv_geometry_tried"] = _panel_key(site)
     state["pv_periods"] = periods
+    state["set_tried"] = target
+    if pending or changed_periods or incompatible:
+        state["pv_rebuild_pending"] = (
+            result["models"]["pv"].get("status") == "failed"
+            or any(_incompatible_models(models_dir, site))
+        )
     state["models"] = result["models"]
     _save_state(state, model)
     return retrain_status(model)

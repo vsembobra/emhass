@@ -123,3 +123,12 @@ def test_ecmwf_joins_before_v3_is_ready():
     entry["ecmwf_kw"] = None
     assert ensemble_v3.blend_cold(entry, plan, paired, [0.0] * n, [1.4] * n, report) == plan
     json.dumps(report)
+
+
+def test_unverified_sensor_has_stable_isolated_history(tmp_path):
+    switch(tmp_path, shared(None))
+    opts = {"entity_pv_power": NEW}
+    pending = pv_source.load(tmp_path, opts)["_pv_source"]
+    assert pending and pending.startswith("pv:")
+    pv_source.check(tmp_path, opts, shared(2), NOW + timedelta(days=1))
+    assert pv_source.load(tmp_path, opts)["_pv_source"] == pending

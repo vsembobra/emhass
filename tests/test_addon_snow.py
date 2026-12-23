@@ -114,16 +114,17 @@ def test_production_before_or_during_the_snowfall_does_not_count():
     assert snow.covered(state)
 
 
-def test_forecast_snowfall_closes_from_its_hour():
+def test_forecast_snowfall_reduces_from_its_hour():
     state = snow.update({}, _weather({_h(10): 10.0}), _audit({}), _log(), NOW)
     assert not snow.covered(state)
-    mask = (snow.factor(state, pd.date_range(HOUR, periods=48, freq="h")) <= 0.0)
+    mask = snow.factor(state, pd.date_range(HOUR, periods=48, freq="h")) < 1.0
     assert not mask[:10].any() and mask[10:].all()
 
 
-def test_snow_falling_this_hour_closes_from_now():
+def test_snow_falling_this_hour_reduces_from_now():
     state = snow.update({}, _weather({_h(0): 10.0}), _audit({}), _log(), NOW)
-    assert (snow.factor(state, pd.date_range(HOUR, periods=3, freq="h")) <= 0.0).all()
+    factor = snow.factor(state, pd.date_range(HOUR, periods=3, freq="h"))
+    assert ((0 < factor) & (factor < 1)).all()
 
 
 def test_the_closure_outlives_the_weather_window():
@@ -182,7 +183,7 @@ from tests.test_addon_pipeline_run import fake_site  # noqa: E402, F401
 
 # The simulated snowfall must occur at night. Daylight readings prove the panels clear.
 @time_machine.travel(datetime(2026, 12, 21, 2, tzinfo=UTC), tick=False)
-def test_a_run_under_fresh_snow_plans_without_sun(fake_site, monkeypatch):  # noqa: F811
+def test_fresh_snow_preserves_expected_sun_but_no_pessimistic_sun(fake_site, monkeypatch):  # noqa: F811
     clear_sky = pipeline.archive_weather
 
     def snowy(site):
@@ -195,9 +196,10 @@ def test_a_run_under_fresh_snow_plans_without_sun(fake_site, monkeypatch):  # no
     monkeypatch.setattr(pipeline, "archive_weather", snowy)
     report = pipeline.run()
     assert report["data"]["snow"]["covered"] is True
-    assert report["data"]["snow"]["closed_hours"] == pipeline.PLAN_HOURS
-    assert report["data"]["snow"]["loss_pct"] == 100
-    assert max(report["hourly"]["pv_p50_kw"]) == 0.0
+    assert report["data"]["snow"]["closed_hours"] == 0
+    assert report["data"]["snow"]["loss_pct"] == 63
+    assert max(report["hourly"]["pv_p50_kw"]) > 0.0
+    assert max(report["hourly"]["pv_p10_kw"]) == 0.0
     assert "Снег на панелях" in report["notification"]
     [entry] = learning.read_forecast_log(fake_site["data"] / "forecast_log.jsonl")
     assert max(entry["pv_p50_before_snow"]) > 0.0  # the snow-free forecast, for the reopening
@@ -326,7 +328,7 @@ def test_the_depth_of_the_snow_is_unknown_so_the_scenarios_part_ways():
     assert _left(thin, "p10") == 0.0 and _left(deep, "p10") == 0.0
     assert _left(thin, "p90") == 1.0 and _left(deep, "p90") == 1.0
     assert _left(thin, "p50") == pytest.approx(np.exp(-1.0), abs=1e-3)  # about a third
-    assert _left(deep, "p50") == 0.0  # 6 cm: nothing to speak of
+    assert _left(deep, "p50") == pytest.approx(np.exp(-1.0))
     # More snow on a covered array thickens the layer, also below the covering rate.
     more = snow.update({}, _mild({_h(-2): 1.0, _h(-1): 0.5}, -5.0), night, _log(), NOW, [(45.0, 5.0)])
     assert more["depth_cm"] == 1.5
@@ -343,3 +345,10 @@ def test_proven_cover_closes_every_scenario():
     dead = snow.update({}, _mild({_h(-20): 2.0}, 5.0), _audit({}), _log(), NOW, [(60.0, 5.0)])
     assert dead["held"]
     assert [_left(dead, q) for q in ("p10", "p50", "p90")] == [0.0, 0.0, 0.0]
+
+
+def test_curtailment_does_not_confirm_opaque_snow():
+    audit = _audit({}).assign(pv_filter="possible_curtailment")
+    state = snow.update({}, _weather({_h(-5): 10.0}), audit, _log(), NOW)
+    assert not state["held"]
+    assert _left(state, "p10") == 0 < _left(state, "p50") < _left(state, "p90")
