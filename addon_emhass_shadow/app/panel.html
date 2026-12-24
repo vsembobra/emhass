@@ -39,6 +39,11 @@
     border: 0; background: var(--card); color: var(--text); }
   .chart-dialog[open] { display: flex; flex-direction: column; }
   .chart-dialog::backdrop { background: var(--bg); }
+  #pv-change { margin:auto; width:min(460px,94vw); color:var(--text); }
+  #pv-change::backdrop { background:#0009; }
+  #pv-change form { display:grid; gap:12px; }
+  #pv-change label { display:grid; gap:4px; overflow-wrap:anywhere; }
+  #pv-change input { width:100%; min-width:0; padding:9px; background:var(--bg); color:var(--text); color-scheme:dark; border:1px solid var(--border); border-radius:8px; }
   .chart-dialog-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
   .chart-dialog-head h2 { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; }
   .chart-dialog-head button { flex-shrink: 0; min-height:44px; }
@@ -1252,6 +1257,7 @@
 <div id="guide-footer"></div>
 </section>
 </main>
+<dialog id="pv-change" class="card" aria-labelledby="pv-change-title"></dialog>
 <dialog id="chart-dialog" class="chart-dialog" aria-labelledby="chart-dialog-title">
   <div class="chart-dialog-head"><h2 id="chart-dialog-title"></h2><button type="button" id="chart-close" class="secondary" autofocus data-i18n="chart_close">Закрыть ✕</button></div>
 </dialog>
@@ -2577,8 +2583,67 @@ function archiveArray(button) {
   start.value = '';
   addPastArray(values);
 }
+function savedMainArray(meta) {
+  const main = {name:meta.panel_name?.value || 'Поле 1'};
+  for (const key of ['kwp','tilt_deg','azimuth_deg','inverter','mppt','start'])
+    main[key] = meta['panel_'+key]?.value ?? '';
+  return main;
+}
+function pvPeriodChanges(meta, options, orders) {
+  const changes = [];
+  const number = v=>Number(String(v).replace(',','.'));
+  function check(old, next, index) {
+    if (!old) return; // Newly added array.
+    const angle = ['tilt_deg','azimuth_deg'].some(k=>number(old[k])!==number(next[k]));
+    if (!angle && !(old.mppt && old.mppt!==next.mppt)) return;
+    const same = a=>(a.mppt||a.name)===(old.mppt||old.name);
+    const prior = (meta.pv_history.value || []).filter(same).map(a=>a.until).sort().at(-1);
+    const start = old.start || prior || meta.panel_start?.changes?.[old.mppt]?.date || '';
+    if (options.pv_history?.some(a=>same(a) && a.until>start)) return;
+    changes.push({old:{...old,start},index,date:next.start && next.start>start ? next.start : ''});
+  }
+  const main = savedMainArray(meta);
+  const next = {...main};
+  for (const k of Object.keys(main)) next[k] = options['panel_'+k] ?? main[k];
+  check(main,next,-1);
+  options.extra_pv_arrays?.forEach((a,i)=>check(meta.extra_pv_arrays.value?.[orders[i]],a,i));
+  return changes;
+}
+async function confirmPvPeriods(options) {
+  if (PanelState.stationCheck(lastSetup).fresh) return true;
+  const meta = Object.fromEntries(lastSetup.groups.flatMap(g=>g.items).map(m=>[m.key,m]));
+  const changes = pvPeriodChanges(meta,options,pvRows().map(row=>row.dataset.order));
+  if (!changes.length) return true;
+  const dialog = document.getElementById('pv-change');
+  dialog.innerHTML = '<form method="dialog"><h2 id="pv-change-title">'+copyFor('Панели переставили?', 'Did the panels move?')+
+    '</h2><p>'+copyFor('Для каждого массива укажите первый день с новым углом или подключением MPPT по времени станции. Прежние настройки сохранятся в истории.',
+      'Enter the first day with the new orientation or MPPT connection in station time. The previous settings will be saved in PV history.')+'</p>'+
+    changes.map(({old,date})=>{
+      const min = old.start ? new Date(Date.parse(old.start)+86400000).toISOString().slice(0,10) : '';
+      return '<label>'+esc(old.name)+'<input type="date" required min="'+esc(min)+'" value="'+esc(date)+'"></label>';
+    }).join('')+
+    '<button value="archive">'+copyFor('Сохранить с историей','Save with history')+'</button>'+
+    '<button value="correct" class="secondary" formnovalidate>'+copyFor('Только исправить настройки','Just correct settings')+'</button>'+
+    '<button value="cancel" class="secondary" formnovalidate>'+copyFor('Отмена','Cancel')+'</button></form>';
+  dialog.returnValue = '';
+  await new Promise(resolve=>{
+    dialog.addEventListener('close',resolve,{once:true});
+    dialog.showModal();
+  });
+  if (dialog.returnValue!=='archive') return dialog.returnValue==='correct';
+  const dates = dialog.querySelectorAll('input');
+  options.pv_history = [...(options.pv_history || meta.pv_history.value || [])];
+  changes.forEach(({old,index},i)=>{
+    const until = dates[i].value;
+    options.pv_history.push({...old,until});
+    if (index<0) options.panel_start = until;
+    else options.extra_pv_arrays[index].start = until;
+  });
+  return true;
+}
 function renderArrays(items, pending) {
   const root = document.getElementById('pv-editor');
+  const orders = pvRows().map(row=>row.dataset.order);
   const meta = Object.fromEntries(items.map(m=>[m.key,m]));
   wireObserver?.disconnect();
   root.replaceChildren();
@@ -2586,9 +2651,7 @@ function renderArrays(items, pending) {
   root.dataset.search = 'инверторы и массивы inverters and arrays аккумулятор батарея батареи акб battery soc capacity_kwh солнечные панели solar panels panel_kwp panel_tilt_deg panel_azimuth_deg panel_inverter extra_pv_arrays';
   const owners = pvOwners();
   const edits = Object.fromEntries(pending.map(e=>[e.key,e.value]));
-  const main = {name:meta.panel_name?.value || 'Поле 1'};
-  for (const key of ['kwp','tilt_deg','azimuth_deg','inverter','mppt','start'])
-    main[key] = meta['panel_'+key]?.value ?? '';
+  const main = savedMainArray(meta);
   const arrays = meta.extra_pv_arrays.value || [];
   const notices = document.getElementById('pv-start-notice');
   const changes = meta.panel_start?.changes || {};
@@ -2646,7 +2709,8 @@ function renderArrays(items, pending) {
   const slots = root.querySelectorAll('.pv-rows');
   const append = (a,order) => slots[Math.max(0,owners.indexOf(a.inverter))].insertAdjacentHTML('beforeend',pvRow(a,order,owners,meta));
   append(main,null);
-  (edits.extra_pv_arrays || arrays).forEach(append);
+  if (edits.extra_pv_arrays) edits.extra_pv_arrays.forEach((a,i)=>append(a,orders[i] ?? i));
+  else arrays.forEach(append);
 }
 
 function editSensors(index) {
@@ -2668,7 +2732,9 @@ function addArray(button) {
   const name = () => copyFor('Массив ','Array ')+n;
   while (names.includes(name())) n++;
   const item = {name:name(),inverter:owners[slots.indexOf(slot)],kwp:1,tilt_deg:30,azimuth_deg:180};
-  slot.insertAdjacentHTML('beforeend',pvRow(item,Number(rows.at(-1)?.dataset.order ?? -1)+1,owners,{}));
+  const saved = JSON.parse(document.getElementById('opt-extra_pv_arrays').dataset.original);
+  const order = Math.max(saved.length,Number(rows.at(-1)?.dataset.order ?? -1)+1);
+  slot.insertAdjacentHTML('beforeend',pvRow(item,order,owners,{}));
   onOptionInput();
   slot.lastElementChild.querySelector('input').select();
 }

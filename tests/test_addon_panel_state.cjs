@@ -673,3 +673,54 @@ test('daily solar diagnostics separate limited generation and observations and t
   assert.match(result, /3 → 2 кВт·ч/);
   assert.match(result, /не влияет на план/);
 });
+
+const savedMain = {name:'Roof',kwp:4,tilt_deg:30,azimuth_deg:180,mppt:'sensor.a',start:'2026-03-01',inverter:''};
+const savedExtra = {...savedMain,name:'Kitchen',mppt:'sensor.b',tilt_deg:50,start:''};
+const pvMeta = {
+  ...Object.fromEntries(Object.entries(savedMain).map(([k,value])=>['panel_'+k,{value}])),
+  extra_pv_arrays:{value:[savedExtra]},pv_history:{value:[]}
+};
+function pvChanges(options, orders=[0], meta=pvMeta) {
+  const source = panelHtml.slice(panelHtml.indexOf('function savedMainArray('),panelHtml.indexOf('function renderArrays('));
+  return JSON.parse(JSON.stringify(vm.runInNewContext(source+'\npvPeriodChanges(meta,options,orders)',{meta,options,orders})));
+}
+test('panel move archives the saved angles and sensors, including both sides of an MPPT swap',()=>{
+  const options = {panel_tilt_deg:'42',panel_mppt:'sensor.b',extra_pv_arrays:[{...savedExtra,mppt:'sensor.a'}]};
+  const meta = {...pvMeta,panel_start:{...pvMeta.panel_start,changes:{'sensor.b':{date:'2026-06-01'}}}};
+  const changes = pvChanges(options,[0],meta);
+  assert.deepEqual(changes.map(c=>c.old),[savedMain,{...savedExtra,start:'2026-06-01'}]);
+  assert.deepEqual(changes.map(c=>c.index),[-1,0]);
+  assert.equal(savedExtra.start,'');
+});
+test('new rows, equivalent angles and manually archived periods do not create duplicate history',()=>{
+  assert.deepEqual(pvChanges({panel_tilt_deg:'30,0',extra_pv_arrays:[{...savedExtra,tilt_deg:20}]},[1]),[]);
+  assert.deepEqual(pvChanges({panel_azimuth_deg:'195',pv_history:[{...savedMain,until:'2026-11-04'}]}),[]);
+  const older = {...savedExtra,until:'2026-01-05'};
+  const changes = pvChanges({extra_pv_arrays:[{...savedExtra,tilt_deg:20}]},[0],{...pvMeta,pv_history:{value:[older]}});
+  assert.equal(changes[0].old.start,older.until);
+});
+test('PV dialog saves dates together, permits corrections and cancels without a write',async()=>{
+  const source = panelHtml.slice(panelHtml.indexOf('function savedMainArray('),panelHtml.indexOf('function renderArrays('));
+  for (const action of ['archive','correct','cancel','']) {
+    const options = {panel_tilt_deg:'45',extra_pv_arrays:[{...savedExtra,azimuth_deg:190}]};
+    const original = structuredClone(options);
+    const dialog = {
+      addEventListener(event,fn){this.close=fn;},
+      showModal(){this.returnValue=action; this.close();},
+      querySelectorAll(){return [{value:'2026-11-04'},{value:'2026-11-05'}];}
+    };
+    const ok = await vm.runInNewContext(source+'\nconfirmPvPeriods(options)',{
+      options,PanelState:{stationCheck:()=>({fresh:false})},pvRows:()=>[{dataset:{order:'0'}}],
+      lastSetup:{groups:[{items:Object.entries(pvMeta).map(([key,m])=>({key,...m}))}]},
+      document:{getElementById:()=>dialog},esc:String,copyFor:ru=>ru
+    });
+    assert.equal(ok,action==='archive'||action==='correct');
+    if (action!=='archive') { assert.deepEqual(options,original); continue; }
+    assert.equal(options.panel_start,'2026-11-04');
+    assert.equal(options.extra_pv_arrays[0].start,'2026-11-05');
+    assert.deepEqual(JSON.parse(JSON.stringify(options.pv_history)),[
+      {...savedMain,until:'2026-11-04'},{...savedExtra,until:'2026-11-05'}
+    ]);
+    assert.deepEqual(pvMeta.pv_history.value,[]);
+  }
+});

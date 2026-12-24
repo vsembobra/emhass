@@ -945,7 +945,13 @@ distinct MPPT sensors. Detection requires at least two arrays and evidence
 of zero output while another array was producing. Check the suggested date
 on the dashboard, especially after repairs. A manual date takes priority.
 
-Before editing capacity or orientation, choose **Replace or retire** to copy
+When you change the tilt, azimuth or an existing MPPT assignment, edit all
+affected arrays before saving. In **Did the panels move?**, enter the first
+local day of the new configuration for each array. **Save with history**
+records the previous settings and updates **In operation since**. If you
+are fixing a typo, choose **Just correct settings** to keep the same period.
+
+Before a capacity-only change or removal, choose **Replace or retire** to copy
 the old settings to **PV history** (`pv_history`). Enter the first date of
 the new configuration in `until`. Update the current array or remove the
 retired extra array. The same MPPT inherits the change date if its start

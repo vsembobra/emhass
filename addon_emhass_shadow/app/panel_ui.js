@@ -1236,9 +1236,16 @@ async function saveSettings() {
   let rejectedErrors;
   button.disabled = cancel.disabled = true; button.textContent = t('btn_saving'); savingSettings = true;
   try {
+    if (['panel_tilt_deg','panel_azimuth_deg','panel_mppt','extra_pv_arrays'].some(k=>k in options)
+        && !await confirmPvPeriods(options)) return;
     const response = await fetch('api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({options,lang:LANG})});
     const result = await response.json();
-    if (!response.ok && result.errors && Object.keys(result.errors).length) { rejectedErrors = result.errors; return; }
+    if (!response.ok && result.errors && Object.keys(result.errors).length) {
+      // History added by the dialog has no dirty field to display an inline error.
+      if (result.errors.pv_history && !snapshots.has('pv_history')) alert(result.errors.pv_history);
+      rejectedErrors = result.errors;
+      return;
+    }
     if (!response.ok || result.error) throw new Error(result.error || response.status);
     if (result.rejected?.length) alert(t('saved_rejected')+result.rejected.join(', '));
     inputs.forEach(el=>{
