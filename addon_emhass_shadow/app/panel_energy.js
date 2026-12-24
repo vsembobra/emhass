@@ -18,7 +18,8 @@ const EnergyStats = (() => {
   const range = (a,b) => a === b ? day(a,true) : day(a,a.slice(0,4)!==b.slice(0,4))+' – '+day(b,true);
   const clock = iso => iso.slice(11,16);
   const dateAt = (iso,n) => new Date(Date.parse(iso.slice(0,10))+n*86400000).toISOString().slice(0,10);
-  const complete = (row,k) => Number.isFinite(row[k]) && row[ports[k]+'_s'] >= row.seconds-0.001;
+  const coverage = (row,k) => row.coverage?.[k] ?? row[ports[k]+'_s'] ?? 0;
+  const complete = (row,k) => Number.isFinite(row[k]) && coverage(row,k) >= row.seconds-0.001;
   const estimated = (row,k) => row.estimated?.includes(k);
   const precision = v => v>0 && v<0.1 ? 4 : 2;
   const value = (row,k) => (row[k] == null ? '' : !complete(row,k) ? '* ' : estimated(row,k) ? '≈ ' : '')+fmt(row[k],precision(row[k]));
@@ -45,9 +46,10 @@ const EnergyStats = (() => {
   function csv(rows) {
     const number = v => v==null ? '' : v.toFixed(precision(v)).replace('.',tr(',','.'));
     return [[tr('Начало','Start'),...fields.map(k=>name(k)+' ('+t('unit_kwh')+')'),
-      ...['seconds','grid_s','home_s','solar_s','battery_s','estimated']],
+      ...['seconds','grid_s','home_s','solar_s','battery_s','estimated'],
+      ...fields.map(k=>k+'_meter_s'),...fields.map(k=>k+'_coverage_s')],
     ...rows.map(r=>[r.start,...fields.map(k=>number(r[k])),r.seconds,r.grid_s,r.home_s,r.solar_s,r.battery_s,
-      (r.estimated||[]).join(',')])].map(r=>r.join(';')).join('\r\n');
+      (r.estimated||[]).join(','),...fields.map(k=>r.meter_s?.[k]||0),...fields.map(k=>coverage(r,k))])].map(r=>r.join(';')).join('\r\n');
   }
 
   function download() {
@@ -77,7 +79,7 @@ const EnergyStats = (() => {
       period=k;
       load(true);
     });
-    buttons('views',{charts:tr('Графики','Charts'),balance:tr('Баланс','Balance'),table:tr('Таблица','Table')},
+    buttons('views',{charts:tr('Графики','Charts'),balance:tr('Баланс','Balance')},
       view,k=>{ view=k; render(); });
     if(!data) { el('period').querySelector('[data-key=custom]').disabled=true; return; }
     const input = (id,val,label)=>'<input type="date" id="stats-'+id+'" aria-label="'+label+
@@ -172,45 +174,39 @@ const EnergyStats = (() => {
     zr.on('click',chartClick);
   }
 
-  function table(rows) {
-    const maximum=fields.map(k=>Math.max(...rows.map(r=>r[k]||0)));
-    const axis=labels(rows), hourly=data.first===data.last;
-    el('detail').innerHTML='<div class="daily-head"><b>'+tr('Энергия','Energy')+', '+t('unit_kwh')+
-      '</b><button id="stats-download">'+tr('Скачать CSV','Download CSV')+'</button></div>'+
-      '<div class="stats-scroll"><table><thead><tr><th>'+ (hourly?tr('Час','Hour'):tr('Дата','Date'))+'</th>'+
-      fields.map(k=>'<th style="color:'+colors[k]+'">'+direction(k)+name(k)+'</th>').join('')+'</tr></thead><tbody>'+
-      rows.map((r,i)=>'<tr><td>'+(hourly?esc(axis[i]):'<button data-day="'+i+'">'+esc(axis[i])+'</button>')+'</td>'+
-        fields.map((k,j)=>'<td>'+value(r,k)+'<i style="background:'+colors[k]+';width:'+
-          (r[k]?100*r[k]/maximum[j]:0)+'%"></i></td>').join('')+'</tr>').join('')+
-      '</tbody><tfoot><tr><td>'+tr('Итого','Total')+'</td>'+fields.map(k=>'<td>'+value(data.totals,k)+'</td>').join('')+
-      '</tr></tfoot></table></div>';
-    el('download').onclick=download;
-    el('detail').querySelector('tbody').onclick=e=>{if(e.target.dataset.day!=null) inspect(+e.target.dataset.day);};
-  }
-
-  function balance(r) {
+  function balanceHTML(r,colors) {
     const left=['solar','import','discharge'], right=['home','export','charge'];
     const side=keys=>'<div>'+keys.map(k=>'<span data-port="'+k+'" style="color:'+colors[k]+'">'+name(k)+'<b>'+value(r,k)+'</b></span>').join('')+'</div>';
     const sum=keys=>keys.reduce((v,k)=>v+(r[k]||0),0);
     const input=sum(left),output=sum(right),scale=Math.max(input,output);
     const valid=fields.every(k=>complete(r,k) && !estimated(r,k));
     let ribbons='';
-    if(valid && scale>0) [left,right].forEach((keys,i)=>{
+    if(scale>0) [left,right].forEach((keys,i)=>{
       let y=150-70*sum(keys)/scale;
       for(const [n,k] of keys.entries()) {
+        if(!(r[k]>0)) continue;
         const h=140*r[k]/scale,a=67+83*n-h/2;
+        const outline=h<2 ? ' stroke="'+colors[k]+'" stroke-width="1.5" vector-effect="non-scaling-stroke"' : '';
         ribbons+='<g data-port="'+k+'" '+(i?'transform="translate(500 0) scale(-1 1)"':'')+' fill="'+colors[k]+'">'+
-          '<path opacity=".68" d="M6 '+a+'C120 '+a+' 130 '+y+' 246 '+y+'v'+h+'C130 '+(y+h)+' 120 '+(a+h)+' 6 '+(a+h)+'Z"/>'+
+          '<path opacity=".68"'+outline+' d="M6 '+a+'C120 '+a+' 130 '+y+' 246 '+y+'v'+h+'C130 '+(y+h)+' 120 '+(a+h)+' 6 '+(a+h)+'Z"/>'+
           '<rect y="'+a+'" width="6" height="'+h+'"/></g>';
         y+=h;
       }
     });
-    el('detail').innerHTML='<div class="daily-head"><b>'+tr('Поступило','In')+'</b>'+t('unit_kwh')+'<b>'+tr('Ушло','Out')+'</b></div>'+
+    const note = !fields.some(k=>Number.isFinite(r[k])) ?
+      tr('Нет показаний за выбранный период.','No readings for this period.') :
+      tr('Показаны доступные потоки. Для расчёта разницы нужны полные данные без оценок.',
+        'Available flows are shown. The difference requires complete readings without estimates.');
+    return '<div class="daily-head"><b>'+tr('Поступило','In')+'</b>'+t('unit_kwh')+'<b>'+tr('Ушло','Out')+'</b></div>'+
       '<div class="streams">'+side(left)+'<svg aria-hidden="true" viewBox="0 0 500 300" preserveAspectRatio="none">'+
       ribbons+'</svg>'+side(right)+'</div><p class="sub">'+(valid?
         tr('Разница между входом и выходом','Input minus output')+' '+fmt(input-output)+' '+t('unit_kwh')+
         tr('. Включает потери и расхождения замеров.','. Includes losses and measurement differences.'):
-        tr('Для сверки нужны полные показания всех четырёх источников.','Reconciliation requires complete readings for all four channels.'))+'</p>';
+        note)+'</p>';
+  }
+
+  function balance(r) {
+    el('detail').innerHTML=balanceHTML(r,colors);
     const streams=el('detail').querySelector('.streams');
     const highlight=key=>streams.querySelectorAll('[data-port]').forEach(node=>{
       node.classList.toggle('faded',!!key && node.dataset.port!==key);
@@ -231,35 +227,41 @@ const EnergyStats = (() => {
     const until=running?' · '+tr('до ','until ')+clock(data.until):'';
     const missing=fields.some(k=>!complete(r,k));
     const step=view==='charts' && data.first===data.last ? (data.chart_rows?.length ?
-      tr(' · по 5 мин',' · 5 min intervals'):tr(' · по часам',' · hourly')) : '';
-    el('status').textContent=range(data.first,data.last)+until+' · '+data.zone+step+
+      tr(' · график по мощности за 5 мин',' · 5 min chart from power'):tr(' · по часам',' · hourly')) : '';
+    const metered = k=>r.meter_s?.[k] || 0;
+    const source=fields.every(k=>metered(k)>0 && metered(k)>=r.seconds-0.001) ?
+      tr('Счётчики Deye','Deye meters') : fields.some(k=>metered(k)>0) ?
+      tr('Deye и расчёт по мощности','Deye and power readings') : tr('По мощности','Power readings');
+    el('status').textContent=range(data.first,data.last)+until+' · '+data.zone+step+' · '+source+
       (missing?tr(' · * Неполные данные. Прочерк означает отсутствие замеров.',' · * Partial data. A dash means no readings.'):'')+
       (r.estimated.length?tr(' · ≈ Оценка по часовым средним.',' · ≈ Estimated from hourly means.'):'')+
       (data.recorder_error?tr(' · Recorder недоступен.',' · Recorder unavailable.'):'');
     el('totals').innerHTML=fields.slice(0,4).map(k=>{
       const delta=data.comparable?change(r,old,k):null;
-      const below=!complete(r,k)?tr('Замеры ','Coverage ')+fmt((r[ports[k]+'_s']||0)/3600,2)+' / '+fmt(r.seconds/3600,2)+' '+t('hours_unit'):
+      const below=!complete(r,k)?tr('Замеры ','Coverage ')+fmt(coverage(r,k)/3600,2)+' / '+fmt(r.seconds/3600,2)+' '+t('hours_unit'):
         delta==null?tr('Было ','Previously ')+value(old,k):((delta>0?'+':'')+fmt(delta,1)+'%');
       return '<div style="--tone:'+colors[k]+'"><span>'+direction(k)+name(k)+'</span><b>'+value(r,k)+'</b> <small>'+unit+'</small><br><small>'+below+'</small></div>';
     }).join('');
-    el('views').insertAdjacentHTML('beforeend','<small>'+tr('Сравнение с периодом ','Compared with ')+
+    el('views').insertAdjacentHTML('beforeend','<button type="button" id="stats-download">'+
+      tr('Скачать CSV','Download CSV')+'</button><small>'+tr('Сравнение с периодом ','Compared with ')+
       range(data.back,priorLast)+(running && data.comparable?' · '+clock(data.prior_until):'')+'</small>');
+    el('download').onclick=download;
     const net=r.import-r.export;
     const loadMark=estimated(r,'home')?'≈ ':!complete(r,'home') && r.home!=null?'* ':'';
     el('summary').innerHTML='<span>'+tr('Средняя нагрузка','Average load')+' <b>'+loadMark+fmt(data.average)+' '+t('unit_kw')+'</b></span>'+
       '<span>'+tr('Макс. за полный час','Highest hourly mean')+' <b>'+(data.peak?loadMark+fmt(data.peak.kw)+' '+t('unit_kw')+
         ' · '+day(data.peak.start)+' '+clock(data.peak.start):'—')+'</b></span>'+
-      '<span>'+tr('Из сети минус отдача','Net import')+' <b>'+(complete(r,'import')?fmt(net)+' '+unit:'—')+'</b></span>';
+      '<span>'+tr('Из сети минус отдача','Net import')+' <b>'+(complete(r,'import') && complete(r,'export')?fmt(net)+' '+unit:'—')+'</b></span>';
     el('help').textContent=tr('Как рассчитаны показатели','How totals are calculated');
     el('method').innerHTML=tr(
-      'Для нагрузки и солнца используем пятиминутную статистику Home Assistant или показания мощности. Для сети и АКБ складываем мощность инверторов в каждый момент. Импорт и отдача, заряд и разряд учитываются раздельно до округления. Старые часовые средние сети не показывают смену направления. Такие часы пропускаются. Для дома и солнца оценка по средним помечена ≈. Средняя нагрузка учитывает только время с показаниями.',
-      'Load and solar use five-minute Home Assistant statistics or power readings. Grid and battery power are summed across inverters at each instant. Import, export, charge and discharge are integrated separately before rounding. Old grid means cannot resolve reversals and are omitted. Hourly estimates for load and solar are marked ≈. Average load uses the measured duration.')+
-      '<br>'+[...new Set(Object.values(ports))].map(k=>t('power_'+k)+' '+fmt(r[k+'_s']/3600)+' / '+fmt(r.seconds/3600)+' '+t('hours_unit')).join(' · ');
+      'За сегодня используем суточные счётчики Deye. Для других периодов берём изменения накопительных счётчиков. Если показания недоступны, рассчитываем энергию по мощности отдельно для каждого направления. Пятиминутный график показывает расчёт по мощности, поэтому сумма точек может отличаться от показаний счётчика.',
+      'Today uses daily Deye counters. Other periods use changes in lifetime counters. Missing readings are calculated from power for each direction. Five-minute charts use power readings and can differ from meter totals.')+
+      '<br>'+tr('По счётчикам / всего с данными, ч','Metered / total coverage, h')+'<br>'+
+      fields.map(k=>name(k)+' '+fmt(metered(k)/3600,2)+' / '+fmt(coverage(r,k)/3600,2)).join(' · ');
     el('body').hidden=false;
     el('chart').hidden=view!=='charts';
     el('detail').hidden=view==='charts';
     if(view==='charts') plot(data.chart_rows?.length ? data.chart_rows : data.rows);
-    else if(view==='table') table(data.rows);
     else balance(r);
   }
 
@@ -295,5 +297,5 @@ const EnergyStats = (() => {
     if(period==='custom' && el('from') && (el('from').value!==anchor || el('to').value!==end)) return;
     if(!request && (!data || data.last===data.today) && !el('dates').contains(document.activeElement)) load();
   }
-  return {palette,value,load,refresh,render,labels,tickStep,change,series,csv};
+  return {palette,value,balanceHTML,load,refresh,render,labels,tickStep,change,series,csv};
 })();

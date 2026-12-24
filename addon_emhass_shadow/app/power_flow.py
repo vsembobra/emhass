@@ -1,11 +1,13 @@
 """Read-only telemetry for the overview, independent of the planner's HA snapshot."""
 
+import asyncio
 import time
 from bisect import bisect_left
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import aiohttp
+import discovery
 import pipeline
 
 FIELDS = {
@@ -149,6 +151,70 @@ DIRECTIONS = {
 }
 
 
+# Solarman profile items remain stable when the owner renames HA entities.
+COUNTERS = {
+    "import": "energy_import",
+    "export": "energy_export",
+    "charge": "battery_charge",
+    "discharge": "battery_discharge",
+    "home": "load_consumption",
+    "solar": "production",
+}
+
+
+def counter_sources(ports):
+    """Match each configured power input to counters on that same inverter."""
+    try:
+        registry = asyncio.run(pipeline._ws_request({"type": "config/entity_registry/list"}, timeout=5))
+    except (aiohttp.ClientError, OSError, RuntimeError, KeyError, ValueError):
+        return {}, {}
+    devices, items = {}, {}
+    for entry in registry or []:
+        if not isinstance(entry, dict) or entry.get("platform") != "solarman" or entry.get("disabled_by"):
+            continue
+        device = (entry.get("config_entry_id"), entry.get("device_id"))
+        entity = entry.get("entity_id", "")
+        if not all(device) or not entity.startswith("sensor."):
+            continue
+        role = discovery._item_key(entry)
+        devices[entity] = (device, role)
+        items[device, role] = entity
+    daily, totals = {}, {}
+    for port, pairs in ports.items():
+        # A single inverter's meter cannot represent a site-wide net sum.
+        if len(pairs) != 1:
+            continue
+        device, role = devices.get(pairs[0][0], (None, None))
+        expected = {"home": "load", "solar": "pv"}.get(port, port)
+        if role != expected + "_power_sensor":
+            continue
+        for name in DIRECTIONS[port]:
+            for prefix, counters in (("today", daily), ("total", totals)):
+                if sensor := items.get((device, f"{prefix}_{COUNTERS[name]}_sensor")):
+                    counters[name] = sensor
+    return daily, totals
+
+
+def counter_states(counters, midnight=None):
+    """Read current kWh. A positive reading left over from yesterday is stale."""
+    result = {}
+    for key, entity in counters.items():
+        try:
+            state = pipeline.ha_get("/api/states/" + entity, timeout=3, fresh=True)
+            scale = {"Wh": 0.001, "kWh": 1, "MWh": 1000}.get(state["attributes"]["unit_of_measurement"])
+            value = pipeline._finite(state.get("state"))
+            if value is None or value < 0 or scale is None:
+                continue
+            if midnight and value:
+                updated = pipeline._state_at(state)
+                if updated is None or updated < midnight:
+                    continue
+            result[key] = value * scale
+        except (OSError, KeyError, TypeError, ValueError):
+            continue
+    return result
+
+
 def intervals(ports, history, spans):
     """Split at UTC boundaries before rounding. Keep the state at each left edge."""
     samples = {
@@ -171,11 +237,32 @@ def intervals(ports, history, spans):
 
 def today(opts, now=None):
     """Energy since site midnight, independent of the optimization cycle."""
-    global _prefix
     now = now or datetime.now(UTC)
     tz = ZoneInfo(opts["time_zone"])
     midnight = datetime.combine(now.astimezone(tz).date(), datetime.min.time(), tz).astimezone(UTC)
     ports = Sensors(opts).ports
+    daily, _ = counter_sources(ports)
+    readings = counter_states(daily, midnight)
+    if readings.keys() == COUNTERS.keys():
+        return dict(readings, partial=[])
+    try:
+        result = _power_today(ports, midnight, now)
+    except (OSError, ValueError):
+        if not readings:
+            raise
+        result = {"partial": []}
+    result.update(readings)
+    result["partial"] = [
+        port for port in result["partial"] if not all(k in readings for k in DIRECTIONS[port])
+    ]
+    result["partial_fields"] = [
+        key for port in result["partial"] for key in DIRECTIONS[port] if key not in readings
+    ]
+    return result
+
+
+def _power_today(ports, midnight, now):
+    global _prefix
     start, base = midnight, {}
     cached = _prefix
     if cached and cached[:2] == (midnight, ports) and cached[2] <= now:

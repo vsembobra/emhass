@@ -1073,15 +1073,18 @@ Select **Solar Reserve** in the Home Assistant sidebar.
   Open **Full report** under **Why this plan?** for the complete explanation.
   Select a time zone in the inverter schedule to compare the current setting
   with the plan. The command journal shows what was actually sent.
-- **History → Energy** shows charts, a balance and a downloadable table for
-  the same local day, calendar week, month or inclusive date range. Open it
-  from **Statistics** on the live flow card. Select a day for hourly readings.
-  Red bars above zero show imports and green bars below zero show exports.
-  The add-on integrates both directions separately from combined inverter
-  power before rounding. It keeps hourly totals and retrieves older readings
-  from Recorder when available. A dash means missing data, an asterisk marks
-  incomplete coverage and ≈ marks consumption or generation estimated from
-  old hourly means. A signed mean alone cannot recover both grid directions.
+- **History → Energy** shows charts and a balance for a local day, calendar
+  week, month or inclusive date range. Open it from **Statistics** on the
+  live flow card. Both views offer **Download CSV**. Red bars above zero
+  show imports and green bars below zero show exports.
+  For Deye via Solarman, today's overview and day totals use daily energy
+  counters on the configured inverter. Other periods use hourly changes
+  in lifetime counters from Home Assistant statistics. Missing readings
+  fall back to integrated power per direction. Five-minute charts show
+  power-derived energy, so the points can differ from the meter total.
+  A dash means missing data, an asterisk marks incomplete coverage and ≈
+  marks estimates from old hourly means. Available flows remain visible
+  even when the balance cannot be reconciled.
 - **History** also shows daily data for 14 days (with **Forecast before sunrise**,
   the last run before the hour containing sunrise, next to **Actual**), import savings over
   24 hours (planned, recomputed with the measured sun and load, and by the

@@ -57,3 +57,27 @@ test('day axes use aligned time labels for 288 readings on desktop and mobile',(
   assert.equal(stats.tickStep(12,340),2);
   assert.match(stats.csv([{start:'2026-06-17',export:0.003}]),/;;0,0030;/);
 });
+
+test('partial multiday balance keeps available ribbons but never claims reconciliation',()=>{
+  const row={seconds:172800,grid_s:172800,home_s:160000,solar_s:172800,battery_s:0,
+    import:8,export:1,home:12,solar:6,discharge:null,charge:null,estimated:['solar']};
+  const html=stats.balanceHTML(row,stats.palette(String));
+  assert.equal((html.match(/<path /g)||[]).length,4);
+  assert.ok(!html.includes('NaN'));
+  assert.ok(!html.includes('Разница между входом'));
+  assert.ok(html.includes('12'));
+});
+test('missing export does not mark metered import incomplete',()=>{
+  const row={seconds:7200,grid_s:3600,coverage:{import:7200,export:3600},import:2,export:.3};
+  assert.equal(stats.value(row,'import'),'2');
+  assert.equal(stats.value(row,'export'),'* 0.3');
+});
+
+test('a positive subpixel export stays visible on the monthly balance, while zero stays empty',()=>{
+  const row={seconds:7200,grid_s:7200,home_s:7200,solar_s:7200,battery_s:7200,
+    import:203.4,export:0.7,home:389.1,solar:224.1,charge:259.9,discharge:243};
+  const flow=stats.balanceHTML(row,stats.palette(String));
+  assert.match(flow,/stroke="grid-out"/);
+  assert.match(flow,/0\.7/);
+  assert.doesNotMatch(stats.balanceHTML({...row,export:0},stats.palette(String)),/<g data-port="export"/);
+});

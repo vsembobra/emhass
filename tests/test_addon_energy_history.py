@@ -388,3 +388,229 @@ def test_no_five_minute_chart_when_all_readings_are_missing(site):
     report = energy_history.report(site, "day", "", "", START + timedelta(hours=3))
     assert report["totals"]["import"] is None
     assert not report["chart_rows"]
+
+
+@pytest.fixture
+def deye(site, monkeypatch):
+    # Renamed entities, plus an unrelated inverter with the same profile.
+    fields = (
+        "energy_import",
+        "energy_export",
+        "battery_charge",
+        "battery_discharge",
+        "load_consumption",
+        "production",
+    )
+    reg = []
+    for device in ("other", "ours"):
+        for item in ["grid_power", "battery_power", "load_power", "pv_power"] + [
+            prefix + key for prefix in ("total_", "today_") for key in fields
+        ]:
+            sensor = site.get("entity_" + item) if device == "ours" else None
+            reg.append(
+                {
+                    "entity_id": sensor or f"sensor.{device}_{item}",
+                    "platform": "solarman",
+                    "config_entry_id": device,
+                    "device_id": device,
+                    "unique_id": f"{device}_{item}_sensor",
+                }
+            )
+
+    def change(i, amount):
+        return {
+            "start": int((START + timedelta(hours=i)).timestamp() * 1000),
+            "change": amount,
+            "state": 20 + amount,
+        }
+
+    stats = {
+        f"sensor.ours_total_{name}": [change(i, value) for i in range(-72, 48)]
+        for name, value in zip(fields, (2, 0, 0.1, 0.3, 1.5, 0.5), strict=True)
+    }
+    live = {}
+
+    async def ws(command, **kwargs):
+        if command["type"] == "config/entity_registry/list":
+            return reg
+        if command["period"] == "hour":
+            return {e: stats[e] for e in command["statistic_ids"] if e in stats}
+        return {}
+
+    def state(path, **kwargs):
+        name = path.split("/")[-1]
+        if name not in live:
+            raise OSError
+        return {
+            "state": live[name],
+            "attributes": {"unit_of_measurement": "kWh", "device_class": "energy"},
+            "last_updated": (START + timedelta(minutes=10)).isoformat(),
+        }
+
+    monkeypatch.setattr(pipeline, "_ws_request", ws)
+    monkeypatch.setattr(pipeline, "ha_get", state)
+    return stats, live, reg
+
+
+def test_deye_closed_days_use_history_with_zero_export_and_no_raw_reads(site, deye, monkeypatch):
+    import energy_history
+
+    monkeypatch.setattr(pipeline, "fetch_history", lambda *_: pytest.fail("complete counters"))
+    monkeypatch.setattr(energy_history, "_archive", lambda *_: pytest.fail("power archive opened"))
+    result = energy_history.report(
+        site, "custom", "2026-06-17", "2026-06-18", START + timedelta(days=40)
+    )
+    assert result["totals"]["import"] == 96
+    assert result["totals"]["export"] == 0
+    assert result["totals"]["charge"] == pytest.approx(4.8)
+    assert result["totals"]["discharge"] == pytest.approx(14.4)
+    assert result["totals"]["home"] == 72
+    assert result["totals"]["solar"] == 24
+    assert result["previous"]["import"] == 96
+    assert result["rows"][0]["grid_s"] == 86400
+    assert result["totals"]["meter_s"]["import"] == 48 * 3600
+
+
+def test_deye_gap_falls_back_only_for_missing_direction_and_hour(site, deye, monkeypatch):
+    import energy_history
+
+    stats, _, _ = deye
+    stats["sensor.ours_total_energy_export"][72]["change"] = -2
+    stats["sensor.ours_total_load_consumption"][73]["change"] = None
+    monkeypatch.setattr(
+        pipeline,
+        "fetch_history",
+        lambda *_: {
+            site["entity_grid_power"]: states((0, 4000), (30, -3000), (60, -2000)),
+            site["entity_load_power"]: states((0, 500)),
+        },
+    )
+    result = energy_history.report(
+        site, "custom", "2026-06-17", "2026-06-18", START + timedelta(days=4)
+    )
+    assert result["totals"]["import"] == 96
+    assert result["totals"]["export"] == 1.5
+    assert result["totals"]["home"] == 71
+    assert result["totals"]["meter_s"]["export"] == 47 * 3600
+    assert result["totals"]["grid_s"] == 48 * 3600
+
+
+def test_deye_current_day_and_overview_use_today_meter_even_when_zero(site, deye, monkeypatch):
+    import energy_history
+    import power_flow
+
+    _, live, _ = deye
+    live.update({"sensor.ours_today_energy_import": "1.7", "sensor.ours_today_energy_export": "0"})
+    monkeypatch.setattr(
+        pipeline,
+        "fetch_history",
+        lambda *_: {
+            site["entity_grid_power"]: states((0, -400)),
+            site["entity_load_power"]: states((0, 1000)),
+        },
+    )
+    now = START + timedelta(minutes=30)
+    result = energy_history.report(site, "day", "", "", now)
+    overview = power_flow.today(site, now)
+    for item in (result["totals"], overview):
+        assert item["import"] == 1.7
+        assert item["export"] == 0
+        assert item["home"] == 0.5
+    assert result["chart_rows"][0]["export"] > 0
+    assert result["totals"]["meter_s"]["export"] == 1800
+
+
+def test_deye_running_range_uses_meter_delta_only_for_unfinished_hour(site, deye):
+    import energy_history
+
+    _, live, _ = deye
+    live.update(
+        {"sensor.ours_total_energy_import": "22.4", "sensor.ours_today_energy_import": "1.8"}
+    )
+    report = energy_history.report(
+        site, "custom", "2026-06-16", "2026-06-17", START + timedelta(minutes=30)
+    )
+    assert report["totals"]["import"] == pytest.approx(48.4)
+    assert report["previous"]["import"] == 48
+    assert report["totals"]["coverage"]["import"] == 24.5 * 3600
+    assert report["totals"]["coverage"]["export"] == 24 * 3600
+
+
+def test_deye_never_mix_devices_or_use_a_single_meter_for_a_multi_inverter_port(site, deye):
+    import energy_history
+
+    _, _, reg = deye
+    site["extra_inverters"] = [{"entity_grid_power": "sensor.other_grid_power"}]
+    reg[:] = [r for r in reg if r["entity_id"] != "sensor.ours_total_production"]
+    result = energy_history.report(
+        site, "custom", "2026-06-17", "2026-06-18", START + timedelta(days=3)
+    )
+    assert result["totals"]["solar"] is None
+    assert result["totals"]["import"] is None
+    assert result["totals"]["home"] == 72
+
+
+def test_invalid_counter_hour_cannot_hide_other_readings(site, deye):
+    import energy_history
+
+    stats, _, _ = deye
+    stats["sensor.ours_total_energy_import"].append({"start": "bad", "change": 3000})
+    stats["sensor.ours_total_energy_import"].append(
+        {
+            "start": START.isoformat(),
+            "end": (START + timedelta(minutes=5)).isoformat(),
+            "change": 2000,
+        }
+    )
+    result = energy_history.report(
+        site, "custom", "2026-06-17", "2026-06-18", START + timedelta(days=7)
+    )
+    assert result["totals"]["import"] == 96
+    assert result["totals"]["home"] == 72
+
+
+def test_overview_missing_one_direction_never_marks_the_other_counter_incomplete(
+    site, deye, monkeypatch
+):
+    import power_flow
+
+    _, live, _ = deye
+    live["sensor.ours_today_energy_import"] = "3.1"
+    monkeypatch.setattr(power_flow, "_prefix", None)
+    monkeypatch.setattr(
+        pipeline,
+        "fetch_history",
+        lambda *_: {
+            site["entity_grid_power"]: states((0, -500), (30, "unavailable")),
+        },
+    )
+    row = power_flow.today(site, START + timedelta(hours=1))
+    assert row["import"] == 3.1
+    assert row["export"] == 0.25
+    assert row["partial_fields"] == ["export"]
+
+
+def test_stale_positive_day_counter_is_not_yesterdays_energy(site, deye, monkeypatch):
+    import power_flow
+
+    _, live, _ = deye
+    live["sensor.ours_today_energy_import"] = "12"
+    monkeypatch.setattr(power_flow, "_prefix", None)
+    monkeypatch.setattr(
+        pipeline,
+        "fetch_history",
+        lambda *_: {
+            site["entity_grid_power"]: states((1440, 600)),
+        },
+    )
+    assert power_flow.today(site, START + timedelta(days=1, minutes=1))["import"] == 0.01
+
+
+def test_week_has_no_duplicate_when_partial_hour_rolls_over(site, deye):
+    import energy_history
+
+    _, live, _ = deye
+    live["sensor.ours_total_energy_import"] = "22.4"
+    result = energy_history.report(site, "week", "", "", START + timedelta(hours=1))
+    assert result["totals"]["import"] == 98
+    assert result["rows"][-1]["import"] == 2

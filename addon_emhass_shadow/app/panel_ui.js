@@ -434,7 +434,8 @@ async function refreshTotals() {
   totalsRequest = null;
   for (const el of document.querySelectorAll('[data-total]')) {
     const value = data[el.dataset.total];
-    const partial = data.partial?.includes(el.closest('.power-node').dataset.port);
+    const partial = data.partial_fields?.includes(el.dataset.total) ??
+      data.partial?.includes(el.closest('.power-node').dataset.port);
     el.textContent = Number.isFinite(value) ? (partial ? '≈' : '') + flowNumber(value) : '—';
   }
   document.getElementById('totals-partial').hidden = !data.partial?.length;

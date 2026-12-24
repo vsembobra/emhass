@@ -6,6 +6,7 @@ import json
 import math
 import threading
 from datetime import UTC, date, datetime, time, timedelta
+from functools import cache
 from itertools import groupby
 from zoneinfo import ZoneInfo
 
@@ -251,6 +252,104 @@ def _read(ports, spans, archive, tz, now, detail=False):
     return rows, failed
 
 
+def _counter_hours(ports, start, stop, now, today_start):
+    """Use HA's reset-aware kWh changes only for their exact UTC intervals."""
+    daily, totals = power_flow.counter_sources(ports)
+    today = power_flow.counter_states(daily, today_start) if today_start is not None else {}
+    sources = {**totals, **{k: daily[k] for k in today}}
+    if not sources:
+        return {}, today
+    live = dict(today)
+    if stop == now and (now.minute or now.second or now.microsecond):
+        live.update(power_flow.counter_states({k: v for k, v in totals.items() if k not in today}))
+    try:
+        series = (
+            asyncio.run(
+                pipeline._ws_request(
+                    {
+                        "type": "recorder/statistics_during_period",
+                        "statistic_ids": sorted(set(totals.values()) | set(sources.values())),
+                        "start_time": (start - HOUR).isoformat(),
+                        "end_time": stop.isoformat(),
+                        "period": "hour",
+                        "types": ["state", "change"],
+                        "units": {"energy": "kWh"},
+                    },
+                    timeout=10,
+                )
+            )
+            or {}
+        )
+    except (aiohttp.ClientError, OSError, RuntimeError, KeyError, ValueError):
+        return {}, today
+    values = {}
+    for key, sensor in sources.items():
+        for entity in {sensor, totals.get(key)} - {None}:
+            for row in series.get(entity, []):
+                try:
+                    at = pipeline._stat_hour(row["start"])
+                    if "end" in row and pipeline._stat_hour(row["end"]) != at + HOUR:
+                        continue
+                except (KeyError, ValueError, TypeError, OverflowError, OSError):
+                    continue
+                # Daily sensors reset at local midnight. The comparison period
+                # still uses the lifetime meter for the same direction.
+                selected = sensor if today_start is None or at >= today_start else totals.get(key)
+                if entity != selected:
+                    continue
+                change = pipeline._finite(row.get("change"))
+                if at + HOUR <= stop and change is not None and change >= 0:
+                    values.setdefault(at, {})[key] = round(change, 9)
+                # The last published hour ends at the baseline for the live tail.
+                state = pipeline._finite(row.get("state"))
+                if (
+                    entity == sensor
+                    and stop == now
+                    and at + HOUR < now < at + 2 * HOUR
+                    and state is not None
+                    and 0 <= state <= live.get(key, -1)
+                ):
+                    values.setdefault(at + HOUR, {})[key] = round(live[key] - state, 9)
+    if today_start is not None and now - today_start < HOUR:
+        values.setdefault(today_start, {}).update(today)
+    return values, today
+
+
+def _period(ports, spans, load_archive, tz, now, counters, detail=False):
+    # A partial comparison hour must never borrow the whole hour's energy.
+    readings = [counters.get(at, {}) if end - at == HOUR or end == now else {} for at, end in spans]
+    needed = [
+        span
+        for span, meter in zip(spans, readings, strict=True)
+        if detail or power_flow.COUNTERS.keys() != meter.keys()
+    ]
+    archive = load_archive() if any(b - a == HOUR for a, b in needed) else {}
+    fallback, failed = _read(ports, needed, archive, tz, now, detail)
+    by_start = {at: row for (at, _), row in zip(needed, fallback, strict=True)}
+    rows = []
+    for (at, end), meter in zip(spans, readings, strict=True):
+        seconds = (end - at).total_seconds()
+        row = by_start.get(at, {"seconds": seconds})
+        _overlay(row, meter)
+        rows.append(row)
+    return rows, failed
+
+
+def _overlay(row, meter):
+    """Replace just the available directions, preserving valid zero readings."""
+    coverage = row.setdefault("coverage", {})
+    counted = row.setdefault("meter_s", {})
+    row["estimated"] = [k for k in row.get("estimated", []) if k not in meter]
+    for port, keys in power_flow.DIRECTIONS.items():
+        for key in keys:
+            if key in meter:
+                row[key] = meter[key]
+                coverage[key] = counted[key] = row["seconds"]
+            else:
+                coverage.setdefault(key, row.get(port + "_s", 0))
+        row[port + "_s"] = min(coverage[k] for k in keys)
+
+
 def _sum(rows):
     result = {
         "seconds": sum(r["seconds"] for r in rows),
@@ -262,6 +361,13 @@ def _sum(rows):
         for name in directions:
             parts = [r[name] for r in rows if r.get(name) is not None]
             result[name] = math.fsum(parts) if parts else None
+    for field in ("coverage", "meter_s"):
+        if rows and field in rows[0]:
+            result[field] = {
+                name: sum(r[field].get(name, 0) for r in rows)
+                for names in power_flow.DIRECTIONS.values()
+                for name in names
+            }
     return result
 
 
@@ -276,14 +382,27 @@ def report(opts, period, anchor, end, now=None):
     prior_stop = min(start, prior + (stop - start)) if last == today else start
     spans = list(_intervals(first, last, tz, stop))
     comparison = list(_intervals(previous, first - DAY, tz, prior_stop))
-    archive = _archive(prior, stop)
     ports = power_flow.power_ports(pipeline.resolve_entities(opts))
-    hours, failed = _read(ports, spans, archive, tz, now, detail=period == "day")
-    before, prior_failed = _read(ports, comparison, archive, tz, now)
+    today_start = start if period == "day" and first == today else None
+    counters, live_day = _counter_hours(ports, prior, stop, now, today_start)
+
+    @cache
+    def archive():
+        return _archive(prior, stop)
+
+    hours, failed = _period(ports, spans, archive, tz, now, counters, detail=period == "day")
+    before, prior_failed = _period(ports, comparison, archive, tz, now, counters)
     detail = [r.pop("bins", None) for r in hours] if period == "day" else []
     totals = _sum(hours)
+    if live_day and hours:
+        _overlay(totals, live_day)
     have_readings = any(totals[k + "_s"] for k in ports)
     chart = [v for bins in detail for v in bins] if have_readings and all(detail) else []
+    if chart and any(
+        totals[key] is not None and not any(r.get(key) is not None for r in chart)
+        for key in ("home", "solar", "import", "export")
+    ):
+        chart = []
     peak = None
     days = {}
     for (at, _), row in zip(spans, hours, strict=True):
