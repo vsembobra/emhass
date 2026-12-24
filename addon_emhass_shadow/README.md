@@ -960,6 +960,16 @@ training. Disable the checkbox to restore the fixed tilt. The optional
 settings are `panel_tilt_schedule` for the main array and `tilt_schedule`
 for extra or archived arrays, e.g. `04-15=25,10-20=60`.
 
+**Manual tilt.** Select **I adjust manually and confirm on the overview**
+and set the initial tilt. The corresponding schedule has a `manual:` prefix,
+e.g. `manual:04-15=25,10-20=60`. The overview shows a reminder three days
+in advance. On or after the scheduled date, choose the actual day and confirm
+one array or all due arrays. Until then the forecast keeps the last confirmed
+angle. Confirmation refreshes the local forecast without writing inverter
+settings or sending an HA notification. The tilt change log uses the MPPT
+sensor ID or, if absent, the array name. Training skips the day of a manual
+change because its exact time is unknown.
+
 **Array installation dates.** Enter the local commissioning date in
 **In operation since** (`panel_start` for the main array, `start` for the
 others). Leave it blank for automatic detection when all arrays have

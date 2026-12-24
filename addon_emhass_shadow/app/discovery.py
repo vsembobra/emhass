@@ -23,9 +23,11 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import data_store
 import options_meta
 import pv_periods
 import pv_source
+import tilt
 
 DISCOVERY_FILE = "discovery.json"
 VERSION = 1
@@ -522,6 +524,8 @@ def load_options(data_dir: Path) -> dict:
     """Effective options from explicit settings and Home Assistant's location."""
     stored = json.loads((data_dir / "options.json").read_text())
     opts = pv_periods.load(data_dir, effective(stored, None, ha_location(data_dir)))
+    if data_store.exists(data_dir / tilt.FILE):
+        opts["_tilt_log"] = data_store.read_json(data_dir / tilt.FILE)
     return pv_source.load(data_dir, opts)
 
 

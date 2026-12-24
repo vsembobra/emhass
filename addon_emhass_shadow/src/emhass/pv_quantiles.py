@@ -117,13 +117,20 @@ class PvGeometry:
     estimated_from_data: bool = False
     tilt_schedule: str = ""
     time_zone: str = "UTC"
+    # None means annual automatic operation. An empty log holds the initial tilt.
+    tilt_changes: dict[str, float] | None = None
 
     def tilt_at(self, times: pd.DatetimeIndex) -> float | pd.Series:
         """Use the last local change, wrapping to December for early-year dates."""
         if not self.tilt_schedule:
             return self.tilt_deg
-        positions = annual_tilts(self.tilt_schedule)
         local = times.tz_convert(self.time_zone)
+        if self.tilt_changes is not None:
+            days = sorted(self.tilt_changes)
+            angles = [self.tilt_deg, *(self.tilt_changes[d] for d in days)]
+            index = np.searchsorted(np.asarray(days, dtype=str), local.strftime("%Y-%m-%d"), side="right")
+            return pd.Series(np.asarray(angles)[index], index=times)
+        positions = annual_tilts(self.tilt_schedule)
         dates = [int(day.replace("-", "")) for day in positions]
         index = np.searchsorted(dates, local.month * 100 + local.day, side="right") - 1
         return pd.Series(np.asarray(list(positions.values()))[index], index=times)

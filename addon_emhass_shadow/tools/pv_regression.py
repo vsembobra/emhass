@@ -107,6 +107,7 @@ def predict(case, site, audit, weather, folder, ecmwf=None):
         cutoff = block[0] - pd.Timedelta(hours=24)
         retrain._fit_pv(folder, audit.loc[audit.index < cutoff], site, weather.loc[:cutoff])
         model = pipeline.PvQuantileBundle.load(folder)
+        pipeline.refresh_tilts(model, site)
         hours = charts.day_hours(block[0]).append([charts.day_hours(day) for day in block[1:]])
         inputs = pipeline.pv_weather_frame(model.geometry, weather, hours, "_previous_day1")
         forecast = model.predict(inputs).set_axis(hours)

@@ -39,6 +39,7 @@ import pandas as pd
 import pipeline
 import pv_lab
 import pv_periods
+import tilt
 import weather_models
 
 from emhass.load_quantiles import (
@@ -620,12 +621,18 @@ def _pv_frames(geometry, weather, audit, site):
                 frame.loc[mask, "poa_forecast_kw"] = np.nan
                 continue
             old = configured_geometry(dict(site, panel_kwp=installed[0]["kwp"],
+                panel_name=installed[0]["name"], panel_mppt=installed[0].get("mppt"),
+                panel_start=installed[0].get("start"), pv_history=[], _pv_starts={},
                 panel_tilt_schedule=installed[0].get("tilt_schedule", ""),
                 panel_tilt_deg=installed[0]["tilt_deg"], panel_azimuth_deg=installed[0]["azimuth_deg"],
                 extra_pv_arrays=installed[1:]))
             past = pipeline.pv_weather_frame(old, weather, audit.index[mask], "_previous_day1")
             frame.loc[mask, "poa_forecast_kw"] = past.poa_forecast_kw
             frame.loc[mask, "historical_clearsky_kw"] = clear_sky_power_kw(old, past.index)
+    # A recorded day has no trustworthy change hour. Keep it out of both targets.
+    if site.get("_tilt_log"):
+        moved = {day for a in pv_periods.versions(site) for day in (tilt.changes(site, a) or {})}
+        frame.loc[pv_periods.local_dates(frame.index, site).isin(moved), "poa_forecast_kw"] = np.nan
     measured = pd.to_numeric(audit["pv_measured_kw"], errors="coerce")
     # Re-check censoring on every stored row: hours recorded before the
     # taper/saturation rules existed still say "keep" in pv_filter, and
@@ -713,6 +720,7 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
     other_set = champion is not None and _other_set(final, site)
     moved = champion is not None and not other_set and geometry_changed(champion.geometry, site)
     if champion is not None and not moved and not other_set:
+        pipeline.refresh_tilts(champion, site)
         geometry = champion.geometry  # reuse confirmed site geometry
         ratio_max = champion.ratio_max
         min_clearsky = champion.min_clearsky_kw
@@ -889,6 +897,7 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
             "panel_start": opts.get("panel_start"),
             "pv_history": opts.get("pv_history"),
             "_pv_starts": opts.get("_pv_starts", {}),
+            "_tilt_log": opts.get("_tilt_log", []),
             "entity_pv_power": opts.get("entity_pv_power"),
             "panel_tilt_deg": opts.get("panel_tilt_deg", 26.0),
             "panel_tilt_schedule": opts.get("panel_tilt_schedule", ""),

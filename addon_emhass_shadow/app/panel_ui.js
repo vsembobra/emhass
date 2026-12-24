@@ -356,6 +356,7 @@ function renderOverview() {
   document.getElementById('loading-now').hidden = panelLoaded;
   document.getElementById('empty-now').hidden = !panelLoaded || !panelOnline || s.hasReport;
   document.getElementById('content').style.display = s.hasReport ? 'block' : 'none';
+  document.getElementById('overview-details').hidden = !s.hasReport;
   document.getElementById('optimization-content').hidden = !s.hasReport;
   document.getElementById('optimization-empty').hidden = s.hasReport;
   renderBatteryLevel(s);
@@ -566,6 +567,92 @@ function renderFlow(sun) {
     + (total ? `<div class="flow-bar">${bars.join('')}</div>` : '')
     + rows.map(([key,v,color])=>`<div class="flow-row"><span style="--dot:${color}">${t(key)}</span>
       <b>${kwhText(v)} ${t('unit_kwh')}${total ? ' · '+displayNumber(100*v/total,0)+'%' : ''}</b></div>`).join('');
+}
+
+function tiltDate(day, year=false) {
+  return new Date(day+'T00:00:00Z').toLocaleDateString(LANG==='ru'?'ru-RU':'en-GB',
+    {day:'numeric',month:'long',year:year?'numeric':undefined,timeZone:'UTC'});
+}
+
+function renderTilt(state) {
+  const card = document.getElementById('tilt-reminder');
+  const log = document.getElementById('tilt-log');
+  if (document.querySelector('#pv-editor .tilt-manual input:checked')) updateTiltPreviews();
+  const rows = (state?.rows || []).filter(r=>r.pending || r.soon);
+  const due = rows.filter(r=>r.pending);
+  card.hidden = !rows.length;
+  log.hidden = !state?.journal?.length;
+  log.querySelector('summary').textContent = copyFor('Журнал изменений наклона','Tilt change log');
+  if (!log.hidden) {
+    log.querySelector('div').innerHTML = state.journal.map(e=>
+      '<div class="tilt-record"><span class="muted">'+tiltDate(e.date,true)+'</span><span>'+esc(e.name)+
+      '</span><b>'+e.before+'° → '+e.angle+'°</b></div>').join('');
+  }
+  if (card.hidden || card.dataset.key===LANG+state.revision) return;
+  card.dataset.key = LANG+state.revision;
+  card.querySelector('h2 span').textContent = due.length ? copyFor('Пора изменить наклон панелей','Time to adjust panel tilt') :
+    copyFor('Скоро нужно изменить наклон панелей','Panel tilt change coming up');
+  card.querySelector('.sub').textContent = copyFor('До подтверждения прогноз учитывает прежний угол каждого массива.',
+    'The forecast uses each array’s previous tilt until you confirm the change.');
+  const confirm = copyFor('Изменил','Changed');
+  const list = card.querySelector('.tilt-items');
+  list.innerHTML = rows.map((r,i)=>
+    '<div class="tilt-action"><svg viewBox="0 0 56 56" aria-hidden="true" fill="none" stroke-linecap="round">'+
+    '<path d="M4 51H53" stroke="#69778b"/><g transform="translate(5 50)">'+
+    '<path d="M0 0h46" stroke="#9aa3b2" stroke-dasharray="3 4" stroke-width="2" transform="rotate(-'+r.angle+')"/>'+
+    '<path d="M0 0h46" stroke="var(--sun)" stroke-width="4" transform="rotate(-'+r.target+')"/></g></svg>'+
+    '<div><b>'+esc(r.name)+'</b><div class="muted">'+copyFor('По плану ','Scheduled for ')+tiltDate(r.due)+'</div></div>'+
+    '<span>'+r.angle+'° → <strong>'+r.target+'°</strong></span>'+
+    (r.pending ? '<button data-index="'+i+'" aria-label="'+esc(confirm+' · '+r.name)+'">✓　'+confirm+'</button>' : '')+'</div>').join('');
+  const actions = card.querySelector('.tilt-actions');
+  actions.hidden = !due.length;
+  if (!due.length) return;
+  const day = actions.querySelector('input');
+  day.min = due.map(r=>r.earliest).sort()[0];
+  day.value = day.max = state.today;
+  day.setAttribute('aria-label',copyFor('Фактическая дата изменения','Actual change date'));
+  day.onchange = ()=>{
+    actions.querySelector('span').textContent = day.value===state.today ?
+      copyFor('Сегодня, ','Today, ')+tiltDate(state.today) : day.value ? tiltDate(day.value,true) : copyFor('Выбрать дату','Choose date');
+  };
+  day.onchange();
+  const all = actions.querySelector('button');
+  all.hidden = due.length<2;
+  all.textContent = copyFor('Изменил на всех','Changed all');
+  all.onclick = ()=>submit(due);
+  list.onclick = event=>{
+    const button = event.target.closest('button');
+    if (button) submit([rows[button.dataset.index]]);
+  };
+  async function submit(selected) {
+    const message = document.getElementById('tilt-message');
+    const min = selected.map(r=>r.earliest).sort().at(-1);
+    if (!day.value || day.value<min || day.value>state.today) {
+      message.textContent = copyFor('Выберите дату в пределах ','Choose a date within ')+tiltDate(min,true)+' – '+tiltDate(state.today,true);
+      return;
+    }
+    const buttons = card.querySelectorAll('button');
+    buttons.forEach(b=>b.disabled=true);
+    message.textContent = '';
+    try {
+      const response = await fetch('api/tilt/confirm',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({date:day.value,ids:selected.map(r=>r.id),revision:state.revision})});
+      if (response.status===409) {
+        message.textContent = copyFor('Данные изменились. Проверьте дату и массивы.','Data changed. Check the date and arrays.');
+        await load();
+        return;
+      }
+      if (!response.ok) throw Error();
+      lastStatus.tilt = await response.json();
+      renderTilt(lastStatus.tilt);
+      shadeData = null; shadeUntil = 0; shadeRequest++;
+      message.textContent = copyFor('Изменение записано. Обновляем прогноз…','Change saved. Refreshing forecast…');
+      setTimeout(()=>{message.textContent='';load();},5000);
+    } catch {
+      message.textContent = copyFor('Не удалось подтвердить запись. Обновите страницу и проверьте журнал.',
+        'Could not verify the change. Refresh and check the log.');
+    } finally { buttons.forEach(b=>b.disabled=false); }
+  }
 }
 
 function riskDuration(minutes) {

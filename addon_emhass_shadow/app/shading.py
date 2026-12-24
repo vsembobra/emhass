@@ -4,6 +4,7 @@ import learning
 import numpy as np
 import pandas as pd
 import pvlib
+import tilt
 from pv_periods import arrays
 
 from emhass.pv_quantiles import PvGeometry, clear_sky_power_kw
@@ -147,6 +148,7 @@ def analyze(opts, audit, stats, parse_hour):
     for a in wired:
         geometry = PvGeometry(
             lat, lon, float(a["tilt_deg"]), float(a["azimuth_deg"]), float(a["kwp"]),
+            tilt_changes=tilt.changes(opts, a),
             tilt_schedule=a.get("tilt_schedule") or "", time_zone=opts["time_zone"],
         )
         clear = clear_sky_power_kw(geometry, mid).to_numpy()

@@ -98,6 +98,9 @@ def train(folder, site, audit, weather, power=None):
             site,
             extra_pv_arrays=[],
             panel_start="", pv_history=[], _pv_starts={},
+            panel_mppt=array["mppt"], panel_name=array["name"],
+            _tilt_log=[e for e in site.get("_tilt_log", [])
+                       if e["id"] == array["mppt"] and pv_periods.active(array, e["date"])],
             panel_kwp=array["kwp"],
             panel_tilt_deg=array["tilt_deg"],
             panel_tilt_schedule=array.get("tilt_schedule", ""),
@@ -127,7 +130,7 @@ def schedule(root, key, site, audit, weather, power=None):
             _WORKER.release()
 
 
-def predict(root, key, count, weather, starts):
+def predict(root, key, planes, weather, starts):
     """Missing or damaged models must not interrupt the station forecast."""
     import pipeline
 
@@ -136,8 +139,10 @@ def predict(root, key, count, weather, starts):
         if state.get("key") != key or state.get("status") != "ready":
             return None
         total = np.zeros(len(starts))
-        for i in range(count):
+        for i, plane in enumerate(planes):
             model = PvQuantileBundle.load(root / ("mppt_" + key) / str(i))
+            if plane.tilt_changes is not None:
+                model.geometry = plane
             frame = pipeline.pv_weather_frame(model.geometry, weather, starts)
             if frame.poa_forecast_kw.isna().any():
                 return None

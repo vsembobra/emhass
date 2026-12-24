@@ -182,14 +182,18 @@ def tilt_schedule(value, lang):
     from emhass.pv_quantiles import annual_tilts
 
     try:
-        entries = annual_tilts(value)
+        manual = isinstance(value, str) and value.startswith("manual:")
+        entries = annual_tilts(value[7:] if manual else value)
+        if manual and not entries:
+            raise ValueError
     except ValueError:
         raise ValueError(
             "Enter at least two distinct annual dates and angles from 0 to 90° (03-01=30,11-01=60)"
             if lang == "en" else
             "Нужны минимум две разные ежегодные даты и углы от 0 до 90° (03-01=30,11-01=60)"
         ) from None
-    return ",".join(f"{day}={str(angle).removesuffix('.0')}" for day, angle in entries.items())
+    prefix = "manual:" if manual else ""
+    return prefix + ",".join(f"{day}={str(angle).removesuffix('.0')}" for day, angle in entries.items())
 
 
 def pv_history(value, lang):

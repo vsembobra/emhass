@@ -54,6 +54,7 @@ import settings_lists
 import snow
 import solcast
 import solcast_blend
+import tilt
 import tuner
 import weather_models
 
@@ -3483,11 +3484,18 @@ def _pv_planes(opts: dict, estimated_from_data: bool = False) -> tuple[PvGeometr
             float(a["azimuth_deg"]),
             float(a["kwp"]),
             estimated_from_data=estimated_from_data,
+            tilt_changes=tilt.changes(opts, a),
             tilt_schedule=a.get("tilt_schedule") or "",
             time_zone=(opts.get("time_zone") or "UTC") if a.get("tilt_schedule") else "UTC",
         )
         for a in pv_periods.arrays(opts)
     )
+
+
+def refresh_tilts(bundle, opts):
+    """A confirmation changes physical inputs without replacing the fitted trees."""
+    if any((a.get("tilt_schedule") or "").startswith("manual:") for a in pv_periods.arrays(opts)):
+        bundle.geometry = site_pv_geometry(opts, estimated_from_data=bundle.geometry.estimated_from_data)
 
 
 def site_pv_geometry(opts: dict, estimated_from_data: bool = False) -> PvGeometry | PvArrays:
@@ -4412,6 +4420,7 @@ def _ecmwf_curve(directory, inputs, opts, inverter_set):
     bundle = PvQuantileBundle.load(directory)
     if geometry_changed(bundle.geometry, opts) or not pv_periods.compatible(directory, opts):
         return None
+    refresh_tilts(bundle, opts)
     power = bundle.predict(inputs).pv_p50_kw.where(inputs.poa_forecast_kw.notna())
     return [round(float(v), 4) if np.isfinite(v) and v >= 0 else None for v in power]
 
@@ -4548,6 +4557,7 @@ def _forecast(
         pv_p50 = [0.0] * PLAN_HOURS
         pv_p90 = [0.0] * PLAN_HOURS
     elif pv_bundle is not None:
+        refresh_tilts(pv_bundle, opts)
         pv_prediction = pv_bundle.predict(
             pv_weather_frame(pv_bundle.geometry, weather, starts_plan)
         )
@@ -4798,7 +4808,7 @@ def _forecast(
             key = trace["mppt_scope"]
             curve = None
             if key and not blocked:
-                curve = mppt.predict(models_dir, key, 1 + len(opts.get("extra_pv_arrays") or []),
+                curve = mppt.predict(models_dir, key, _pv_planes(opts),
                                      weather, starts_plan)
             if curve is not None:
                 # Score exactly the bounded curve that could be used by the planner.
@@ -6123,13 +6133,15 @@ def _save_and_notify(facts: RunFacts, report: dict, metrics_scored, notify: str)
 
 
 def run(
-    notify: str = "always", inverter_set_refresh: dict | None = None, scheduled: bool = True
+    notify: str = "always", inverter_set_refresh: dict | None = None, scheduled: bool = True,
+    preview: bool = False,
 ) -> dict:
     """One planning run; notify "changes" sends the notification only when
     the run wrote to the inverter or hit a write error. inverter_set_refresh
     is this run's history rebuild (or its error), reported only when given.
     scheduled is False for a run an event started: it writes only the outage
-    reserve (and a calibration charge), the rest waits for a scheduled run."""
+    reserve (and a calibration charge), the rest waits for a scheduled run.
+    A tilt preview only refreshes the panel. It never issues a plan."""
     snapshot_states()
     configured = options()
     learned_hardware = hardware.load(DATA)
@@ -6150,7 +6162,8 @@ def run(
     }
     tz = ZoneInfo(site["time_zone"])
 
-    recheck_writes(datetime.now(UTC), tz)
+    if not preview:
+        recheck_writes(datetime.now(UTC), tz)
     audit, appended = update_audit(
         dict(site, max_charge_kw=opts.get("max_charge_kw")),
         ent,
@@ -6179,7 +6192,8 @@ def run(
     if optimizer_plan and optimizer_plan.get("tariff_enabled") and not optimizer_plan.get("floor_relaxed"):
         runs = optimize.cheap_runs(starts_plan, tz, optimize._cheap_windows(opts))
         night_start = next((starts_plan[i].isoformat() for i, _ in runs if 0 < i < 24), None)
-    _log_forecast(issue, starts_plan, forecast, reserve, night_start)
+    if not preview:
+        _log_forecast(issue, starts_plan, forecast, reserve, night_start)
     flexible, autonomy_hours, outage_now = _outlook(
         opts, starts, tz, forecast, reserve, inverter, optimizer_plan
     )
@@ -6190,7 +6204,7 @@ def run(
         # Switched off while this run was computing: the off switch acts now,
         # and the report says "shadow" like any run with apply mode off.
         opts = {**opts, "apply_mode": False}
-    writes = _apply(
+    writes = Writes([], [], [], [], 0, []) if preview else _apply(
         opts, ent, caps, issue, starts, tz, reserve, inverter, bms, optimizer_plan,
         grid_charge, scheduled, [float(v) for v in forecast.load_prediction["load_p90_kw"]],
     )
@@ -6236,6 +6250,7 @@ def run(
         writes=writes,
     )
     report = _build_report(facts, _detail_lines(facts), _summary_lines(facts))
-    _save_and_notify(facts, report, metrics_scored, notify)
+    if not preview:
+        _save_and_notify(facts, report, metrics_scored, notify)
     drop_states()
     return report

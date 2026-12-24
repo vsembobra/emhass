@@ -24,6 +24,7 @@ import power_flow
 import pv_source
 import retrain
 import storage_migration
+import tilt
 import ui_prefs
 from discovery_search import DiscoverySearch
 
@@ -151,6 +152,7 @@ def run_pipeline(retrain_first: bool = True, notify: str = "always", scheduled: 
                 # Retraining must never block the daily plan.
                 pass
         pipeline.run(notify=notify, inverter_set_refresh=refresh_info, scheduled=scheduled)
+        STATE.pop("tilt_preview", None)
         STATE["last_run"] = datetime.now(UTC).isoformat()
         if scheduled:
             # Only a run that writes the whole plan restarts the replan
@@ -170,6 +172,25 @@ def run_pipeline(retrain_first: bool = True, notify: str = "always", scheduled: 
             + "\nПолный traceback — в панели «Solar Reserve» и в журнале аддона. "
             "Уведомление исчезнет после первого успешного расчёта.",
         )
+    finally:
+        STATE["running"] = False
+
+
+def refresh_tilt_forecast():
+    """Coalesce confirmations and wait for any running plan to finish."""
+    while True:
+        with LOCK:
+            if not STATE.get("tilt_pending"):
+                return
+            if not STATE["running"]:
+                STATE["running"] = True
+                STATE["tilt_pending"] = False
+                break
+        time.sleep(1)
+    try:
+        STATE["tilt_preview"] = pipeline.run(scheduled=False, preview=True)
+    except Exception:
+        _record_error()
     finally:
         STATE["running"] = False
 
@@ -559,7 +580,7 @@ class Handler(BaseHTTPRequestHandler):
                 headers={"Cache-Control": "no-cache"},
             )
         elif path.endswith("/api/latest") or path == "/api/latest":
-            report = latest_report()
+            report = STATE.get("tilt_preview") or latest_report()
             if report is None:
                 self._json(404, {"error": "no reports yet"})
             else:
@@ -630,7 +651,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 day = 0  # a garbage offset shows today
             try:
-                self._json(200, charts.day_charts(latest_report(), day=day))
+                self._json(200, charts.day_charts(STATE.get("tilt_preview") or latest_report(), day=day))
             except Exception:
                 self._json(200, {"days": [], "error": traceback.format_exc(limit=3)})
         elif path.endswith("/api/daily") or path == "/api/daily":
@@ -733,6 +754,7 @@ class Handler(BaseHTTPRequestHandler):
                 200,
                 {
                     "running": STATE["running"],
+                    "tilt": tilt.status(current_options, datetime.now(UTC)),
                     "configuration_missing": STATE.get("configuration_missing", []),
                     "last_error": STATE["last_error"],
                     "last_run": STATE["last_run"],
@@ -811,6 +833,25 @@ class Handler(BaseHTTPRequestHandler):
         elif path.endswith("/api/discovery"):
             started = SEARCH.start()
             self._json(202 if started else 409, {"started": started})
+        elif path.endswith("/api/tilt/confirm"):
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+                if not isinstance(body, dict):
+                    raise ValueError
+                with pipeline._OPTIONS_LOCK:
+                    state = tilt.confirm(DATA, pipeline.options(), datetime.now(UTC), body)
+            except (KeyError, ValueError, TypeError):
+                self._json(409, {"error": "invalid_or_stale"})
+                return
+            except OSError:
+                self._json(500, {"error": "save_failed"})
+                return
+            with LOCK:
+                start_refresh = not STATE.get("tilt_pending")
+                STATE["tilt_pending"] = True
+            if start_refresh:
+                threading.Thread(target=refresh_tilt_forecast, daemon=True).start()
+            self._json(200, state)
         elif path.endswith("/api/run"):
             if STATE["running"]:
                 self._json(409, {"started": False, "reason": "already running"})
