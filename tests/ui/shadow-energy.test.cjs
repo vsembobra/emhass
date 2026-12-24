@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const code = fs.readFileSync(require.resolve('../../addon_emhass_shadow/app/panel_energy.js'), 'utf8');
-const context = {copyFor:ru=>ru, locale:()=> 'ru-RU', t:k=>k, displayNumber:String, esc:String};
+const context = {copyFor:ru=>ru, locale:()=> 'ru-RU', t:k=>k, displayNumber:(v,d)=>String(Number(v.toFixed(d))), esc:String};
 vm.runInNewContext(code+';this.stats=EnergyStats;',context);
 const stats=context.stats;
 
@@ -41,4 +41,19 @@ test('grid imports are red and exports green across the statistics views',()=>{
 test('different years cannot collapse to identical labels in a long custom range',()=>{
   const labels=stats.labels([{start:'2025-01-01'},{start:'2026-01-01'}]);
   assert.notEqual(labels[0],labels[1]);
+});
+
+test('five-minute chart distinguishes minutes and keeps tiny exports visible in the tooltip',()=>{
+  const bins=[{start:'2026-06-17T00:00:00+03:00',export:.003,grid_s:300,seconds:300},
+    {start:'2026-06-17T00:05:00+03:00'}];
+  assert.deepEqual(Array.from(stats.labels(bins)),['00:00','00:05']);
+  assert.equal(stats.value(bins[0],'export'),'0.003');
+});
+
+test('day axes use aligned time labels for 288 readings on desktop and mobile',()=>{
+  const step=width=>stats.tickStep(288,width);
+  assert.equal(step(1100),24);
+  assert.equal(step(340),48);
+  assert.equal(stats.tickStep(12,340),2);
+  assert.match(stats.csv([{start:'2026-06-17',export:0.003}]),/;;0,0030;/);
 });

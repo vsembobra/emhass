@@ -1,18 +1,24 @@
 """Measured energy for the history tab. Calendar dates are local, intervals UTC."""
 
+import asyncio
 import hashlib
 import json
 import math
+import threading
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import groupby
 from zoneinfo import ZoneInfo
 
+import aiohttp
 import data_store
 import pipeline
 import power_flow
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
+STEP = timedelta(minutes=5)
+_CACHE_LOCK = threading.Lock()
+_UNSIGNED = ("home", "solar")
 
 
 def _bounds(period, anchor, end, today):
@@ -56,94 +62,191 @@ def _intervals(first, last, tz, stop):
             cursor = until
 
 
-def _read(ports, spans, archive, tz, now):
-    """Prefer the original recorded integrals. Ask Recorder for legacy and live gaps."""
-    values = {}
-    missing = []
-    # Restored Recorder data should outlive its purge, just like the audit.
-    # Cache only complete past local days, scoped to the actual set of meters.
-    scope = hashlib.sha256(json.dumps([str(tz), ports], sort_keys=True).encode()).hexdigest()[:20]
-    cache = pipeline.DATA / "energy_history" / scope
-    restored = {}
-    for day, group in groupby(spans, key=lambda span: span[0].astimezone(tz).date()):
-        intervals = list(group)
-        absent = []
-        for start, end in intervals:
-            stored = archive.get(start, {})
-            if end - start == HOUR and "flow_grid_s" in stored:
-                values[start] = {k[5:]: v for k, v in stored.items() if k.startswith("flow_")}
-            else:
-                absent.append((start, end))
-        if not absent:
-            continue
-        path = cache / (day.isoformat() + ".json")
-        if data_store.exists(path):
-            saved = data_store.read_json(path)
-            for start, end in absent:
-                if end - start == HOUR and start.isoformat() in saved:
-                    values[start] = saved[start.isoformat()]
-                else:
-                    missing.append((start, end))
-            continue
-        midnight = datetime.combine(day + DAY, time.min, tz).astimezone(UTC)
-        if intervals[-1][1] == midnight and midnight <= now - HOUR:
-            restored[path] = [start for start, _ in intervals]
-        missing.extend(absent)
+def _means(ports, start, stop, period):
+    """Only non-directional sensors. HA converts mean and minimum to W."""
+    ids = sorted({e for key in _UNSIGNED for e, _ in ports.get(key, []) if e.startswith("sensor.")})
+    if not ids:
+        return {}
+    try:
+        stats = asyncio.run(
+            pipeline._ws_request(
+                {
+                    "type": "recorder/statistics_during_period",
+                    "start_time": start.isoformat(),
+                    "end_time": stop.isoformat(),
+                    "statistic_ids": ids,
+                    "period": period,
+                    "types": ["mean", "min"],
+                    "units": {"power": "W"},
+                },
+                timeout=8,
+            )
+        )
+        by_id = {
+            entity: {
+                pipeline._stat_hour(r["start"]): r["mean"] / 1000
+                for r in rows
+                if r.get("mean") is not None
+                and math.isfinite(r["mean"])
+                and r["mean"] >= 0
+                and r.get("min", 0) >= 0
+            }
+            for entity, rows in (stats or {}).items()
+            if entity in ids
+        }
+    except (aiohttp.ClientError, OSError, RuntimeError, KeyError, TypeError, ValueError):
+        return {}
+    result = {}
+    for key in _UNSIGNED:
+        parts = [by_id.get(e, {}) for e, _ in ports.get(key, [])]
+        if parts and all(parts):
+            result[key] = {
+                at: sum(p[at] for p in parts) for at in set.intersection(*map(set, parts))
+            }
+    return result
 
-    entities = sorted(
+
+def _measure(ports, chunk, tz):
+    """Split raw signed readings before summing, even within five minutes."""
+    start, stop = chunk[0][0], chunk[-1][1]
+    bins = [
+        (at + i * STEP, min(at + (i + 1) * STEP, end))
+        for at, end in chunk
+        for i in range(math.ceil((end - at) / STEP))
+    ]
+    means = {}
+    # Never extrapolate a missing five-minute mean to a full interval.
+    if stop - start >= HOUR and start.minute % 5 == 0 and all(b - a == STEP for a, b in bins):
+        stats = _means(ports, start, stop, "5minute")
+        means = {k: series for k, series in stats.items() if all(a in series for a, _ in bins)}
+    raw = {k: pairs for k, pairs in ports.items() if k not in means}
+    ids = sorted(
         {
             e
-            for pairs in ports.values()
+            for pairs in raw.values()
             for e, _ in pairs
             if e and e.lower() != "none" and pipeline._plain_number(e) is None
         }
     )
+    history = pipeline.fetch_history(start, stop, ids) if ids else {}
+    readings = power_flow.intervals(raw, history, bins)
+    values = {}
+    for at, end in chunk:
+        detail = []
+        left = at
+        while left < end:
+            row = next(readings)
+            seconds = min(STEP, end - left).total_seconds()
+            for key, series in means.items():
+                row[key] = series[left] * (STEP / HOUR)
+                row[key + "_s"] = seconds
+            row.update(seconds=seconds, start=left.astimezone(tz).isoformat())
+            detail.append(row)
+            left += STEP
+        values[at] = dict(_sum(detail), bins=detail)
+    return values
+
+
+def _matches(original, measured):
+    """Keep audit totals authoritative when attaching finer detail."""
+    return all(
+        original.get(key) is not None
+        and measured.get(key) is not None
+        and math.isclose(original[key], measured[key], abs_tol=1e-7)
+        for names in power_flow.DIRECTIONS.values()
+        for key in names
+    ) and all(abs(original.get(k + "_s", 0) - 3600) < 1e-6 for k in power_flow.DIRECTIONS)
+
+
+def _read(ports, spans, archive, tz, now, detail=False):
+    """Cache complete hours by meter set. Never bridge gaps with a net mean."""
+    scope = hashlib.sha256(json.dumps([str(tz), ports], sort_keys=True).encode()).hexdigest()[:20]
+    cache = pipeline.DATA / "energy_history" / scope
+    values, missing, updates = {}, [], {}
+    for day, group in groupby(spans, key=lambda span: span[0].astimezone(tz).date()):
+        path = cache / (day.isoformat() + ".json")
+        saved = data_store.read_json(path) if data_store.exists(path) else {}
+        for at, end in group:
+            if end - at == HOUR:
+                stored = archive.get(at, {})
+                cached = saved.get(at.isoformat())
+                if "flow_grid_s" in stored:
+                    values[at] = {k[5:]: v for k, v in stored.items() if k.startswith("flow_")}
+                    if detail and cached and cached.get("bins") and _matches(values[at], cached):
+                        values[at]["bins"] = cached["bins"]
+                elif cached:
+                    values[at] = cached
+                if at in values and (not detail or "bins" in values[at]):
+                    continue
+            missing.append((at, end))
+
     failed = False
     while missing:
-        # Read newest first, in the same bounded chunks as the scheduler.
+        # A cached hour splits the request. Never read through days of cached history.
         stop = missing[-1][1]
-        chunk = []
-        while missing and stop - missing[-1][0] <= pipeline.BACKFILL_CHUNK_DAYS * DAY:
+        chunk = [missing.pop()]
+        while (
+            missing
+            and missing[-1][1] == chunk[-1][0]
+            and stop - missing[-1][0] <= pipeline.BACKFILL_CHUNK_DAYS * DAY
+            and chunk[0][1] - chunk[0][0] == HOUR
+        ):
             chunk.append(missing.pop())
+        chunk.reverse()
         try:
-            history = pipeline.fetch_history(chunk[-1][0], stop, entities) if not failed else {}
-        except (OSError, ValueError, TimeoutError):
-            history = {}
+            measured = _measure(ports, chunk, tz) if not failed else {}
+        except (OSError, ValueError):
+            measured = {}
             failed = True
-        for (start, end), row in zip(
-            chunk, power_flow.intervals(ports, history, chunk), strict=True
-        ):
-            # Old hourly means can estimate *unsigned* channels only. A signed
-            # mean cannot tell us how much energy travelled in either direction.
-            if end - start == HOUR and start in archive:
-                for port in ("home", "solar"):
-                    mean = archive[start].get(power_flow.FIELDS[port])
-                    if (
-                        not row[port + "_s"]
-                        and mean is not None
-                        and math.isfinite(mean)
-                        and mean >= 0
-                    ):
-                        row[port] = mean
-                        row[port + "_s"] = 3600
-                        row.setdefault("estimated", []).append(port)
-            values[start] = row
-    for path, starts in restored.items():
-        if all(
-            values[start].get(port + "_s") == 3600 and not values[start].get("estimated")
-            for start in starts
-            for port in ports
-        ):
-            data_store.write_json(path, {start.isoformat(): values[start] for start in starts})
+        hourly = None
+        for at, end in chunk:
+            row = measured.get(at, {})
+            full = end - at == HOUR
+            complete = full and all(abs(row.get(k + "_s", 0) - 3600) < 1e-6 for k in ports)
+            if at in values:
+                # Preserve the original audit. Only attach detail that reconciles.
+                if complete and _matches(values[at], row):
+                    values[at]["bins"] = row["bins"]
+                else:
+                    continue
+            else:
+                values[at] = row
+            if complete and end <= now - STEP:
+                path = cache / (at.astimezone(tz).date().isoformat() + ".json")
+                updates.setdefault(path, {})[at.isoformat()] = row
+            if not full or complete:
+                continue
+            for key in _UNSIGNED:
+                if row.get(key + "_s"):
+                    continue
+                mean = archive.get(at, {}).get(power_flow.FIELDS[key])
+                if mean is None and at.minute == 0:
+                    if hourly is None:
+                        hourly = _means(ports, chunk[0][0], stop, "hour")
+                    mean = hourly.get(key, {}).get(at)
+                if mean is not None and math.isfinite(mean) and mean >= 0:
+                    row[key] = mean
+                    row[key + "_s"] = 3600
+                    row.setdefault("estimated", []).append(key)
+                    row.pop("bins", None)
+    for path, added in updates.items():
+        with _CACHE_LOCK:
+            saved = data_store.read_json(path) if data_store.exists(path) else {}
+            data_store.write_json(path, saved | added)
 
     rows = []
     for start, end in spans:
         row = values[start]
         for port, directions in power_flow.DIRECTIONS.items():
-            row.setdefault(port + "_s", 0)
-            for key in directions:
-                row.setdefault(key, None)
+            key = port + "_s"
+            row.setdefault(key, 0)
+            if abs(row[key] - 3600) < 1e-6:
+                row[key] = 3600
+            for name in directions:
+                row.setdefault(name, None)
         row["seconds"] = (end - start).total_seconds()
+        if not detail:
+            row.pop("bins", None)
         rows.append(row)
     return rows, failed
 
@@ -175,9 +278,12 @@ def report(opts, period, anchor, end, now=None):
     comparison = list(_intervals(previous, first - DAY, tz, prior_stop))
     archive = _archive(prior, stop)
     ports = power_flow.power_ports(pipeline.resolve_entities(opts))
-    hours, failed = _read(ports, spans, archive, tz, now)
+    hours, failed = _read(ports, spans, archive, tz, now, detail=period == "day")
     before, prior_failed = _read(ports, comparison, archive, tz, now)
+    detail = [r.pop("bins", None) for r in hours] if period == "day" else []
     totals = _sum(hours)
+    have_readings = any(totals[k + "_s"] for k in ports)
+    chart = [v for bins in detail for v in bins] if have_readings and all(detail) else []
     peak = None
     days = {}
     for (at, _), row in zip(spans, hours, strict=True):
@@ -199,6 +305,7 @@ def report(opts, period, anchor, end, now=None):
         "totals": totals,
         "previous": _sum(before),
         "rows": rows,
+        "chart_rows": chart,
         "peak": peak,
         "average": totals["home"] * 3600 / totals["home_s"] if totals["home_s"] else None,
         "recorder_error": failed or prior_failed,

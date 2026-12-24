@@ -20,7 +20,8 @@ const EnergyStats = (() => {
   const dateAt = (iso,n) => new Date(Date.parse(iso.slice(0,10))+n*86400000).toISOString().slice(0,10);
   const complete = (row,k) => Number.isFinite(row[k]) && row[ports[k]+'_s'] >= row.seconds-0.001;
   const estimated = (row,k) => row.estimated?.includes(k);
-  const value = (row,k) => (row[k] == null ? '' : !complete(row,k) ? '* ' : estimated(row,k) ? '≈ ' : '')+fmt(row[k]);
+  const precision = v => v>0 && v<0.1 ? 4 : 2;
+  const value = (row,k) => (row[k] == null ? '' : !complete(row,k) ? '* ' : estimated(row,k) ? '≈ ' : '')+fmt(row[k],precision(row[k]));
   let data=null, period='week', anchor='', end='', view='charts', request=null, updated=0;
 
   function labels(rows) {
@@ -42,7 +43,7 @@ const EnergyStats = (() => {
   }
 
   function csv(rows) {
-    const number = v => v==null ? '' : v.toFixed(2).replace('.',tr(',','.'));
+    const number = v => v==null ? '' : v.toFixed(precision(v)).replace('.',tr(',','.'));
     return [[tr('Начало','Start'),...fields.map(k=>name(k)+' ('+t('unit_kwh')+')'),
       ...['seconds','grid_s','home_s','solar_s','battery_s','estimated']],
     ...rows.map(r=>[r.start,...fields.map(k=>number(r[k])),r.seconds,r.grid_s,r.home_s,r.solar_s,r.battery_s,
@@ -110,6 +111,11 @@ const EnergyStats = (() => {
     load(true);
   }
 
+  function tickStep(count,width) {
+    const slots=Math.max(2,Math.floor((width-60)/45));
+    return [1,2,3,6,12,24,36,48,72,96,144].find(n=>n*slots>=count) || 144;
+  }
+
   let chartClick;
   function plot(rows) {
     const chart=chartOf('stats-chart'), axis=labels(rows), hourly=data.first===data.last;
@@ -134,7 +140,8 @@ const EnergyStats = (() => {
           '">'+name(k)+'</span> <b>'+value(rows[i],k)+'</b> '+t('unit_kwh')),
           hourly?'':narrow()?tr('Ещё раз — открыть день','Tap again to open day'):tr('Нажмите, чтобы открыть день','Click to view day')].join('<br>');
       }},
-      xAxis:[0,1].map(gridIndex=>({type:'category',gridIndex,data:axis,axisLabel:{color:EC.ink,hideOverlap:true},
+      xAxis:[0,1].map(gridIndex=>({type:'category',gridIndex,data:axis,axisLabel:{color:EC.ink,hideOverlap:true,
+        interval:rows===data.chart_rows ? i=>i%tickStep(rows.length,chart.getWidth())===0 : 'auto'},
         axisLine:{onZero:gridIndex===1,lineStyle:{color:gridIndex===1?'#7c889b':EC.grid}},
         axisTick:{show:false}})),
       yAxis:[0,1].map(gridIndex=>({type:'value',gridIndex,splitNumber:4,axisLabel:{color:EC.ink},
@@ -223,7 +230,9 @@ const EnergyStats = (() => {
       dateAt(data.prior_until,-1) : data.prior_until.slice(0,10);
     const until=running?' · '+tr('до ','until ')+clock(data.until):'';
     const missing=fields.some(k=>!complete(r,k));
-    el('status').textContent=range(data.first,data.last)+until+' · '+data.zone+
+    const step=view==='charts' && data.first===data.last ? (data.chart_rows?.length ?
+      tr(' · по 5 мин',' · 5 min intervals'):tr(' · по часам',' · hourly')) : '';
+    el('status').textContent=range(data.first,data.last)+until+' · '+data.zone+step+
       (missing?tr(' · * Неполные данные. Прочерк означает отсутствие замеров.',' · * Partial data. A dash means no readings.'):'')+
       (r.estimated.length?tr(' · ≈ Оценка по часовым средним.',' · ≈ Estimated from hourly means.'):'')+
       (data.recorder_error?tr(' · Recorder недоступен.',' · Recorder unavailable.'):'');
@@ -243,13 +252,13 @@ const EnergyStats = (() => {
       '<span>'+tr('Из сети минус отдача','Net import')+' <b>'+(complete(r,'import')?fmt(net)+' '+unit:'—')+'</b></span>';
     el('help').textContent=tr('Как рассчитаны показатели','How totals are calculated');
     el('method').innerHTML=tr(
-      'Мощность по датчикам Home Assistant суммируется по инверторам в каждый момент. Импорт и отдача, заряд и разряд учитываются раздельно до округления. Старые часовые средние сети не показывают смену направления. Такие часы пропускаются. Для дома и солнца оценка по средним помечена ≈. Средняя нагрузка учитывает только время с показаниями.',
-      'Home Assistant power readings are summed across inverters at each instant. Import, export, charge and discharge are integrated separately before rounding. Old grid means cannot resolve reversals and are omitted. Hourly estimates for load and solar are marked ≈. Average load uses the measured duration.')+
+      'Для нагрузки и солнца используем пятиминутную статистику Home Assistant или показания мощности. Для сети и АКБ складываем мощность инверторов в каждый момент. Импорт и отдача, заряд и разряд учитываются раздельно до округления. Старые часовые средние сети не показывают смену направления. Такие часы пропускаются. Для дома и солнца оценка по средним помечена ≈. Средняя нагрузка учитывает только время с показаниями.',
+      'Load and solar use five-minute Home Assistant statistics or power readings. Grid and battery power are summed across inverters at each instant. Import, export, charge and discharge are integrated separately before rounding. Old grid means cannot resolve reversals and are omitted. Hourly estimates for load and solar are marked ≈. Average load uses the measured duration.')+
       '<br>'+[...new Set(Object.values(ports))].map(k=>t('power_'+k)+' '+fmt(r[k+'_s']/3600)+' / '+fmt(r.seconds/3600)+' '+t('hours_unit')).join(' · ');
     el('body').hidden=false;
     el('chart').hidden=view!=='charts';
     el('detail').hidden=view==='charts';
-    if(view==='charts') plot(data.rows);
+    if(view==='charts') plot(data.chart_rows?.length ? data.chart_rows : data.rows);
     else if(view==='table') table(data.rows);
     else balance(r);
   }
@@ -259,7 +268,9 @@ const EnergyStats = (() => {
     request?.abort();
     const current=request=new AbortController();
     controls();
-    el('status').textContent=tr('Считаем энергию по показаниям…','Reading energy history…');
+    el('status').textContent=force || !data ?
+      tr('Загружаем историю и сравнение…','Loading history and comparison…'):
+      tr('Обновляем последние показания…','Updating recent readings…');
     if(force || !data) el('body').hidden=true;
     try {
       const query=new URLSearchParams({period,date:anchor,end});
@@ -284,5 +295,5 @@ const EnergyStats = (() => {
     if(period==='custom' && el('from') && (el('from').value!==anchor || el('to').value!==end)) return;
     if(!request && (!data || data.last===data.today) && !el('dates').contains(document.activeElement)) load();
   }
-  return {palette,load,refresh,render,labels,change,series,csv};
+  return {palette,value,load,refresh,render,labels,tickStep,change,series,csv};
 })();

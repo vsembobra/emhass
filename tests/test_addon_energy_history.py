@@ -24,6 +24,11 @@ def site(monkeypatch, tmp_path):
     monkeypatch.setattr(pipeline, "DATA", tmp_path)
     monkeypatch.setattr(pipeline, "options", lambda: opts)
     monkeypatch.setattr(pipeline, "fetch_history", lambda *_: {})
+
+    async def no_stats(*args, **kwargs):
+        return {}
+
+    monkeypatch.setattr(pipeline, "_ws_request", no_stats)
     return opts
 
 
@@ -200,3 +205,186 @@ def test_calendar_does_not_accept_a_future_anchor_in_this_week(site):
 
     with pytest.raises(ValueError):
         energy_history.report(site, "week", "2026-06-19", "", START)
+
+
+def test_small_reversals_survive_five_minute_chart_and_unsigned_statistics(site, monkeypatch):
+    import energy_history
+
+    async def statistics(command, **kwargs):
+        if command["period"] != "5minute":
+            return {}
+        return {
+            site[entity]: [
+                {
+                    "start": (START + timedelta(minutes=5 * i)).isoformat(),
+                    "mean": watts,
+                    "min": watts,
+                }
+                for i in range(12)
+            ]
+            for entity, watts in (("entity_load_power", 600), ("entity_pv_power", 1200))
+        }
+
+    def history(a, b, ids):
+        if a < START:
+            return {}
+        return {
+            site["entity_grid_power"]: states((0, 60), (2, -60), (5, 0)),
+            site["entity_battery_power"]: states((0, -120), (2, 120), (5, 0)),
+        }
+
+    monkeypatch.setattr(pipeline, "_ws_request", statistics)
+    monkeypatch.setattr(pipeline, "fetch_history", history)
+    report = energy_history.report(site, "day", "", "", START + timedelta(hours=1))
+    assert report["totals"]["home"] == pytest.approx(0.6)
+    assert report["totals"]["solar"] == pytest.approx(1.2)
+    assert len(report["rows"]) == 1
+    detail = report["chart_rows"]
+    assert len(detail) == 12
+    assert detail[0]["import"] == pytest.approx(0.002)
+    assert detail[0]["export"] == pytest.approx(0.003)
+    assert detail[0]["charge"] == pytest.approx(0.004)
+    assert detail[0]["discharge"] == pytest.approx(0.006)
+    assert detail[0]["home"] == pytest.approx(0.05)
+    assert sum(r["export"] for r in detail) == report["totals"]["export"]
+
+
+def test_cache_reuses_good_hours_either_side_of_gap_and_skips_live_tail(site, monkeypatch):
+    import energy_history
+
+    now = START + timedelta(hours=3, minutes=31)
+    calls = []
+
+    def history(a, b, ids):
+        if a < START:
+            return {}
+        calls.append((a, b))
+        h = {e: states((0, 200)) for e in ids}
+        h[site["entity_grid_power"]] = states((0, 60), (65, "unknown"), (70, -60))
+        return h
+
+    monkeypatch.setattr(pipeline, "fetch_history", history)
+    one = energy_history.report(site, "day", "", "", now)
+    calls.clear()
+    two = energy_history.report(site, "day", "", "", now + timedelta(minutes=1))
+    assert two["rows"][:3] == one["rows"][:3]
+    assert two["rows"][1]["grid_s"] == 3300
+    assert two["rows"][-1]["seconds"] == 1920
+    assert sorted(calls) == [
+        (START + timedelta(hours=1), START + timedelta(hours=2)),
+        (START + timedelta(hours=3), now + timedelta(minutes=1)),
+    ]
+
+
+def test_sub_microsecond_drift_keeps_hour_eligible_for_cache_and_peak(site, monkeypatch):
+    import energy_history
+    import power_flow
+
+    original = power_flow.intervals
+
+    def drift(*args):
+        for row in original(*args):
+            row["home_s"] -= 1e-11
+            yield row
+
+    monkeypatch.setattr(power_flow, "intervals", drift)
+    monkeypatch.setattr(
+        pipeline,
+        "fetch_history",
+        lambda a, b, ids: {e: [{"last_changed": a.isoformat(), "state": "500"}] for e in ids},
+    )
+    now = START + timedelta(hours=1, minutes=30)
+    first = energy_history.report(site, "day", "", "", now)
+    assert first["peak"]["kw"] == pytest.approx(0.5)
+    monkeypatch.setattr(pipeline, "fetch_history", lambda *_: {})
+    second = energy_history.report(site, "day", "", "", now)
+    assert second["totals"]["home"] == pytest.approx(0.5)
+    assert second["rows"][1]["home"] is None
+
+
+def test_hourly_mean_after_purge_never_creates_grid_or_battery_flows(site, monkeypatch):
+    import energy_history
+
+    async def statistics(command, **kwargs):
+        if command["period"] != "hour":
+            return {}
+        return {
+            site[entity]: [{"start": int(START.timestamp() * 1000), "mean": 1400}]
+            for entity in ("entity_load_power", "entity_grid_power", "entity_battery_power")
+        }
+
+    monkeypatch.setattr(pipeline, "_ws_request", statistics)
+    report = energy_history.report(site, "day", "2026-06-17", "", START + timedelta(days=40))
+    assert report["totals"]["home"] == pytest.approx(1.4)
+    assert report["totals"]["estimated"] == ["home"]
+    assert report["totals"]["import"] is report["totals"]["discharge"] is None
+    assert not report.get("chart_rows")
+
+
+def test_saved_detail_for_an_audited_hour_survives_recorder_purge(site, monkeypatch):
+    import energy_history
+
+    monkeypatch.setattr(
+        pipeline,
+        "fetch_history",
+        lambda a, b, ids: {e: [{"last_changed": a.isoformat(), "state": "500"}] for e in ids},
+    )
+    now = START + timedelta(days=2)
+    audit = pipeline._rows_for_hours(site, pipeline.resolve_entities(site), [START])
+    pipeline.data_store.append_jsonl(pipeline.DATA / "hourly_audit.jsonl", audit)
+    result = energy_history.report(site, "day", "2026-06-17", "", now)
+    assert len(result["chart_rows"]) == 288
+    monkeypatch.setattr(pipeline, "fetch_history", lambda *_: {})
+    saved = energy_history.report(site, "day", "2026-06-17", "", now)
+    assert saved["chart_rows"] == result["chart_rows"]
+    assert saved["totals"]["import"] == pytest.approx(12)
+
+
+def test_statistics_failure_uses_raw_history_including_unavailable_state(site, monkeypatch):
+    import energy_history
+
+    async def unavailable(*args, **kwargs):
+        raise TimeoutError
+
+    monkeypatch.setattr(pipeline, "_ws_request", unavailable)
+    monkeypatch.setattr(
+        pipeline,
+        "fetch_history",
+        lambda *_: {
+            site["entity_load_power"]: states((0, 1000), (30, "unavailable"), (45, 2000)),
+        },
+    )
+    result = energy_history.report(site, "day", "", "", START + timedelta(hours=1))
+    assert result["totals"]["home"] == pytest.approx(1)
+    assert result["totals"]["home_s"] == 2700
+    assert result["chart_rows"][6]["home"] is None
+    assert not result["recorder_error"]
+
+
+def test_partial_statistics_do_not_replace_raw_data_for_multiple_inverters(site, monkeypatch):
+    import energy_history
+
+    site["extra_inverters"] = [{"entity_load_power": "sensor.second_load"}]
+
+    async def stats(command, **kwargs):
+        return {
+            site["entity_load_power"]: [
+                {"start": (START + timedelta(minutes=5 * i)).isoformat(), "mean": 1000, "min": 1000}
+                for i in range(12)
+            ]
+        }
+
+    monkeypatch.setattr(pipeline, "_ws_request", stats)
+    monkeypatch.setattr(
+        pipeline, "fetch_history", lambda a, b, ids: {e: states((0, 1000)) for e in ids}
+    )
+    result = energy_history.report(site, "day", "", "", START + timedelta(hours=1))
+    assert result["totals"]["home"] == pytest.approx(2)
+
+
+def test_no_five_minute_chart_when_all_readings_are_missing(site):
+    import energy_history
+
+    report = energy_history.report(site, "day", "", "", START + timedelta(hours=3))
+    assert report["totals"]["import"] is None
+    assert not report["chart_rows"]
