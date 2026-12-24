@@ -8,6 +8,7 @@
   :root {
     --bg: #111318; --card: #1c2028; --border: #2c313c;
     --text: #e8ebef; --muted: #9aa3b2; --accent: #36b5d9; --sun: #eab83d; --night: #bba0ef;
+    --grid-in: #ff8275; --grid-out: #41dbb5; --consumption: #4fc3f7;
     --good: #42bd8a; --warn: #ef9262; --bad: #ef5350;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -282,6 +283,8 @@
   .power-totals { border-top:1px solid #ffffff17; margin-top:9px; padding-top:7px; display:grid; gap:3px; }
   .power-row { font-size:14px; color:#aeb9c8; }
   .power-row strong { font-size:16px; color:var(--port); font-weight:600; white-space:nowrap; }
+  .power-row [data-total=import] { color:var(--grid-in); }
+  .power-row [data-total=export] { color:var(--grid-out); }
   .power-row small { font-size:12px; }
   .power-links { grid-area:1/2/3/3; position:relative; height:100%; display:grid; place-items:center; }
   .power-links > svg { width:100%; height:100%; position:absolute; inset:0; overflow:visible; }
@@ -402,9 +405,59 @@
   .tiles:empty { display: none; }
   .tile { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; color: var(--muted); min-width: 120px; }
   .tile b { display: block; font-size: 17px; color: var(--text); font-variant-numeric: tabular-nums; }
-  .tile.t-sun b { color: #ffd54f; } .tile.t-grid b { color: #ff8a65; } .tile.t-own b { color: var(--good); } .tile.t-home b { color: #4fc3f7; } .tile.t-warn b { color: var(--warn); }
+  .tile.t-sun b { color: #ffd54f; } .tile.t-grid b { color: var(--grid-in); } .tile.t-own b { color: var(--good); } .tile.t-home b { color: var(--consumption); } .tile.t-warn b { color: var(--warn); }
   .daily-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
   .daily-head h3 { margin:0; }
+  #stats { font-variant-numeric:tabular-nums; scroll-margin-top:calc(var(--nav-height, 50px) + 10px); }
+  #stats h2 { font-size:21px; margin-right:auto; }
+  #stats .stats-line { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  #stats button, #stats input, #stats-open { font-size:13px; padding:7px 10px; min-height:36px; border-radius:7px; }
+  #stats button, #stats input { background:var(--border); color:var(--text); }
+  #stats button:hover, #stats button[aria-pressed=true] { color:#8be2ff; background:#25404d; }
+  #stats input { color-scheme:dark; border:1px solid #465161; max-width:100%; min-width:0; }
+  #stats label, #stats-status, #stats small, #stats details, #stats-summary { color:var(--muted); font-size:13px; }
+  #stats-status { margin-top:10px; }
+  #stats-totals { display:grid; grid-template-columns:repeat(4,1fr); gap:12px 0; margin:18px 0; }
+  #stats-totals > div { padding-left:14px; border-left:3px solid var(--tone); }
+  #stats-totals b { font-size:clamp(21px,3vw,32px); font-weight:600; letter-spacing:-.5px; }
+  #stats-totals span { color:var(--tone); display:block; font-weight:550; }
+  #stats-views { border-block:1px solid var(--border); padding:10px 0; margin-bottom:14px; }
+  #stats-views small { margin-left:auto; }
+  #stats-chart { height:440px; }
+  #stats-summary { padding:12px 0; border-top:1px solid var(--border); margin-top:12px; justify-content:space-between; }
+  #stats-summary b { color:var(--text); }
+  #stats-method { margin-top:8px; line-height:1.8; }
+  #stats .stats-scroll { overflow:auto; max-height:480px; margin:10px 0; }
+  #stats th, #stats td { white-space:nowrap; text-align:right; min-width:0; max-width:none; padding:9px; text-transform:none; letter-spacing:0; }
+  #stats th { position:sticky; top:0; background:var(--card); z-index:2; }
+  #stats td:first-child, #stats th:first-child { text-align:left; position:sticky; left:0; background:var(--card); z-index:1; }
+  #stats th:first-child { z-index:3; }
+  #stats td button { padding:0; background:none; color:var(--accent); }
+  #stats td i { height:3px; margin:3px 0 -4px auto; display:block; }
+  #stats .streams { display:grid; grid-template-columns:1fr 3fr 1fr; align-items:center; gap:6px; }
+  #stats-dates button { min-width:34px; }
+  #stats .streams .faded { opacity:.32; }
+  @media (prefers-reduced-motion:no-preference) {
+    #stats .streams [data-port] { transition:opacity .18s ease; }
+  }
+  #stats .streams svg { width:100%; height:270px; }
+  #stats .streams div { height:225px; display:flex; flex-direction:column; justify-content:space-around; }
+  #stats .streams div:last-child { text-align:right; }
+  #stats .streams b { color:var(--text); display:block; font-size:21px; }
+  @media (max-width:760px) {
+    #stats { padding:12px; }
+    #stats-totals { grid-template-columns:repeat(2,1fr); }
+    #stats-totals > div { padding-left:8px; font-size:13px; }
+    #stats-totals small { font-size:11px; }
+    #stats-views small { width:100%; }
+    #stats-period, #stats-dates { width:100%; }
+    #stats-period button, #stats-dates input { flex:1; }
+    #stats button, #stats input { padding:7px 6px; font-size:12px; }
+    #stats .streams { grid-template-columns:1fr 1.35fr 1fr; font-size:12px; }
+    #stats .streams b { font-size:16px; }
+    #stats .streams svg { height:216px; }
+    #stats .streams div { height:180px; }
+  }
   #array-energy .yield-tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:10px 0; }
   #array-energy .yield-tools button, #array-date { font-size:13px; min-height:36px; padding:6px 9px; }
   #array-energy [aria-pressed=true] { color:var(--accent); background:#203e4a; border-color:var(--accent); }
@@ -975,7 +1028,7 @@
   <details class="card full" id="tilt-log" hidden><summary></summary><div></div></details>
   <div id="overview-details" hidden>
   <div class="card full power-card">
-    <div class="power-head"><h3 data-i18n="power_title"></h3><span id="power-time"></span></div>
+    <div class="power-head"><h3 data-i18n="power_title"></h3><span id="power-time"></span><button id="stats-open" class="secondary" data-i18n="energy_stats" onclick="selectTab('history',true);document.getElementById('stats').scrollIntoView()"></button></div>
     <div class="power-caption" data-i18n="power_caption"></div>
     <div class="power-map">
       <div class="power-node" data-port="solar">
@@ -1195,6 +1248,19 @@
   </div>
 </section>
 <section id="view-history" role="tabpanel" aria-labelledby="tab-history" hidden>
+  <section id="stats" class="card full">
+    <div class="stats-line"><h2 id="stats-title"></h2><div class="stats-line" id="stats-period"></div>
+      <div class="stats-line" id="stats-dates"></div></div>
+    <div id="stats-status" class="sub" role="status"></div>
+    <div id="stats-body" hidden>
+      <div id="stats-totals"></div>
+      <div class="stats-line" id="stats-views"></div>
+      <div id="stats-chart" class="echart"></div>
+      <div id="stats-detail" hidden></div>
+      <div class="stats-line" id="stats-summary"></div>
+      <details><summary id="stats-help"></summary><div id="stats-method"></div></details>
+    </div>
+  </section>
   <div class="maintenance"><button id="backfill" class="secondary" onclick="backfillNow()" data-i18n="btn_backfill">Загрузить историю</button><button id="retrain" class="secondary" onclick="retrainNow()" data-i18n="btn_retrain">Переобучить модели</button><button id="diagnostics" class="secondary" onclick="location.href = 'api/diagnostics'" data-i18n="btn_diag">Скачать данные для диагностики</button></div>
   <div class="sub" data-i18n="diag_note">Архив для разбора прогноза: замеры, прогнозы, отчёты, модели и настройки. В нём координаты установки — передавайте его лично, не в общий чат.</div>
   <div id="status"></div>
@@ -1229,6 +1295,7 @@
     <div id="daily-error" role="status" class="sub" data-i18n="daily_error" hidden></div>
     <div class="tiles" id="daily-totals"></div>
     <div class="sub" id="daily-partial" data-i18n="daily_partial" hidden></div>
+    <div class="sub" id="daily-estimate" hidden data-i18n="daily_estimate"></div>
     <div class="daily-scroll">
     <table class="grouped">
       <thead>
@@ -1361,6 +1428,7 @@
 <script src="vendor/echarts.min.js"></script>
 <script src="panel_state.js"></script>
 <script src="panel_ui.js"></script>
+<script src="panel_energy.js"></script>
 <script>
 // UI language: the switch in the header, persisted in localStorage with a
 // cookie fallback. Server payloads carry both label/hint and label_en/hint_en;
@@ -1412,6 +1480,7 @@ const I18N = {
     th_now: "Сейчас", th_needed: "Нужно", th_why: "Почему",
     array_title: "Выработка по массивам", array_today: "Сегодня", array_yesterday: "Вчера",
     array_week: "7 дней", array_month: "30 дней", array_date: "Дата", array_abs: "кВт·ч", array_spec: "кВт·ч / кВтп",
+    daily_estimate: "≥ По старым часовым средним виден только минимум импорта. Выше в статистике используются исходные замеры за доступные интервалы.",
     daily_title: "Энергия по дням (кВт·ч)",
     th_consumption: "Потребление", th_pv_plan: "Прогноз до восхода", th_pv_solcast: "Solcast", th_pv_fact: "Факт",
     th_curtailment_loss: "Не использовано", th_batt_charge: "Заряд",
@@ -1621,6 +1690,7 @@ const I18N = {
     th_now: "Now", th_needed: "Needed", th_why: "Why",
     array_title: "Array yield", array_today: "Today", array_yesterday: "Yesterday",
     array_week: "7 days", array_month: "30 days", array_date: "Date", array_abs: "kWh", array_spec: "kWh / kWp",
+    daily_estimate: "≥ Older hourly averages show only a lower bound on imports. Statistics above use available power readings.",
     daily_title: "Daily energy (kWh)",
     th_consumption: "Consumption", th_pv_plan: "Forecast before sunrise", th_pv_solcast: "Solcast", th_pv_fact: "Actual",
     th_curtailment_loss: "Unused", th_batt_charge: "Charge",
@@ -1850,6 +1920,7 @@ function setLang(value, save = true) {
   langWrite(LANG);
   if (shadeData) renderShadeMap(shadeData);
   if (yieldData) renderArrayEnergy();
+  EnergyStats.render();
   refreshPower();
   if (save) savePrefs({lang: LANG});
   applyStatic();
@@ -1901,7 +1972,7 @@ async function load() {
       archiveDays = archiveDays.filter(d => d.date < recentDays[0].date).concat(recentDays);
     renderDaily(archiveDays || recentDays);
     renderMetrics(archiveDays || recentDays);
-    if (!document.getElementById("view-history").hidden) loadArrayEnergy();
+    if (!document.getElementById("view-history").hidden) { EnergyStats.refresh(); loadArrayEnergy(); }
     renderHistory(history);
     if (latest) render(latest);
   } catch (e) {
@@ -2029,7 +2100,9 @@ function renderDaily(days) {
   if (sum.generationPct != null) tiles.push(tile("t-sun", pct(sum.generationPct), t("th_generation")));
   if (sum.loadKwh != null) tiles.push(tile("t-home", kwh(sum.loadKwh), t("tile_load")));
   if (sum.pvKwh != null) tiles.push(tile("t-sun", kwh(sum.pvKwh), t("tile_pv")));
-  if (sum.gridKwh != null) tiles.push(tile("t-grid", kwh(sum.gridKwh), t("tile_grid")));
+  const estimated = days.some(d => d.grid_estimated);
+  if (sum.gridKwh != null) tiles.push(tile("t-grid", (estimated ? "≥ " : "") + kwh(sum.gridKwh), t("tile_grid")));
+  document.getElementById("daily-estimate").hidden = !estimated;
   if (sum.lostKwh) tiles.push(tile("t-warn", kwh(sum.lostKwh), t("tile_lost")));
   if (sum.gridDownHours) tiles.push(tile("t-warn", sum.gridDownHours + " " + t("hours_short"), t("tile_down")));
   if (sum.days) tiles.push("<div class='tile'><b>" + esc(t("tile_days", {n: sum.days})) + "</b></div>");
@@ -2048,7 +2121,7 @@ function renderDaily(days) {
       displayNumber(d.pv_kwp,2) + copyFor(' кВтп',' kWp') + '</td></tr>' : '';
     return change + "<tr><td>" + dayCell(d.date, !!archiveDays) + (d.partial ? "*" : "") +
       "</td><td>" + pct(d.autonomyPct) + "</td><td>" + pct(d.generationPct) +
-      "</td><td>" + v(d.load_kwh) + "</td><td>" + v(d.grid_import_kwh) +
+      "</td><td>" + v(d.load_kwh) + "</td><td>" + (d.grid_estimated && d.grid_import_kwh != null ? "≥ " : "") + v(d.grid_import_kwh) +
       "</td><td>" + forecast + "</td><td>" + (solcast ? v(d.pv_solcast_kwh) + "</td><td>" : "") + v(d.pv_measured_kwh) + diff + bar +
       "</td><td>" + loss + "</td><td>" + v(d.battery_charge_kwh) + "</td><td>" + v(d.battery_discharge_kwh) +
       "</td><td>" + (d.min_soc_pct == null ? "—" : d.min_soc_pct + "%") +

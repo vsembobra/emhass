@@ -15,7 +15,7 @@ sys.path.insert(0, str(ADDON / "app"))
 import main  # noqa: E402
 
 
-@pytest.mark.parametrize("asset", ["panel_state.js", "panel_ui.js"])
+@pytest.mark.parametrize("asset", ["panel_state.js", "panel_ui.js", "panel_energy.js"])
 def test_panel_modules_are_served_locally(asset):
     panel = (ADDON / "app" / "panel.html").read_text()
     assert f'<script src="{asset}"></script>' in panel

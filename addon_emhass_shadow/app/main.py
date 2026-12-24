@@ -18,6 +18,7 @@ import daily
 import data_store
 import diagnostics
 import discovery
+import energy_history
 import options_meta
 import pipeline
 import power_flow
@@ -572,7 +573,7 @@ class Handler(BaseHTTPRequestHandler):
                 "application/javascript; charset=utf-8",
                 cache_s=86400,  # 1 MB, changes only with the add-on version
             )
-        elif path.endswith(("/panel_state.js", "/panel_ui.js")):
+        elif path.endswith(("/panel_state.js", "/panel_ui.js", "/panel_energy.js")):
             self._send(
                 200,
                 (APP / path.rsplit("/", 1)[-1]).read_bytes(),
@@ -603,6 +604,20 @@ class Handler(BaseHTTPRequestHandler):
                 except (OSError, ValueError, KeyError):
                     continue
             self._json(200, items)
+        elif path.endswith("/api/energy"):
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                result = energy_history.report(
+                    pipeline.options(), query.get("period", ["week"])[0],
+                    query.get("date", [""])[0], query.get("end", [""])[0],
+                )
+            except (ValueError, OverflowError):
+                self._json(400, {"error": "invalid period"})
+                return
+            except (KeyError, OSError, TypeError):
+                self._json(503, {"error": "energy unavailable"})
+                return
+            self._json(200, result)
         elif path.endswith("/api/power_today"):
             try:
                 totals = power_flow.today(pipeline.options())

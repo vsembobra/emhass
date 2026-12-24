@@ -27,7 +27,7 @@ const PANEL_I18N = {
     band_next4:'Ближайшие 4 часа', band_today:'До полуночи', band_tomorrow:'Завтра', band_night:'Перед дешёвым тарифом',
     band_label:'Прогноз', band_pv:'Солнце', band_load:'Дом',
     shadow_plan_title:'Теневой план батареи',
-    tab_now:'Обзор', tab_plan:'План', chart_layers:'Слои графика', tab_forecast:'Прогноз', tab_optimization:'Оптимизация',
+    energy_stats:'Статистика', tab_now:'Обзор', tab_plan:'План', chart_layers:'Слои графика', tab_forecast:'Прогноз', tab_optimization:'Оптимизация',
     battery_at_plan:'При расчёте ≈{v} кВт·ч', power_live:'Онлайн · {v}', power_poll:'Опрос · {v}', battery_snapshot:'Батарея · отчёт',
     power_title:'Потоки энергии', power_solar:'Панели', power_home:'Дом', power_grid:'Сеть', power_battery:'АКБ',
     power_caption:'Сейчас в кВт · За сегодня в кВт·ч', total_solar:'Выработка', total_home:'Расход',
@@ -165,7 +165,7 @@ const PANEL_I18N = {
     band_next4:'Next 4 hours', band_today:'Until midnight', band_tomorrow:'Tomorrow', band_night:'Before cheap rate',
     band_label:'Forecast', band_pv:'Solar', band_load:'Home',
     shadow_plan_title:'Battery shadow plan',
-    tab_now:'Overview', tab_plan:'Plan', chart_layers:'Chart layers', tab_forecast:'Forecast', tab_optimization:'Optimization',
+    energy_stats:'Statistics', tab_now:'Overview', tab_plan:'Plan', chart_layers:'Chart layers', tab_forecast:'Forecast', tab_optimization:'Optimization',
     battery_at_plan:'At plan time ≈{v} kWh', power_live:'Live · {v}', power_poll:'Polling · {v}', battery_snapshot:'Battery · report',
     power_title:'Power flow', power_solar:'Panels', power_home:'Home', power_grid:'Grid', power_battery:'Battery',
     power_caption:'Now in kW · Today in kWh', total_solar:'Generated', total_home:'Used',
@@ -1146,7 +1146,7 @@ function selectTab(name, focus=false) {
   if (window.matchMedia('(max-width:640px)').matches) window.scrollTo(0,0);
   refreshPower();
   if (name === 'forecast') { positionHours(); loadShadeMap(); }
-  if (name === 'history') loadArrayEnergy();
+  if (name === 'history') { EnergyStats.load(); loadArrayEnergy(); }
   if (name === 'now' && lastReport) renderEnergy(lastToday, livePower);
   resizeCharts();
 }

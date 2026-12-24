@@ -890,6 +890,8 @@ def _audit_entities(ent) -> list[str]:
 
 def _rows_for_hours(site, ent, hours: list) -> list[dict]:
     """Audit rows for the given hours; HA history fetched in safe chunks."""
+    import power_flow
+
     if not hours:
         return []
     entities = _audit_entities(ent)
@@ -900,16 +902,17 @@ def _rows_for_hours(site, ent, hours: list) -> list[dict]:
         chunk_end = min(cursor + timedelta(days=BACKFILL_CHUNK_DAYS), end)
         chunk_hours = [h for h in hours if cursor <= h < chunk_end]
         history = fetch_history(cursor, chunk_end, entities)
-        rows.extend(
-            build_audit_rows(
-                history,
-                chunk_hours,
-                site["latitude"],
-                site["longitude"],
-                ent,
-                max_charge_kw=site.get("max_charge_kw"),
-            )
+        chunk = build_audit_rows(
+            history, chunk_hours, site["latitude"], site["longitude"], ent,
+            max_charge_kw=site.get("max_charge_kw"),
         )
+        # Retain both directions before Recorder purges the original transitions.
+        # The signed means and export counter remain the training inputs.
+        spans = ((h, h + timedelta(hours=1)) for h in chunk_hours)
+        flows = power_flow.intervals(power_flow.power_ports(ent), history, spans)
+        for row, flow in zip(chunk, flows, strict=True):
+            row.update({"flow_" + key: value for key, value in flow.items()})
+        rows.extend(chunk)
         cursor = chunk_end
     return rows
 

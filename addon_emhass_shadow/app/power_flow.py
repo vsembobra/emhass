@@ -1,6 +1,7 @@
 """Read-only telemetry for the overview, independent of the planner's HA snapshot."""
 
 import time
+from bisect import bisect_left
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -15,13 +16,17 @@ FIELDS = {
 }
 
 
+def power_ports(ent):
+    return {
+        port: [(str(e or "").strip(), scale) for e, scale in pipeline._role_pairs(ent, field)]
+        for port, field in FIELDS.items() if field in ent["mean_sensors"]
+    }
+
+
 class Sensors:
     def __init__(self, opts: dict):
         ent = pipeline.resolve_entities(opts)
-        self.ports = {
-            port: [(str(e or "").strip(), scale) for e, scale in pipeline._role_pairs(ent, field)]
-            for port, field in FIELDS.items()
-        }
+        self.ports = power_ports(ent)
         self.ent = ent
         self.soc = str(ent["soc"] or "").strip()
         self.grid = str(ent["grid_binary"] or "").strip()
@@ -134,6 +139,34 @@ def integrate(ports, samples, start, end):
             last = max(start, at)
         result[port] = (incoming, outgoing, covered)
     return result
+
+
+DIRECTIONS = {
+    "grid": ("import", "export"),
+    "battery": ("discharge", "charge"),
+    "home": ("home",),
+    "solar": ("solar",),
+}
+
+
+def intervals(ports, history, spans):
+    """Split at UTC boundaries before rounding. Keep the state at each left edge."""
+    samples = {
+        e: pipeline.gauge_samples(history.get(e, []), 1)
+        for pairs in ports.values() for e, _ in pairs
+    }
+    for start, end in spans:
+        window = {
+            e: series[max(0, bisect_left(series, (start,)) - 1):bisect_left(series, (end,))]
+            for e, series in samples.items()
+        }
+        row = {}
+        for port, values in integrate(ports, window, start, end).items():
+            covered = values[2]
+            row[port + "_s"] = covered
+            for i, key in enumerate(DIRECTIONS[port]):
+                row[key] = values[i] if covered else None
+        yield row
 
 
 def today(opts, now=None):

@@ -115,13 +115,19 @@ def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[
         pv = pd.to_numeric(chunk["pv_measured_kw"], errors="coerce")
         batt = pd.to_numeric(chunk["battery_power_kw_raw_sign"], errors="coerce")
         grid = pd.to_numeric(chunk["grid_power_kw_raw_sign"], errors="coerce")
+        # Legacy rows stored only the signed hourly mean. Keep the old lower
+        # bound for that table, explicitly labelled, never as a measured export.
+        coverage = chunk.get("flow_grid_s", pd.Series(np.nan, index=chunk.index))
+        imported = grid.clip(lower=0).where(coverage.isna(), chunk.get("flow_import", np.nan))
+        exported = chunk.get("flow_export")
         # Estimate direct grid use per hour. Imports above the load (e.g.
         # charging at night) cannot offset autonomy in a different hour.
         valid_load = np.isfinite(load) & (load >= 0)
-        grid_hours = valid_load & np.isfinite(grid)
+        grid_hours = valid_load & np.isfinite(imported)
         pv_hours = valid_load & np.isfinite(pv) & (pv >= 0)
-        autonomous = (load[grid_hours] - grid[grid_hours].clip(lower=0)).clip(lower=0)
+        autonomous = (load[grid_hours] - imported[grid_hours]).clip(lower=0)
         partial = len(chunk) != len(charts.day_hours(day)) or not (grid_hours & pv_hours).all()
+        partial = partial or bool((coverage < 3600).any())
         try:
             entries = history.for_day(day) if history else []
         except OSError:
@@ -182,8 +188,12 @@ def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[
                 "pv_curtailment_loss_kwh": round(lost, 2) if lost is not None else None,
                 "battery_charge_kwh": round(abs(float(batt[batt < 0].sum())), 2),
                 "battery_discharge_kwh": round(float(batt[batt > 0].sum()), 2),
-                "grid_import_kwh": round(float(grid.clip(lower=0).sum()), 2)
-                if grid.notna().any()
+                "grid_import_kwh": round(float(imported.sum()), 2)
+                if imported.notna().any()
+                else None,
+                "grid_estimated": bool(coverage.isna().any()),
+                "grid_export_kwh": round(float(exported.sum()), 2)
+                if exported is not None and exported.notna().any() and coverage.notna().all()
                 else None,
                 "min_soc_pct": round(float(pd.to_numeric(chunk["soc_mean"], errors="coerce").min() * 100), 1)
                 if chunk["soc_mean"].notna().any()

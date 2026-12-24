@@ -450,3 +450,14 @@ def test_the_table_and_the_chart_count_the_same_limited_hours(site, tmp_path, mo
     assert (rows[first], rows[yesterday]) == (0, 3)
     chart = charts.day_charts(None, now=now, live=False, day=-1)["days"][0]
     assert sum(h["throttled"] for h in chart["hours"]) == 3
+
+
+def test_daily_uses_both_measured_grid_directions_before_hourly_net(site, tmp_path):
+    path = tmp_path / "hourly_audit.jsonl"
+    row = json.loads(path.read_text().splitlines()[0])
+    row.update(grid_power_kw_raw_sign=0.5, flow_grid_s=3600, flow_import=2, flow_export=1.5)
+    path.write_text(json.dumps(row))
+    day, = daily.daily_stats(None, now=site + pd.Timedelta(days=1))
+    assert day["grid_import_kwh"] == 2
+    assert day["grid_export_kwh"] == 1.5
+    assert not day["grid_estimated"]
