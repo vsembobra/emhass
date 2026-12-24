@@ -126,3 +126,41 @@ def test_summary_reports_v3_exposure_on_paired_clean_days():
     result = pv_packs.summary(series)
     assert result["v3_days"] == 1 and result["compared_days"] == 2
     assert result["mae_kwh"]["v3_kwh"] == 0.5
+
+
+def test_hourly_comparison_survives_no_clean_days():
+    import pv_packs
+
+    rows = [
+        {"clean": False, "actual": 7., "forecast": 5., "exact_hours": 2, "abs_error_kwh": 1.,
+             "limited_hours": 2, "limited_min_kwh": 2.},
+        {"clean": False, "actual": 3., "forecast": 4., "exact_hours": 1, "abs_error_kwh": 2.,
+             "limited_hours": 1, "limited_min_kwh": 0.},
+    ]
+    stats = pv_packs.summary(rows)
+    assert stats["mae_kwh"] == {} and stats["compared_days"] == 0
+    assert stats["exact_hours"] == 3 and stats["hourly_mae_kw"] == 1.
+    assert stats["limited_min_kwh"] == 2.
+    json.dumps(stats, allow_nan=False)
+
+
+def test_startup_pack_is_scored_even_before_the_first_model(tmp_path):
+    import pv_packs
+
+    path = pack(tmp_path, 1)
+    data = path / "data"
+    hours = pd.date_range("2026-11-28", periods=73, tz="UTC", freq="h")
+    pd.DataFrame({
+        "start_utc": hours,
+        "pv_measured_kw": 1.,
+        "pv_filter": ["keep" if x.hour in (10, 11) else "possible_curtailment" for x in hours],
+        "solar_elevation_deg": 30.,
+    }).to_json(data / "hourly_audit.jsonl", orient="records", lines=True, date_format="iso")
+    pd.DataFrame({"start_utc": hours, "cloud_cover_previous_day1": 45.,
+                  "shortwave_radiation_previous_day1": 200.}).to_json(
+        data / "weather_previous_day1.jsonl", orient="records", lines=True, date_format="iso"
+    )
+    [case] = pv_packs.run(tmp_path, keep=True)
+    stats = json.loads((tmp_path / "pv-tests/summary.json").read_text())[case["period"]]
+    assert stats["method"] == "fallback" and stats["exact_hours"] == 6
+    assert stats["limited_hours"] > 0 and stats["compared_days"] == 0

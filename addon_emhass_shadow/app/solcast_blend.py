@@ -1,8 +1,9 @@
 """Solcast in the plan: a blend with our PV forecast, only once it is proven.
 
 Solcast is optional. Without a key nothing here runs and the forecast is the
-model's own. With a key every run logs Solcast's P10/P50/P90 next to ours;
-once a week of measured hours carries both, a weight w is chosen on the older
+model's own. Before a full week a fixed half-blend can only lower estimates
+after consistent gains on completed days. Once a week of measured hours
+carries both, a weight w is chosen on the older
 half of those days and checked on the newer half. Only a clear and steady
 gain there puts ``(1 - w) * ours + w * Solcast`` into the plan; until then,
 and whenever it stops helping, the forecast stays ours. An hour Solcast does
@@ -28,7 +29,18 @@ WINDOW_DAYS = learning.CHECK_WINDOW_DAYS
 KEYS = learning.QUANTILE_KEYS
 
 
-def blend(p10, p50, p90, block: dict | None, weight: float) -> tuple[np.ndarray, ...]:
+def fresh(block, issue):
+    """Only recent downloads can contribute to a short-history decision."""
+    if not block or not block.get("fetched_utc"):
+        return False
+    try:
+        age = pd.Timestamp(issue) - pd.Timestamp(block["fetched_utc"])
+    except (TypeError, ValueError):
+        return False
+    return pd.Timedelta(0) <= age <= pd.Timedelta(hours=12)
+
+
+def blend(p10, p50, p90, block: dict | None, weight: float, *, early=False) -> tuple[np.ndarray, ...]:
     """The band moved towards Solcast by ``weight`` in the hours Solcast
     covers with all three quantiles; unchanged elsewhere."""
     ours = [np.asarray(v, dtype=float) for v in (p10, p50, p90)]
@@ -44,6 +56,9 @@ def blend(p10, p50, p90, block: dict | None, weight: float) -> tuple[np.ndarray,
     if any(len(v) != len(ours[0]) for v in theirs):
         return tuple(ours)
     covered = np.isfinite(np.vstack(theirs)).all(axis=0)
+    covered &= (theirs[0] >= 0) & (theirs[0] <= theirs[1]) & (theirs[1] <= theirs[2])
+    if early:
+        theirs = [np.minimum(a, b) for a, b in zip(ours, theirs, strict=True)]
     return tuple(
         np.where(covered, (1.0 - weight) * a + weight * np.nan_to_num(b), a)
         for a, b in zip(ours, theirs, strict=True)
@@ -83,6 +98,7 @@ def pairs(
         if frame.empty:
             continue
         frame["actual"] = actual.reindex(pd.DatetimeIndex(frame["start"])).to_numpy()
+        frame["fresh"] = fresh(block, entry["issue_utc"]) and not (entry.get("pv_trace") or {}).get("stale")
         frames.append(frame)
     if not frames:
         return pd.DataFrame(
@@ -159,6 +175,29 @@ def fit(rows: pd.DataFrame, tz=None, was_on: bool = False) -> dict:
     )
 
 
+def early_trial(rows, tz):
+    """A fixed one-sided blend must win on each of at least three days."""
+    if rows.start.nunique() < 12:
+        return None
+    trial = rows.copy()
+    for key in KEYS:
+        trial[f"solcast_{key}"] = np.minimum(rows[f"ours_{key}"], rows[f"solcast_{key}"])
+    mixed = (trial.ours_p50 + trial.solcast_p50) / 2
+    # Score each run first, then give each measured hour one vote.
+    losses = pd.DataFrame({
+        "start": rows.start,
+        "base": _row_loss(rows, 0.),
+        "trial": _row_loss(trial, .5),
+        "improvement": (rows.ours_p50 - rows.actual).abs() - (mixed - rows.actual).abs(),
+    })
+    hourly = losses.groupby("start").mean()
+    daily = hourly.groupby(_days(hourly.index, tz)).mean()
+    if len(daily) < 3 or (daily.improvement <= 0).any() or (daily.trial >= (1 - MIN_GAIN) * daily.base).any():
+        return None
+    return {"early": True, "status": "on", "weight": .5,
+            "gain": round(float(1 - daily.trial.mean() / daily.base.mean()), 4)}
+
+
 def learn(
     log: list[dict],
     audit: pd.DataFrame,
@@ -171,5 +210,12 @@ def learn(
     clean measured hours; ``was_on``: it was in force for this method at the
     previous run."""
     actual = learning._utc_actual(learning.actual_series(audit, "pv"))
-    since = pd.Timestamp(now).tz_convert(UTC) - pd.Timedelta(days=WINDOW_DAYS)
-    return fit(pairs(log, actual, since, method), tz, was_on)
+    now = pd.Timestamp(now).tz_convert(UTC)
+    since = now - pd.Timedelta(days=WINDOW_DAYS)
+    rows = pairs(log, actual.loc[actual.index < now.floor("h")], since, method)
+    model = fit(rows, tz, was_on)
+    if len(rows) and model["status"] == "collecting":
+        today = now.tz_convert(tz or UTC).normalize()
+        completed = rows[rows.fresh & (rows.start < today)]
+        model.update(early_trial(completed, tz) or {})
+    return model

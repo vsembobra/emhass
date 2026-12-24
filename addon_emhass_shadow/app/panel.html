@@ -1500,6 +1500,7 @@ const I18N = {
     learn_check_on: "включена", learn_check_off: "выключена: ухудшала прогноз",
     learn_solcast: "Solcast в прогнозе", learn_solcast_collecting: "копит данные: {d} из {n} сут",
     learn_solcast_on: "прогноз смешан с Solcast (доля {w}): точнее на {g}",
+    learn_solcast_early: "Пока идёт обучение, Solcast может только снизить прогноз. Доля до {w}.",
     learn_solcast_off: "смесь пока не точнее нашего прогноза, в план идёт наш",
     learn_solcast_unavailable: "Solcast сейчас не отвечает — прогноз наш",
     learn_ens: "Разброс ансамбля", learn_ens_collecting: "копит данные: {d} из {n} сут",
@@ -1708,6 +1709,7 @@ const I18N = {
     learn_check_on: "on", learn_check_off: "off: it worsened the forecast",
     learn_solcast: "Solcast in the forecast", learn_solcast_collecting: "collecting data: {d} of {n} days",
     learn_solcast_on: "the forecast is blended with Solcast (share {w}): {g} more accurate",
+    learn_solcast_early: "While learning, Solcast can only lower the forecast. Weight up to {w}.",
     learn_solcast_off: "the blend is not more accurate than our forecast yet; the plan uses ours",
     learn_solcast_unavailable: "Solcast is not answering now — the forecast is ours",
     learn_ens: "Ensemble spread", learn_ens_collecting: "collecting data: {d} of {n} days",
@@ -3310,7 +3312,7 @@ function renderLearning(r) {
       : en.status === "on" ? t("learn_ens_strength", {k: en.k}) : t("learn_ens_daily")]);
   const sc = sl.pv_solcast;
   if (sc) rows.push([t("learn_solcast"),
-    sc.status === "on" ? t("learn_solcast_on", {w: share(sc.weight), g: share(sc.gain)})
+    sc.status === "on" ? t(sc.early ? "learn_solcast_early" : "learn_solcast_on", {w: share(sc.weight), g: share(sc.gain)})
       : sc.status === "off" ? t("learn_solcast_off") : t("learn_solcast_collecting", {d: sc.days, n: sc.min_days}),
     sc.available === false ? t("learn_solcast_unavailable") : t("learn_ens_daily")]);
   if (sl.drift && sl.drift.drift) rows.push([t("learn_drift"), esc(pick(sl.drift, "reasons").join(", ")), t("learn_drift_state")]);

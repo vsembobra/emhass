@@ -39,6 +39,8 @@ def validate(cases):
 
 
 def metrics(actual, forecast):
+    if not len(actual):
+        return {"days": 0, "mae": None, "bias_pct": None, "over_kwh": None, "large_misses": None}
     error = forecast - actual
     return {
         "days": len(error),
@@ -50,14 +52,18 @@ def metrics(actual, forecast):
 
 
 def compare(current, reference):
-    before = reference[KEYS + ["clean", "actual", "forecast"]].rename(
-        columns={"forecast": "reference"}
+    checks = ["exact_hours", "abs_error_kwh", "over_kwh", "limited_hours", "limited_min_kwh"]
+    if "exact_hours" not in reference:
+        checks = []
+    before = reference[KEYS + ["clean", "actual", "forecast", *checks]].rename(
+        columns={"forecast": "reference", **{k: k + "_prior" for k in checks}}
     )
     paired = current.merge(before, how="outer", on=KEYS, suffixes=("", "_prior"), validate="1:1")
     if (
         not np.isfinite(paired[["forecast", "reference"]]).all().all()
-        or not np.allclose(paired.actual, paired.actual_prior, rtol=0, atol=1e-5)
+        or not np.allclose(paired.actual, paired.actual_prior, rtol=0, atol=1e-5, equal_nan=True)
         or not paired.clean.equals(paired.clean_prior)
+        or (checks and any(not paired[k].equals(paired[k + "_prior"]) for k in ("exact_hours", "limited_hours")))
     ):
         raise ValueError("Reference dates, actuals or quality flags differ")
     return paired.drop(columns=["actual_prior", "clean_prior"])
@@ -101,6 +107,15 @@ def prepare_audit(audit):
 def predict(case, site, audit, weather, folder, ecmwf=None):
     """Carry the incumbent across blocks, never across stations or installations."""
     days = pd.date_range(case["start"], case["end"], tz=site["time_zone"])
+    if case.get("fallback"):
+        inputs = weather.rename(columns=lambda k: k.removesuffix("_previous_day1"))
+        for day in days:
+            hours = charts.day_hours(day)
+            if "cloud_cover" not in inputs or not inputs.cloud_cover.reindex(hours).notna().all():
+                continue
+            band = pipeline._fallback_pv_forecast(hours, site, inputs)
+            yield day, pd.DataFrame(dict(zip(("pv_p10_kw", "pv_p50_kw", "pv_p90_kw"), band)), index=hours)
+        return
     step = case["step"]
     for n in range(0, len(days), step):
         block = days[n : n + step]
@@ -164,6 +179,32 @@ def strict_soc(audit):
     return trial
 
 
+def hourly_errors(pred, exact, bounds):
+    """An hour with limited production only proves misses below the meter."""
+    error = pred - exact.reindex(pred.index)
+    lower = bounds.reindex(pred.index)
+    return {
+        "exact_hours": int(error.count()),
+        "abs_error_kwh": float(error.abs().sum()),
+        "over_kwh": float(error.clip(lower=0).sum()),
+        "limited_hours": int(lower.count()),
+        "limited_min_kwh": float((lower - pred).clip(lower=0).sum()),
+    }
+
+
+def hourly_summary(frame):
+    if "exact_hours" not in frame:
+        return {}
+    count = int(frame.exact_hours.sum())
+    return {
+        "exact_hours": count,
+        "hourly_mae_kw": round(float(frame.abs_error_kwh.sum()) / count, 4) if count else None,
+        "limited_hours": int(frame.limited_hours.sum()),
+        "limited_min_kwh": round(float(frame.limited_min_kwh.sum()), 4),
+        "over_kwh": round(float(frame["over_kwh"].sum()), 4) if "over_kwh" in frame else None,
+    }
+
+
 def evaluate(case, data, folder, *, strict=False):
     site = settings(case, data)
     audit = prepare_audit(hourly(data, "hourly_audit.jsonl"))
@@ -171,6 +212,7 @@ def evaluate(case, data, folder, *, strict=False):
     rows, curves = [], {}
     training = strict_soc(audit) if strict else audit
     ecmwf, history = None, []
+    exact, bounds = pipeline.pv_observations(audit, site.get("max_charge_kw"))
     if case.get("compare_models"):
         actuals, _ = pipeline.pv_observations(training, site.get("max_charge_kw"))
         path = "weather_models/ecmwf/weather_previous_day1.jsonl"
@@ -186,33 +228,34 @@ def evaluate(case, data, folder, *, strict=False):
             or not ((0 <= lo) & (lo <= mid) & (mid <= hi)).all()
         ):
             raise ValueError("Invalid forecast band")
-        comparison = {}
+        comparison, used = {}, mid
         if case.get("compare_models"):
             comparison = compare_day(site, day, forecast, history, actuals)
+            used = pd.Series(history[-1]["pv_p50_used"], index=forecast.index)
         chunk = audit.reindex(light)
         actual = chunk.pv_measured_kw
-        if actual.isna().any() or not np.isfinite(actual).all() or (actual < 0).any():
-            continue
+        complete = np.isfinite(actual).all() and actual.ge(0).all()
         measured = pv_daily.classify(chunk, site.get("max_charge_kw"))
         clean = measured is not None and not measured[1].any()
-        limited = charts.throttled_hours(chunk) if measured is None else measured[1]
-        missing = (actual - mid.loc[light]).clip(lower=0)
+        errors = hourly_errors(used.loc[light], exact, bounds)
+        if not complete and not errors["exact_hours"] and not errors["limited_hours"]:
+            continue
         rows.append(
             {
                 "station": case["station"],
                 "period": case["period"],
                 "date": str(day.date()),
                 "clean": clean,
-                "actual": actual.sum(),
+                "actual": actual.sum() if complete else None,
                 "forecast": mid.sum(),
                 **comparison,
-                "limited_hours": int(limited.sum()),
-                "limited_min_kwh": missing[limited].sum() if measured is not None else None,
+                **errors,
             }
         )
-        curves[day] = mid
-    if not rows or not any(r["clean"] for r in rows):
-        raise ValueError(f"No comparable days in {case['period']}")
+        if complete:
+            curves[day] = used
+    if not any(r["clean"] or r["exact_hours"] or r["limited_hours"] for r in rows):
+        raise ValueError(f"No comparable hours in {case['period']}")
     night = nights(case, site, data, audit, curves) if case.get("night") else []
     return rows, night
 
@@ -350,10 +393,12 @@ def main():
     report = {}
     for period, part in frame.groupby("period"):
         exact = part[part.clean]
+        complete = part.dropna(subset=["actual"])
         score = metrics(exact.actual, exact.forecast)
         stats = {
-            "measured_days": len(part),
-            "measured": metrics(part.actual, part.forecast),
+            "measured_days": len(complete),
+            "measured": metrics(complete.actual, complete.forecast),
+            "hourly": hourly_summary(part),
             "clean": score,
             "limited_min_kwh": float(part.limited_min_kwh.sum()),
         }
@@ -376,13 +421,20 @@ def main():
                     .to_dict(),
                 }
         if args.reference:
+            if "exact_hours_prior" in part:
+                previous = part.filter(regex="_prior$").rename(columns=lambda k: k.removesuffix("_prior"))
+                stats["reference_hourly"] = hourly_summary(previous)
+                for key in ("hourly_mae_kw", "over_kwh", "limited_min_kwh"):
+                    value = stats["hourly"][key]
+                    if value is not None and value > stats["reference_hourly"][key] + 1e-4:
+                        failures.append(f"{period} {key}")
             baseline = metrics(exact.actual, exact.reference)
             stats["reference"] = baseline
             for key in ("mae", "over_kwh", "large_misses", "bias_pct"):
                 if score[key] is not None and abs(score[key]) > abs(baseline[key]) + 1e-4:
                     failures.append(f"{period} {key}")
         report[period] = stats
-        print(period, len(exact), "days, MAE", round(score["mae"], 3))
+        print(period, len(exact), "days, MAE", score["mae"], stats["hourly"])
     (args.output / "report.json").write_text(
         json.dumps(
             {"strict_soc": args.strict_soc, "periods": report, "regressions": failures},

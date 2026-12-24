@@ -304,3 +304,20 @@ def test_the_run_reads_old_rows_of_a_counterless_site_like_the_retrain(fake_site
     fake_site["setup"](max_charge_kw=4.0)
     pipeline.run()
     assert seen == [4.0]
+
+
+def test_charge_evidence_is_causal_and_only_relaxes_saturation():
+    hours = pd.date_range("2026-01-01 12:00", periods=7, freq="D", tz="UTC")
+    audit = pd.DataFrame({
+        "pv_filter": "possible_curtailment", "pv_measured_kw": 7., "solar_elevation_deg": 30.,
+        "soc_mean": [.6, .6, .6, .6, .96, .6, .6], "export_kwh": 0.,
+        "battery_power_kw_raw_sign": [-6., -4., -6., -4., -4., -5.9, -4.],
+        "grid_power_kw_raw_sign": .01, "possible_pv_curtailment": True,
+    }, index=hours)
+    audit.loc[hours[-1], "pv_filter"] = "snow_cover"
+    mask = retrain._charge_headroom(audit, 3.6)
+    assert mask.tolist() == [False, False, False, True, False, False, False]
+    assert not retrain._charge_headroom(audit.assign(grid_power_kw_raw_sign=2.), 3.6).any()
+    assert not retrain._charge_headroom(audit, None).any()
+    assert not retrain._charge_headroom(audit.iloc[:3], 3.6).any()
+    assert audit.possible_pv_curtailment.all()

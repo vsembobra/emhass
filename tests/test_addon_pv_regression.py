@@ -128,3 +128,25 @@ def test_pack_comparison_never_reads_future_measurements_or_mutates_p10():
     assert result["v3_hours"] == 0
     assert (forecast.pv_p10_kw == .5).all()
     assert len(history) == 1
+
+
+def test_hourly_errors_keep_only_usable_hours_and_count_lower_bound_misses():
+    hours = pd.date_range("2026-10-01", periods=5, tz="UTC", freq="h")
+    pred = pd.Series([1., 5., 3., 2., 9.], index=hours)
+    exact = pd.Series([3., 4.], index=hours[:2])
+    limited = pd.Series([2., 5.], index=hours[2:4])
+    result = suite.hourly_errors(pred, exact, limited)
+    assert result["exact_hours"] == 2 and result["abs_error_kwh"] == 3.
+    assert result["limited_hours"] == 2 and result["limited_min_kwh"] == 3.
+    assert result["over_kwh"] == 1.
+
+
+def test_hourly_reference_refuses_changed_quality_on_an_incomplete_day():
+    rows = pd.DataFrame([{
+        "station": "x", "period": "x", "date": "2026-12-01", "clean": False,
+        "actual": float("nan"), "forecast": 1., "exact_hours": 2, "limited_hours": 4,
+        "abs_error_kwh": 1., "over_kwh": .6, "limited_min_kwh": .4,
+    }])
+    assert suite.compare(rows, rows).exact_hours_prior.iloc[0] == 2
+    with pytest.raises(ValueError):
+        suite.compare(rows, rows.assign(exact_hours=1))

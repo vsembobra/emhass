@@ -1014,3 +1014,22 @@ def test_a_day_without_an_optimizer_plan_ends_the_raise_only_rule(fake_site, mon
     )
     pipeline.run()  # still no plan: the stand-in targets are written like one
     assert any(float(s[2]["value"]) < 80 for s in _zone_writes(fake_site))
+
+
+def test_fallback_uses_irradiance_without_increasing_daily_energy_or_night_output():
+    starts = pd.date_range("2026-06-21", periods=48, freq="h", tz="UTC")
+    opts = {"latitude": 52.5, "longitude": 13.4, "time_zone": "Europe/Berlin",
+                "panel_tilt_deg": 30, "panel_azimuth_deg": 180, "panel_kwp": 10}
+    w = pd.DataFrame({"cloud_cover": 50.}, index=pd.date_range(starts[0], periods=49, freq="h"))
+    old = pipeline._fallback_pv_forecast(starts, opts, w)
+    w = w.assign(shortwave_radiation=0., direct_normal_irradiance=0., diffuse_radiation=0.)
+    w.iloc[24:, 1:] = 900.
+    low, mid, high = pipeline._fallback_pv_forecast(starts, opts, w)
+    assert 0 < mid[11] < old[1][11]
+    assert sum(mid[24:46]) <= sum(old[1][24:46]) + 1e-8
+    for i, original in enumerate(old[1]):
+        assert 0 <= low[i] <= mid[i] <= high[i] <= 10
+        if not original:
+            assert high[i] == 0
+    w["shortwave_radiation"] = float("nan")
+    assert pipeline._fallback_pv_forecast(starts, opts, w) == old

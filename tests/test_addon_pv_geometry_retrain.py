@@ -137,3 +137,16 @@ def test_outage_hours_with_a_sink_teach_the_pv_model(monkeypatch, tmp_path):
     # The full-battery outage hour and the flagged hour are only lower bounds.
     assert captured["target"] == [1.0, 2.0, 3.0, 3.0, 2.0, 1.0]
     assert captured["lower_bound"] == [False, False, False, True, True, False]
+
+
+def test_short_pv_history_scores_only_unseen_days(tmp_path):
+    audit, weather = _frame()
+    audit = pd.concat([audit.shift(n, freq="D") for n in range(9)])
+    weather = pd.concat([weather.shift(n, freq="D") for n in range(9)])
+    model = tmp_path / "pv"
+    first = retrain._fit_pv(model, audit.iloc[:30], SITE, weather)
+    assert first["status"] == "promoted"
+    assert retrain._fit_pv(model, audit.iloc[:42], SITE, weather)["status"] == "kept"
+    check = retrain._fit_pv(model, audit, SITE, weather)
+    assert check["champion_score"] is not None
+    assert pd.Timestamp(check["holdout_from"]) > pd.Timestamp(first["trained_until"])

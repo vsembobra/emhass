@@ -3022,7 +3022,9 @@ def _pv_checks_note(
             parts.append(f"«{STAGE_NAMES[name][0]}» выключена{worse}")
     if (ensemble_model or {}).get("status") == "on":
         parts.append(f"разброс ансамбля расширяет полосу P10–P90 (точнее на {ensemble_model['gain']:.0%})")
-    if (solcast_model or {}).get("status") == "on":
+    if (solcast_model or {}).get("status") == "on" and solcast_model.get("early"):
+        parts.append("пока идёт обучение, Solcast может только снизить прогноз")
+    elif (solcast_model or {}).get("status") == "on":
         parts.append(
             f"прогноз смешан с Solcast (доля Solcast {solcast_model['weight']:.0%}, "
             f"точнее на {solcast_model['gain']:.0%})"
@@ -3507,9 +3509,10 @@ def site_pv_geometry(opts: dict, estimated_from_data: bool = False) -> PvGeometr
 def _fallback_pv_forecast(
     starts: pd.DatetimeIndex, opts: dict, weather: pd.DataFrame | None
 ) -> tuple[list, list, list]:
-    """Clear-sky derated by cloud cover; zeros when even that is impossible."""
+    """Start with cloud cover and refine the hourly shape with irradiance."""
     try:
-        clearsky = clear_sky_power_kw(site_pv_geometry(opts), starts + HALF_HOUR).to_numpy()
+        geometry = site_pv_geometry(opts)
+        clearsky = clear_sky_power_kw(geometry, starts + HALF_HOUR).to_numpy()
     except Exception:
         zeros = [0.0] * len(starts)
         return zeros, zeros, zeros
@@ -3527,8 +3530,27 @@ def _fallback_pv_forecast(
         factor = np.where(np.isnan(cloud), 0.5, 1.0 - 0.75 * cloud / 100.0)
     else:
         factor = np.full(len(starts), 0.5)
-    p50 = clearsky * factor
-    p10 = p50 * 0.3
+    base = clearsky * factor
+    p50 = base.copy()
+    radiation = ("shortwave_radiation", "direct_normal_irradiance", "diffuse_radiation")
+    if weather is not None and all(key in weather for key in radiation):
+        # Radiation stamped H+1 is the mean over [H, H+1). Missing hours
+        # keep the original cloud estimate, including its conservative P10.
+        values = weather.reindex(starts + pd.Timedelta(hours=1))[list(radiation)]
+        values = values.apply(pd.to_numeric, errors="coerce")
+        values.index = starts + HALF_HOUR
+        physical = plane_power_kw(geometry, values.index, *(values[k] for k in radiation)).to_numpy()
+        valid = (clearsky > 0) & (values >= 0).all(axis=1).to_numpy() & np.isfinite(physical)
+        p50[valid] = (base[valid] + np.clip(physical[valid], 0, geometry.kwp)) / 2
+        # Until the site has a model, never budget more solar energy than
+        # before for the remaining hours of each local day.
+        dates = starts.tz_convert(opts.get("time_zone") or "UTC").date
+        for day in np.unique(dates):
+            hours = valid & (dates == day)
+            total = p50[hours].sum()
+            if total > base[hours].sum():
+                p50[hours] *= base[hours].sum() / total
+    p10 = np.minimum(base, p50) * 0.3
     # Never below the median: under a clear sky the median is the full
     # clear-sky value, and an optimistic scenario under it would make the
     # economy priority size the night charge for less sun than balanced.
@@ -4405,6 +4427,8 @@ def pv_scope(site, opts, inverter_set, method):
     geometry = sorted((a["kwp"], a["tilt_deg"], a["azimuth_deg"]) for a in pv_arrays_report(opts))
     config = [site["latitude"], site["longitude"], weather_models.selected(site), geometry,
               inverter_set, opts.get("entity_pv_power"), opts.get("solcast_rooftop_id"), method]
+    if method == "fallback":
+        config.append("cloud-irradiance-v1")
     if signature := pv_periods.signature(opts):
         config.append(signature)
     return hashlib.sha256(json.dumps(config).encode()).hexdigest()[:20]
@@ -4703,15 +4727,19 @@ def _forecast(
                 tz,
                 was_on,
             )
+            early = pv_solcast.get("early", False)
+            if early and (weather_stale or not solcast_blend.fresh(solcast_block, issue)):
+                pv_solcast.update(status="collecting", weight=0.0)
             try:
-                data_store.write_json(blend_state, {pv_method: pv_solcast["status"] == "on"})
+                # A provisional correction earns no hysteresis in the full weekly test.
+                data_store.write_json(blend_state, {pv_method: not early and pv_solcast["status"] == "on"})
             except OSError:
                 pass
             pv_solcast["available"] = solcast_block is not None
             pv_stage(
                 "solcast",
                 pv_solcast["status"] == "on",
-                solcast_blend.blend(pv_p10, pv_p50, pv_p90, solcast_block, pv_solcast["weight"]),
+                solcast_blend.blend(pv_p10, pv_p50, pv_p90, solcast_block, pv_solcast["weight"], early=early),
             )
         except Exception as exc:
             pv_solcast = None

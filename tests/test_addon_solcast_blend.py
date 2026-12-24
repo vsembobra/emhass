@@ -232,3 +232,43 @@ def test_without_weather_the_zero_solar_assumption_stays(fake_site, monkeypatch)
     assert "solcast" not in entry["pv_stages"]
     assert report["data"]["self_learning"]["pv_solcast"] is None
     assert sum(report["hourly"]["pv_p50_kw"]) == 0
+
+
+def test_early_trial_needs_separate_days_and_cannot_raise_the_plan():
+    rows = _day_rows([.8, .6, .7])
+    assert solcast_blend.early_trial(rows, UTC)["weight"] == .5
+    assert solcast_blend.early_trial(pd.concat([rows.iloc[:10]] * 8), UTC) is None
+    assert solcast_blend.early_trial(_day_rows([.6, .5, -.9]), UTC) is None
+    assert solcast_blend.early_trial(_day_rows([.5] * 3).assign(actual=4.), UTC) is None
+    block = {"p10": [.2, 3.], "p50": [1., 4.], "p90": [2., 6.]}
+    lo, mid, hi = solcast_blend.blend(*BAND, block, .5, early=True)
+    assert mid.tolist() == [1.5, 2.]
+    assert (lo <= mid).all() and (mid <= hi).all() and (hi <= BAND[2]).all()
+
+
+def test_solcast_trial_rejects_stale_and_future_downloads():
+    for hours, valid in [(1, True), (14, False), (-1, False)]:
+        block = {"fetched_utc": (pd.Timestamp(NOW) - pd.Timedelta(hours=hours)).isoformat()}
+        assert solcast_blend.fresh(block, NOW) == valid
+    assert not solcast_blend.fresh({}, NOW)
+
+
+def test_early_solcast_requires_recent_complete_days_and_matching_method():
+    rows = _day_rows([.5] * 3)
+    audit = rows.set_index("start").assign(pv_filter="keep", solar_elevation_deg=30., pv_measured_kw=2.)
+    log = []
+    for _, chunk in rows.groupby(rows.start.dt.day):
+        issue = chunk.start.min() - pd.Timedelta(hours=2)
+        log.append({
+            "issue_utc": issue.isoformat(),
+            "starts_utc": [t.isoformat() for t in chunk.start],
+            "pv": {"method": "fallback", **{k: chunk["ours_" + k].tolist() for k in solcast_blend.KEYS}},
+            "solcast": {"fetched_utc": issue.isoformat(),
+                        **{k: chunk["solcast_" + k].tolist() for k in solcast_blend.KEYS}},
+        })
+    now = pd.Timestamp("2026-06-04", tz=UTC)
+    assert solcast_blend.learn(log, audit, now, "fallback")["early"]
+    assert solcast_blend.learn(log, audit, now, "model")["weight"] == 0
+    assert solcast_blend.learn(log, audit, now - pd.Timedelta(hours=1), "fallback")["weight"] == 0
+    log[0]["solcast"]["fetched_utc"] = (now - pd.Timedelta(days=7)).isoformat()
+    assert solcast_blend.learn(log, audit, now, "fallback")["weight"] == 0

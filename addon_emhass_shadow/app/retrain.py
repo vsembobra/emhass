@@ -289,6 +289,14 @@ def _holdout_start(index: pd.DatetimeIndex, champion_until: str | None) -> pd.Ti
     return start
 
 
+def _short_history_split(target, start, train_rows, test_rows):
+    """Move the split forward only if the initial fit would have too few targets."""
+    valid = target.dropna().index
+    if len(valid) >= train_rows + test_rows and valid[train_rows - 1] >= start:
+        return valid[max(train_rows, min(len(valid) * 2 // 3, len(valid) - test_rows))]
+    return start
+
+
 def load_holdout_score(bundle, grid: pd.DataFrame, start) -> tuple[float | None, int]:
     """Mean P10/P50/P90 pinball loss on the production path.
 
@@ -407,6 +415,10 @@ def _fit_load(
     grid["load_kw"] = load.where(learning.load_target_mask(audit))
     weights = recency_weights(grid.index)
     start = _holdout_start(grid.index, champion.trained_until if champion else None)
+    # Require a week's worth of consumption before enabling the early
+    # comparison. A few weekdays alone can favour a poor replacement.
+    if champion and grid.load_kw.count() >= 7 * 24:
+        start = _short_history_split(grid.load_kw, start, 48, MIN_HOLDOUT_ROWS)
     pre, holdout = grid.loc[: start - HOUR], grid.loc[start:]
     result = {"train_rows": int(grid["load_kw"].notna().sum()), "holdout_from": start.isoformat()}
     if other_set:
@@ -602,6 +614,30 @@ def _retrain_pv(audit: pd.DataFrame, site: dict, weather: pd.DataFrame | None = 
         raise
 
 
+def _charge_headroom(audit, limit):
+    """Evidence that a configured charge limit is too low for solar charging.
+
+    Use only completed UTC days. Never change hardware limits, stored flags
+    or evaluation targets. Near-full batteries still count as throttled.
+    """
+    required = {"soc_mean", "export_kwh", "battery_power_kw_raw_sign", "grid_power_kw_raw_sign",
+                "solar_elevation_deg", "pv_measured_kw", "pv_filter"}
+    if not limit or limit <= 0 or not required.issubset(audit) or audit.empty:
+        return pd.Series(False, index=audit.index)
+    charge = -audit.battery_power_kw_raw_sign
+    solar = (
+        audit.pv_filter.isin(["keep", "grid_quality", "possible_curtailment"])
+        & audit.solar_elevation_deg.gt(10) & audit.soc_mean.between(0, pipeline.CURTAIL_TAPER_SOC, inclusive="left")
+        & audit.export_kwh.between(0, .01) & audit.grid_power_kw_raw_sign.abs().le(pipeline.FLOW_EPS_KW)
+        & audit.pv_measured_kw.ge(charge) & charge.ge(limit * pipeline.CURTAIL_SATURATION)
+    )
+    # At least three different days so one extreme reading cannot set the median.
+    peaks = charge.where(solar & charge.gt(limit * 1.1)).resample("D").max()
+    prior = peaks.shift().rolling(30, min_periods=3).median()
+    observed = prior.reindex(audit.index, method="ffill")
+    return solar & charge.lt(observed * pipeline.CURTAIL_SATURATION)
+
+
 def _pv_frames(geometry, weather, audit, site):
     # Indexed at mid-hour, inputs aligned to the measured hour (see
     # pipeline.pv_weather_frame).
@@ -656,6 +692,9 @@ def _pv_frames(geometry, weather, audit, site):
     lower_bound = pd.Series(lower, index=frame.index)
     fit_frame = frame.copy()
     fit_frame["pv_measured_kw"] = np.where(lower, measured.to_numpy(), frame["pv_measured_kw"])
+    # Relax only the fitting label. Keep the original, conservative
+    # validation population even when a station can charge faster on PV.
+    lower_bound &= ~_charge_headroom(audit, site.get("max_charge_kw")).to_numpy()
     return frame, fit_frame, lower_bound
 
 
@@ -739,6 +778,12 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
     frame, fit_frame, lower_bound = _select_history(
         frame, fit_frame, lower_bound, geometry, site, start, PvQuantileBundle, result
     )
+    # A first PV bundle can be trained on just 24 hours. Do not freeze it
+    # until 84 perfect hours have accumulated on a heavily curtailed site.
+    short = champion is not None and frame.pv_measured_kw.count() < 48 + MIN_HOLDOUT_ROWS // 2
+    train_min, test_min = (24, 12) if short else (48, MIN_HOLDOUT_ROWS // 2)
+    if champion:
+        start = _short_history_split(frame.pv_measured_kw, start, train_min, test_min)
     weights = recency_weights(fit_frame.index)
     pre, holdout = frame.loc[: start - HOUR], frame.loc[start:]
     result.update(train_rows=int((fit_frame.pv_measured_kw.notna() & ~lower_bound).sum()),
@@ -754,11 +799,14 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
     if method_changed:
         result["target_method_changed"] = True
     comparable = (
-        pre["pv_measured_kw"].notna().sum() >= 48
+        pre["pv_measured_kw"].notna().sum() >= train_min
         and ("historical_clearsky_kw" not in pre or
              (pre.pv_measured_kw.notna() & pre.historical_clearsky_kw.ge(min_clearsky)).sum() >= 24)
-        and holdout["pv_measured_kw"].notna().sum() >= MIN_HOLDOUT_ROWS // 2
+        and holdout["pv_measured_kw"].notna().sum() >= test_min
     )
+    if short:
+        sample = holdout[holdout.pv_measured_kw.notna() & holdout.poa_forecast_kw.gt(0)]
+        comparable &= len(sample) >= test_min and sample.index.normalize().nunique() >= 3
     fit = {"ratio_max": ratio_max, "min_clearsky_kw": min_clearsky}
     weather_model = None
     if not comparable:
@@ -802,6 +850,11 @@ def _fit_pv(final: Path, audit: pd.DataFrame, site: dict, weather: pd.DataFrame 
         )
         result["holdout_rows"] = rows
         reason = _decide(result, score_challenger, score_champion, champion)
+        if short and not reason and score_champion is not None:
+            old = champion.predict(measured).pv_p50_kw - measured.pv_measured_kw
+            new = challenger.predict(measured).pv_p50_kw - measured.pv_measured_kw
+            if new.abs().mean() >= old.abs().mean() or new.clip(lower=0).sum() > old.clip(lower=0).sum():
+                reason = "на короткой истории нет улучшения без роста завышений"
         if reason:
             return {**result, "status": "kept", "reason": reason}
         bundle = selected.fit(

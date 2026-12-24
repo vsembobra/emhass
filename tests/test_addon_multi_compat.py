@@ -30,9 +30,18 @@ def _normalised(value, root: str):
     return value
 
 
-def test_single_report_matches_baseline(fake_site):  # noqa: F811
+def test_single_report_matches_baseline(fake_site, monkeypatch):  # noqa: F811
     # The baseline is this fixture run on 0.21.1 (commit e0601764) at the fixed clock,
     # re-recorded on 0.21.1 at the made-up site location when the built-in one was removed.
+    # Exercise the original cloud-only forecast when the provider does
+    # not deliver the complete set of irradiance fields.
+    archive = pipeline.archive_weather
+
+    def cloud_only(site):
+        weather, name, stale = archive(site)
+        return weather.assign(direct_normal_irradiance=float("nan")), name, stale
+
+    monkeypatch.setattr(pipeline, "archive_weather", cloud_only)
     with fixture_clock():
         report = pipeline.run()
     for key in NEW_KEYS:
@@ -138,3 +147,10 @@ def test_inverter_with_prefixed_note_is_unavailable(fake_site):  # noqa: F811
     assert one["available"] is True
     assert two["available"] is False
     assert two["notes"] and all(n.startswith("Инвертор 2:") for n in two["notes"])
+
+
+def test_single_report_with_full_irradiance(fake_site):  # noqa: F811
+    with fixture_clock():
+        report = pipeline.run()
+    assert report["pv_forecast_kwh_24h"] == {"p10": 9.04, "p50": 30.49, "p90": 35.22}
+    assert report["pv_forecast_kwh_day2"] == {"p10": 9.21, "p50": 31.01, "p90": 35.47}

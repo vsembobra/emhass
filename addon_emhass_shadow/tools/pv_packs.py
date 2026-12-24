@@ -128,12 +128,16 @@ def make_case(pack, key, overrides, days):
     exact = exact.dropna()
     if boundary:
         exact = exact.loc[exact.index.tz_convert(tz).strftime("%Y-%m-%d") > boundary]
-    if len(exact) < 24:
-        raise ValueError("too few exact daylight hours")
-    ready = exact.index[23].tz_convert(tz).normalize() + pd.DateOffset(days=2)
-    start = max(ready, end - pd.DateOffset(days=days - 1))
+    start = max(audit.index.min().tz_convert(tz).normalize(), end - pd.DateOffset(days=days - 1))
+    if boundary:
+        start = max(start, pd.Timestamp(boundary, tz=tz) + pd.DateOffset(days=1))
+    ready = exact.index[23].tz_convert(tz).normalize() + pd.DateOffset(days=2) if len(exact) >= 24 else None
+    if ready is None or ready > end:
+        case["fallback"] = True
+    else:
+        start = max(start, ready)
     if start > end:
-        raise ValueError("no complete days after warmup")
+        raise ValueError("no days after installation")
     return dict(case, start=str(start.date()), end=str(end.date()))
 
 
@@ -145,7 +149,7 @@ def summary(series):
     scores = {
         k: round(float((paired[k] - paired.actual).abs().mean()), 3)
         for k in ("forecast", "v3_kwh", "fixed_kwh")
-        if k in paired
+        if k in paired and not paired.empty
     }
     return {
         "days": len(series),
@@ -153,23 +157,27 @@ def summary(series):
         "compared_days": len(paired),
         "v3_days": int(paired.v3_hours.gt(0).sum()) if "v3_hours" in paired else 0,
         "mae_kwh": scores,
+        **suite.hourly_summary(pd.DataFrame(series)),
     }
 
 
 def evaluate(case, report):
-    case["compare_models"] = True
+    case["compare_models"] = not case.get("fallback")
     with (
         suite.backtest.open_archive(Path(case["archive"])) as data,
         tempfile.TemporaryDirectory() as tmp,
     ):
         series, _ = suite.evaluate(case, data, Path(tmp) / "pv")
     stats = report[case["period"]] = summary(series)
+    stats["method"] = "fallback" if case.get("fallback") else "v3"
     print(
         Path(case["archive"]).name,
         case["period"],
         f"{stats['compared_days']}/{stats['days']} days, V3 on {stats['v3_days']}",
         "MAE (kWh)",
         stats["mae_kwh"],
+        stats["method"], stats.get("exact_hours"), "hours, MAE (kW)", stats.get("hourly_mae_kw"),
+        "limited miss (kWh)", stats.get("limited_min_kwh"),
         flush=True,
     )
     return series
@@ -194,7 +202,7 @@ def run(inbox, days=40, keep=False):
             continue
         cases.append(case)
         rows.extend(series)
-        if len(group) > 1:
+        if len(group) > 1 and (report[key]["clean_days"] or report[key].get("exact_hours")):
             obsolete.append(group)
     # Optional local fixtures without a diagnostics header are read-only.
     for case in config.get("extra", []):

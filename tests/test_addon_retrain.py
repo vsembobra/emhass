@@ -179,3 +179,26 @@ def test_seasonality_follows_the_history_not_the_live_model(models):
     assert seen[0] == (None, True)
     # A refit after a won duel keeps the recipe the duel was won with.
     assert all(asked is True for asked, _ in seen[1:])
+
+
+def test_short_history_preserves_training_and_unseen_hours():
+    y = _audit(10).load_kw
+    y.iloc[:24] = np.nan
+    old = y.index[60]
+    start = retrain._short_history_split(y, old, 48, 72)
+    assert y.loc[y.index < start].count() >= 48
+    assert y.loc[start:].count() >= 72
+    assert start > old
+    assert retrain._short_history_split(y, y.index[-20], 48, 72) == y.index[-20]
+    assert retrain._short_history_split(y, y.index[80], 48, 72) == y.index[80]
+
+
+def test_load_champion_with_less_than_two_days_can_compete_again(models):
+    frame = _audit(10)
+    retrain._retrain_load(frame.iloc[:37])
+    early = frame.iloc[: 7 * 24].copy()
+    early.iloc[-1, early.columns.get_loc("load_filter")] = "grid_quality"
+    assert retrain._retrain_load(early)["status"] == "kept"
+    result = retrain._retrain_load(frame.iloc[: 7 * 24])
+    assert result["champion_score"] is not None
+    assert pd.Timestamp(result["holdout_from"]) > frame.index[36]

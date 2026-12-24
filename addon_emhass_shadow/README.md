@@ -61,7 +61,12 @@ location, power and orientation), each run also logs Solcast's P10/P50/P90 next
 to our own forecast. It is drawn as the dashed "Solar — Solcast" line on the day
 chart and as the "Solcast" column in History (the forecast before sunrise),
 so the two can be compared against the measured PV. Solcast can contribute
-to Ensemble V3 and to the base forecast. For the latter, once a week of clean measured hours carries both forecasts,
+to Ensemble V3 and to the base forecast. Before a full week, Solcast can
+only lower the base forecast, by half the difference. This requires at
+least 12 distinct matched hours across three completed local days, with
+better median and quantile scores on every day. The early correction
+requires fresh weather and Solcast data at most 12 hours old. Once a week
+of clean measured hours carries both forecasts,
 a weight is chosen on the older half of those days and checked on the newer
 half, and `(1 - w) × ours + w × Solcast` replaces our band only if it lowers
 the P10/P50/P90 error there by at least 2 %, steadily from day to day (days in
@@ -79,7 +84,12 @@ removed from the diagnostics archive and never written to the cache
 The first time you select another weather model, the add-on downloads its weather history separately and
 trains the load and generation models — this run may take longer than usual.
 If training fails, the standard fallback forecasts are used and identified in the
-report. Archives, trained models, corrections, and training state are kept separate:
+report. The initial PV forecast blends the cloud estimate with plane-of-array
+irradiance where available. The cloud estimate caps median energy for each
+local day in the horizon. Repeated solar charging above the configured limit
+can restore training samples without changing battery settings or validation
+targets. Early retraining keeps a separate test period after the current
+model's training cutoff. Archives, trained models, corrections, and training state are kept separate:
 Auto uses the existing paths. The other models use `/data/weather_models/<model>/`.
 Switching back to Auto preserves compatibility with the accumulated data. Without
 internet access, the add-on uses only the selected model's archive.

@@ -156,7 +156,13 @@ def test_auto_uses_proven_weights_for_all_three_quantiles(fake_site, monkeypatch
     pipeline.run()
     [entry] = pipeline.learning.read_forecast_log(fake_site["data"] / "forecast_log.jsonl")
     assert entry["pv"]["p50"] == entry["weather_p50"]["icon"]
-    assert sum(entry["pv"]["p50"]) == pytest.approx(sum(entry["weather_p50"]["auto"]) / 4, abs=0.01)
+    assert entry["pv"]["p50"] != entry["weather_p50"]["auto"]
+    # Cloud cover is now only one input. Verify the entire selected band.
+    starts = pd.to_datetime(entry["starts_utc"], utc=True)
+    icon, _, _ = fetch({"open_meteo_model": "icon"})
+    expected = pipeline._fallback_pv_forecast(starts, pipeline.options(), icon)
+    for key, curve in zip(("p10", "p50", "p90"), expected, strict=True):
+        assert entry["pv"][key] == pytest.approx(curve, abs=.000051)
 
 
 def test_past_weather_comparisons_survive_the_log_round_trip(fake_site, monkeypatch):  # noqa: F811
