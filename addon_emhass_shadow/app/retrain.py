@@ -209,8 +209,8 @@ def _array_list(geometry: PvGeometry | PvArrays) -> list[PvGeometry]:
     return list(geometry.arrays) if isinstance(geometry, PvArrays) else [geometry]
 
 
-def _array_order(array: PvGeometry) -> tuple[float, float, float]:
-    return (array.azimuth_deg, array.tilt_deg, array.kwp)
+def _array_order(array: PvGeometry) -> tuple[float, float, float, str]:
+    return (array.azimuth_deg, array.tilt_deg, array.kwp, array.tilt_schedule)
 
 
 def geometry_changed(model: PvGeometry | PvArrays, site: dict) -> bool:
@@ -235,7 +235,9 @@ def geometry_changed(model: PvGeometry | PvArrays, site: dict) -> bool:
     for now, old in zip(configured, built, strict=True):
         turn = abs((now.azimuth_deg - old.azimuth_deg + 180.0) % 360.0 - 180.0)
         if (
-            abs(now.tilt_deg - old.tilt_deg) > GEOMETRY_TOLERANCE["tilt_deg"]
+            now.tilt_schedule != old.tilt_schedule
+            or now.time_zone != old.time_zone
+            or abs(now.tilt_deg - old.tilt_deg) > GEOMETRY_TOLERANCE["tilt_deg"]
             or turn > GEOMETRY_TOLERANCE["azimuth_deg"]
             or abs(now.kwp - old.kwp) > GEOMETRY_TOLERANCE["kwp"] * max(old.kwp, 0.1)
         ):
@@ -618,6 +620,7 @@ def _pv_frames(geometry, weather, audit, site):
                 frame.loc[mask, "poa_forecast_kw"] = np.nan
                 continue
             old = configured_geometry(dict(site, panel_kwp=installed[0]["kwp"],
+                panel_tilt_schedule=installed[0].get("tilt_schedule", ""),
                 panel_tilt_deg=installed[0]["tilt_deg"], panel_azimuth_deg=installed[0]["azimuth_deg"],
                 extra_pv_arrays=installed[1:]))
             past = pipeline.pv_weather_frame(old, weather, audit.index[mask], "_previous_day1")
@@ -827,6 +830,8 @@ def _panel_key(site: dict) -> list:
     """Panel settings as stored in the state; extra arrays are appended only
     when set, then the site's coordinates."""
     key = [site.get(k) for k in ("panel_tilt_deg", "panel_azimuth_deg", "panel_kwp")]
+    if site.get("panel_tilt_schedule"):
+        key.append(site["panel_tilt_schedule"])
     if site.get("extra_pv_arrays"):
         key.append([{k: v for k, v in a.items() if k != "mppt"} for a in site["extra_pv_arrays"]])
     key.extend([site.get("latitude"), site.get("longitude")])
@@ -886,6 +891,7 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
             "_pv_starts": opts.get("_pv_starts", {}),
             "entity_pv_power": opts.get("entity_pv_power"),
             "panel_tilt_deg": opts.get("panel_tilt_deg", 26.0),
+            "panel_tilt_schedule": opts.get("panel_tilt_schedule", ""),
             "panel_azimuth_deg": opts.get("panel_azimuth_deg", 195.0),
             "extra_pv_arrays": opts.get("extra_pv_arrays") or [],
             "extra_inverters": opts.get("extra_inverters") or [],

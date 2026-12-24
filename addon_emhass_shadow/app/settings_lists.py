@@ -178,6 +178,20 @@ def pv_date(value, lang):
     return value
 
 
+def tilt_schedule(value, lang):
+    from emhass.pv_quantiles import annual_tilts
+
+    try:
+        entries = annual_tilts(value)
+    except ValueError:
+        raise ValueError(
+            "Enter at least two distinct annual dates and angles from 0 to 90° (03-01=30,11-01=60)"
+            if lang == "en" else
+            "Нужны минимум две разные ежегодные даты и углы от 0 до 90° (03-01=30,11-01=60)"
+        ) from None
+    return ",".join(f"{day}={str(angle).removesuffix('.0')}" for day, angle in entries.items())
+
+
 def pv_history(value, lang):
     if not isinstance(value, list):
         raise ValueError("Expected a list" if lang == "en" else "Ожидается список")
@@ -206,11 +220,14 @@ def extra_pv_arrays(value, lang: str = "ru") -> list[dict]:
         error = f"{label}, {index}: "
         if (
             not isinstance(row, dict)
-            or set(row) - {"inverter", "mppt", "start"} != {"name", "kwp", "tilt_deg", "azimuth_deg"}
+            or set(row) - {"inverter", "mppt", "start", "tilt_schedule"} != {"name", "kwp", "tilt_deg", "azimuth_deg"}
             or not isinstance(row.get("inverter", ""), str)
         ):
             raise ValueError(error + ("invalid fields" if lang == "en" else "некорректные поля"))
         item = {"name": _name(row, error, lang)}
+        schedule = tilt_schedule(row.get("tilt_schedule", ""), lang)
+        if schedule:
+            item["tilt_schedule"] = schedule
         start = pv_date(row.get("start", ""), lang)
         if start:
             item["start"] = start
@@ -296,6 +313,14 @@ def check_topology(opts: dict, lang: str = "ru") -> None:
     banks = battery_banks(opts, lang)
     topology = opts.get("inverter_topology", "single")
     extras = opts.get("extra_inverters") or []
+    # Supervisor accepts arbitrary strings. Check schedules there too before applying a plan.
+    for i, a in enumerate(pv_periods.versions(opts)):
+        if a.get("tilt_schedule"):
+            key = "pv_history" if a.get("until") else ("extra_pv_arrays" if i else "panel_tilt_schedule")
+            try:
+                tilt_schedule(a["tilt_schedule"], lang)
+            except ValueError as error:
+                raise WiringError(key, str(error)) from error
     if pv_periods.latest(opts):
         try:
             today = datetime.now(ZoneInfo(opts.get("time_zone") or "UTC")).date().isoformat()

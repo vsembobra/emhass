@@ -296,6 +296,7 @@ def identify(audit: pd.DataFrame, opts: dict, now: datetime | None = None) -> di
         "pv_geometry": (
             # One fitted plane cannot describe several arrays, and an extra
             # inverter's PV is not in the master's measured power.
+            {"skipped": "seasonal tilt"} if opts.get("panel_tilt_schedule") else
             {"skipped": "several arrays or inverters"}
             if opts.get("extra_pv_arrays") or opts.get("extra_inverters")
             else identify_geometry(
@@ -391,7 +392,8 @@ def effective_options(opts: dict, hardware: dict | None) -> tuple[dict, list[str
             notes_en.append(f"{label_en} limit {opts[key]}→{effective[key]} kW")
     geometry = hardware.get("pv_geometry")
     several = opts.get("extra_pv_arrays") or opts.get("extra_inverters")
-    if geometry and geometry.get("reliable") and not several and hardware.get("pv_periods") == pv_periods.signature(opts):
+    if (geometry and geometry.get("reliable") and not several and not opts.get("panel_tilt_schedule")
+            and hardware.get("pv_periods") == pv_periods.signature(opts)):
         effective["panel_tilt_deg"] = geometry["tilt_deg"]
         effective["panel_azimuth_deg"] = geometry["azimuth_deg"]
         effective["panel_kwp"] = geometry["kwp"]

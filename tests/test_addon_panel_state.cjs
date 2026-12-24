@@ -724,3 +724,54 @@ test('PV dialog saves dates together, permits corrections and cancels without a 
     assert.deepEqual(pvMeta.pv_history.value,[]);
   }
 });
+
+test('seasonal schedules are part of the saved geometry and survive a later switch to fixed tilt',()=>{
+  const schedule='03-01=30,11-01=65';
+  assert.equal(pvChanges({panel_tilt_schedule:schedule}).length,1);
+  const meta = {...pvMeta,panel_tilt_schedule:{value:schedule}};
+  assert.equal(pvChanges({panel_tilt_schedule:''},[],meta)[0].old.tilt_schedule,schedule);
+  assert.deepEqual(pvChanges({panel_tilt_schedule:schedule},[],meta),[]);
+  const extra = {...savedExtra,tilt_schedule:schedule};
+  assert.equal(pvChanges({extra_pv_arrays:[extra]})[0].index,0);
+});
+test('seasonal preview uses local date, inclusive boundaries and previous December',()=>{
+  const code = panelHtml.slice(panelHtml.indexOf('function currentTilt('),panelHtml.indexOf('function tiltRow('));
+  const resolve = (time)=>vm.runInNewContext(code+'\ncurrentTilt("03-01=32.5,11-15=65","Europe/Paris", new Date(time))',{time});
+  assert.equal(resolve('2026-02-28T22:59Z'),65);
+  assert.equal(resolve('2026-02-28T23:00Z'),32.5);
+  assert.equal(resolve('2026-11-14T23:00Z'),65);
+});
+
+const {riskPeriods} = require('../addon_emhass_shadow/app/panel_state.js');
+test('outage clock uses flagged local hours, with total time offline and a peak for each period',()=>{
+  const profile = Array(24).fill(0);
+  profile[7]=.1; profile[8]=.15; profile[18]=.2; profile[19]=.3; profile[20]=.1;
+  profile[13]=.05;
+  const risk={risk_hours:[7,8,18,19,20],hourly_probability:profile,days_observed:10};
+  const periods=riskPeriods(risk);
+  assert.deepEqual(periods.map(p=>p.hours),[[7,8],[18,19,20]]);
+  assert.deepEqual(periods.map(p=>p.peak),[8,19]);
+  assert.deepEqual(periods.map(p=>p.minutes),[150,360]);
+  assert.equal(riskPeriods({...risk,days_observed:13.9})[1].minutes,500);
+});
+test('outage clock joins midnight, handles isolated and all-day hours and ignores duplicates',()=>{
+  const risk={risk_hours:[0,1,8,22,23,23,-1,24],hourly_probability:Array(24).fill(.1),days_observed:5};
+  risk.hourly_probability[0]=.2;
+  const periods=riskPeriods(risk);
+  assert.deepEqual(periods.map(p=>p.hours),[[8],[22,23,0,1]]);
+  assert.equal(periods[1].peak,0);
+  assert.equal(periods[1].minutes,150);
+  assert.equal(riskPeriods({...risk,risk_hours:Array.from({length:24},(_,i)=>i)})[0].hours.length,24);
+});
+test('outage clock never invents a peak or duration for incomplete reports',()=>{
+  assert.deepEqual(riskPeriods(null),[]);
+  assert.deepEqual(riskPeriods({risk_hours:[]}),[]);
+  for(const hourly_probability of [undefined,[],[null,.1],[.2,NaN],[.2,-1]]) {
+    const [period]=riskPeriods({risk_hours:[0,1],days_observed:10,hourly_probability});
+    assert.equal(period.peak,null);
+    assert.equal(period.minutes,null);
+  }
+  const [period]=riskPeriods({risk_hours:[0,1],hourly_probability:[.1,.2]});
+  assert.equal(period.peak,1);
+  assert.equal(period.minutes,null);
+});

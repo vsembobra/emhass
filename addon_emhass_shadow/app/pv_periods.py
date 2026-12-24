@@ -16,6 +16,8 @@ def arrays(opts):
     main = {"name": opts.get("panel_name") or "PV", "mppt": opts.get("panel_mppt")}
     for key in ("kwp", "tilt_deg", "azimuth_deg"):
         main[key] = opts.get("panel_" + key)
+    if opts.get("panel_tilt_schedule"):
+        main["tilt_schedule"] = opts["panel_tilt_schedule"]
     rows = [dict(main, start=opts.get("panel_start")), *(opts.get("extra_pv_arrays") or [])]
     result = []
     for row in rows:
@@ -71,7 +73,9 @@ def latest(opts):
 
 
 def signature(opts):
-    if not latest(opts):
+    panels = versions(opts)
+    seasonal = any(a.get("tilt_schedule") for a in panels)
+    if not seasonal and not latest(opts):
         return None  # Keep legacy forecasts and bundles comparable.
     rows = sorted(
         (
@@ -80,8 +84,8 @@ def signature(opts):
             float(a["kwp"]),
             float(a["tilt_deg"]),
             float(a["azimuth_deg"]),
-        )
-        for a in versions(opts)
+        ) + ((a.get("tilt_schedule") or "",) if seasonal else ())
+        for a in panels
     )
     return hashlib.sha256(json.dumps([opts.get("time_zone"), rows]).encode()).hexdigest()[:20]
 

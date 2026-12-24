@@ -462,6 +462,30 @@
     return arrays.map(a=>({...a, ...a.seasons?.[period]}));
   }
 
+  function riskPeriods(risk) {
+    if (!Array.isArray(risk?.risk_hours)) return [];
+    const groups = [];
+    for (let hour=0; hour<24; hour++) {
+      if (!risk.risk_hours.includes(hour)) continue;
+      if (groups.at(-1)?.at(-1) !== hour-1) groups.push([]);
+      groups.at(-1).push(hour);
+    }
+    // The dial has no break at midnight.
+    if (groups.length>1 && groups[0][0]===0 && groups.at(-1).at(-1)===23) {
+      groups.at(-1).push(...groups.shift());
+    }
+    const profile = risk.hourly_probability;
+    const days = number(risk.days_observed);
+    return groups.map(hours=>{
+      if (!hours.every(h=>Number.isFinite(profile?.[h]) && profile[h]>=0)) {
+        return {hours,peak:null,minutes:null};
+      }
+      // Each weight is the average fraction of this local hour spent offline per day.
+      const sum = hours.reduce((total,h)=>total+profile[h],0);
+      const peak = sum>0 ? hours.reduce((a,b)=>profile[a]>=profile[b] ? a : b) : null;
+      return {hours,peak,minutes:days>0 ? Math.round(sum*days*60) : null};
+    });
+  }
   function shadeHours(cells) {
     const hours = [...new Set(cells.flatMap(c=>c.hit_hours ?? [c.hour]))].sort((a,b)=>a-b);
     const ranges = [];
@@ -502,7 +526,7 @@
     }).sort((a,b)=>rank(a)-rank(b));
   }
 
-  const api = {yieldComparison, entityIndex, entityMatches, requiredSensors, stationCheck, shadePeriod, shadeHours, bankSummary, powerPort, journalSummary, summary, plan, chartForecast, remainingSolar, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, accuracy, solarMiss};
+  const api = {yieldComparison, entityIndex, entityMatches, requiredSensors, stationCheck, riskPeriods, shadePeriod, shadeHours, bankSummary, powerPort, journalSummary, summary, plan, chartForecast, remainingSolar, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, accuracy, solarMiss};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

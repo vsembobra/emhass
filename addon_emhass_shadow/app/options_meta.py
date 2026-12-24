@@ -33,6 +33,7 @@ DEFAULTS = {
     "solcast_rooftop_id": "",
     "solcast_daily_calls": 4,
     "panel_tilt_deg": 26.0,
+    "panel_tilt_schedule": "",
     "panel_azimuth_deg": 195.0,
     "panel_name": settings_lists.MASTER_ARRAY_NAME,
     "panel_inverter": "",
@@ -295,6 +296,10 @@ OPTION_META = {
         "label_en": "Panel azimuth",
         "hint": "Куда смотрят панели: 180 = строго на юг, 90 = восток, 270 = запад. 15° западнее юга = 195. Проверка по часу пика: при 180° пик в солнечный полдень, а он по местным часам часто не в 12:00; пик раньше полудня — панели восточнее юга. После изменения модель солнца переобучается на новой ориентации.",
         "hint_en": "Facing direction: 180 = due south, 90 = east, 270 = west. 15 degrees west of south = 195. Check against the hour of peak output: at 180 it peaks at solar noon, which on local clocks is often not 12:00; a peak before solar noon means the panels face east of south. A change retrains the PV model on the new orientation.",
+    },
+    "panel_tilt_schedule": {
+        "type": "str", "label": "Сезонный наклон", "label_en": "Seasonal tilt",
+        "hint": "Даты и углы на каждый год.", "hint_en": "Annual tilt change dates and angles.",
     },
     "panel_start": {
         "type": "str", "label": "Дата запуска", "label_en": "Commissioned",
@@ -643,7 +648,7 @@ OPTION_GROUPS = [
         "latitude", "longitude", "time_zone",
     ]},
     {"title": "Солнечные панели", "title_en": "Solar panels", "keys": [
-        "panel_kwp", "panel_tilt_deg", "panel_azimuth_deg", "panel_name", "panel_inverter", "panel_mppt", "panel_start", "pv_history",
+        "panel_kwp", "panel_tilt_deg", "panel_tilt_schedule", "panel_azimuth_deg", "panel_name", "panel_inverter", "panel_mppt", "panel_start", "pv_history",
     ]},
     # The extra inverters themselves are added, edited and removed in the
     # entities card, each in its own block.
@@ -723,6 +728,8 @@ def coerce_option(key: str, value, lang: str = "ru"):
         return settings_lists.deferrable_loads(value, lang)
     if kind == "inverters":
         return settings_lists.extra_inverters(value, lang)
+    if key == "panel_tilt_schedule":
+        return settings_lists.tilt_schedule(value, lang)
     if key == "panel_start":
         return settings_lists.pv_date(value, lang)
     if key == "pv_history":

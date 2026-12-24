@@ -41,8 +41,10 @@ const PANEL_I18N = {
     energy_today:'Энергия сегодня', chart_more:'Подробный график →', energy_hours:'Солнце за завершённые часы · {n} ч', energy_actual:'Факт', energy_expected:'Прогноз', energy_live:'Солнце сейчас',
     flow_title:'Солнечная энергия', flow_today:'По плану до конца дня', flow_next:'Ближайшие 24 часа',
     flow_home:'В дом', flow_battery:'В батарею', flow_lost:'Излишки', quantiles:'Прогноз выработки',
-    risk_title:'Риск по истории отключений', risk_none:'Нет выделенных часов',
-    risk_stats:'Отключений — {n} за {d} дн. Средняя длительность — {h} ч. Выделены часы, когда сеть пропадала чаще.',
+    risk_title:'Часы повышенного риска отключений', risk_none:'По истории нет часов с повышенным риском.',
+    risk_stats:'По истории за {d} дн. · местное время станции', risk_count:'Отключений за период · {n}',
+    risk_average:'Средняя длительность · {v}', risk_total:'≈ {v} без сети за период', risk_window:'Интервал',
+    risk_peaks:['Пик ночью','Пик утром','Пик днём','Пик вечером'], risk_minutes:'мин',
     limits:'Инвертор {f}% · Рекомендация {p}%', required:'Нужно {h} ч · {v} кВт·ч', critical:'При нагрузке {kw} кВт без солнца',
     bought:'Из сети {v} кВт·ч', zone_goal:'Цель зоны {p}%', produced:'Выработано ≈{v} кВт·ч', hours_unit:'ч', tab_history:'История', tab_settings:'Настройки',
     overview_battery:'Батарея', autonomy_unknown:'Недостаточно данных для оценки',
@@ -175,8 +177,10 @@ const PANEL_I18N = {
     energy_today:'Energy today', chart_more:'Detailed chart →', energy_hours:'Solar over completed hours · {n} h', energy_actual:'Actual', energy_expected:'Forecast', energy_live:'Solar now',
     flow_title:'Solar allocation', flow_today:'Remaining plan hours today', flow_next:'Next 24 hours',
     flow_home:'Home', flow_battery:'Battery', flow_lost:'Surplus', quantiles:'Solar forecast',
-    risk_title:'Historical outage risk', risk_none:'No hours flagged',
-    risk_stats:'{n} outages in {d} days, averaging {h} h. Highlighted hours had more frequent outages.',
+    risk_title:'Higher-risk outage hours', risk_none:'No higher-risk hours in this period.',
+    risk_stats:'Based on {d} days of history · station time', risk_count:'Outages in this period · {n}',
+    risk_average:'Average duration · {v}', risk_total:'≈ {v} offline in total', risk_window:'Time range',
+    risk_peaks:['Night peak','Morning peak','Afternoon peak','Evening peak'], risk_minutes:'min',
     limits:'Inverter {f}% · Suggested {p}%', required:'Required {h} h · {v} kWh', critical:'At {kw} kW without solar',
     bought:'Grid purchase {v} kWh', zone_goal:'Zone target {p}%', produced:'Generated ≈{v} kWh', hours_unit:'h', tab_history:'History', tab_settings:'Settings',
     overview_battery:'Battery', autonomy_unknown:'Not enough data to estimate',
@@ -564,16 +568,77 @@ function renderFlow(sun) {
       <b>${kwhText(v)} ${t('unit_kwh')}${total ? ' · '+displayNumber(100*v/total,0)+'%' : ''}</b></div>`).join('');
 }
 
+function riskDuration(minutes) {
+  if (minutes == null) return '—';
+  const hours = Math.floor(minutes/60), rest = minutes%60;
+  return [hours && hours+' '+t('hours_unit'), (rest || !hours) && rest+' '+t('risk_minutes')].filter(Boolean).join(' ');
+}
+
 function renderRisk(risk, reason) {
   const el = document.getElementById('risk');
   el.hidden = !Array.isArray(risk?.risk_hours);
-  if (el.hidden) return;
-  document.getElementById('risk-windows').textContent = risk.risk_windows?.join(' · ') || risk.risk_hours.join(', ') || t('risk_none');
-  document.getElementById('risk-hours').innerHTML = Array.from({length:24},(_,h)=>
-    risk.risk_hours.includes(h) ? '<i class="high"></i>' : '<i></i>').join('');
-  document.getElementById('risk-detail').textContent = t('risk_stats',{
-    n:displayNumber(risk.outages_count), d:displayNumber(risk.days_observed), h:displayNumber(risk.mean_duration_hours)
-  })+' '+reason;
+  if (el.hidden) { delete el.dataset.start; return; }
+  const windows = PanelState.riskPeriods(risk);
+  const list = document.getElementById('risk-windows');
+  const dial = document.getElementById('risk-hours');
+  const center = document.getElementById('risk-peak');
+  const note = document.getElementById('risk-reason');
+  note.textContent = reason || '';
+  note.hidden = !reason;
+  document.getElementById('risk-count').textContent = t('risk_count',{n:displayNumber(risk.outages_count)});
+  const mean = Number.isFinite(risk.mean_duration_hours) ? Math.round(60*risk.mean_duration_hours) : null;
+  document.getElementById('risk-average').textContent = t('risk_average',{v:riskDuration(mean)});
+  document.getElementById('risk-detail').textContent = t('risk_stats',{d:displayNumber(risk.days_observed)})
+    + (windows.length ? '' : ' · '+t('risk_none'));
+  el.querySelector('.risk-body').hidden = !windows.length;
+  if (!windows.length) { delete el.dataset.start; return; }
+
+  const pad = h=>String(h).padStart(2,'0');
+  const range = (a,b)=>pad(a)+':00–'+pad(b)+':00';
+  const label = hours=>range(hours[0],hours.at(-1)+1);
+  const point = (h,r)=>[120+r*Math.sin(h*Math.PI/12),120-r*Math.cos(h*Math.PI/12)];
+  const icons = [
+    'M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z M17 3v6 M14 6h6',
+    'M2 18h20 M5 21h14 M6 15a6 6 0 0 1 12 0 M12 2v4 M3.5 7l2 2 M20.5 7l-2 2 M1 14h2 M21 14h2',
+    'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5',
+    'M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z'
+  ];
+  dial.innerHTML = Array.from({length:24},(_,h)=>{
+    const i = windows.findIndex(w=>w.hours.includes(h));
+    const [x,y] = point(h,109);
+    return '<path '+(i<0?'':'data-window="'+i+'" ')+'d="M'+point(h+.065,87)+' A87 87 0 0 1 '+point(h+.935,87)+'"/>'+
+      (h%3===0 ? '<text x="'+x+'" y="'+y+'">'+pad(h)+'</text>' : '');
+  }).join('');
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.window : null;
+  list.innerHTML = windows.map(({hours,peak,minutes},i)=>{
+    const path = icons[Math.floor((peak ?? hours[0])/6)];
+    return '<button type="button" data-window="'+i+'" aria-controls="risk-peak">'+
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg><span>'+label(hours)+
+      (minutes==null ? '' : '<small>'+esc(t('risk_total',{v:riskDuration(minutes)}))+'</small>')+
+      '</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>';
+  }).join('');
+  function select(i) {
+    const {hours,peak} = windows[i];
+    dial.querySelectorAll('[data-window]').forEach(arc=>arc.classList.toggle('selected',+arc.dataset.window===i));
+    [...list.children].forEach((button,index)=>button.setAttribute('aria-pressed',String(index===i)));
+    center.innerHTML = '<span class="muted">'+(peak==null ? t('risk_window') : t('risk_peaks')[Math.floor(peak/6)])+
+      '</span><strong>'+(peak==null ? label(hours) : range(peak,peak+1))+'</strong>';
+  }
+  list.onclick = dial.onclick = event=>{
+    const target = event.target.closest('[data-window]');
+    if (!target) return;
+    const i = +target.dataset.window;
+    el.dataset.start = windows[i].hours[0];
+    select(i);
+  };
+  let chosen = windows.findIndex(w=>w.hours[0]===Number(el.dataset.start));
+  if (chosen<0) {
+    delete el.dataset.start;
+    const peaks = windows.map(w=>w.peak==null ? -1 : risk.hourly_probability[w.peak]);
+    chosen = peaks.indexOf(Math.max(...peaks));
+  }
+  select(chosen);
+  if (focused != null) list.children[focused]?.focus({preventScroll:true});
 }
 
 function renderEnergy(day, power) {
@@ -657,7 +722,7 @@ function setAnswer(id, tone, value) {
 // The Now tab's answers: what happens in an outage, what the sun brings and
 // whether the night buys from the grid, then one value per inverter zone.
 function renderPlan(s) {
-  if (!s.hasReport) { document.getElementById('decision').innerHTML = ''; return; }
+  if (!s.hasReport) { renderRisk(null); document.getElementById('decision').innerHTML = ''; return; }
   const r = lastReport, p = PanelState.plan(r, lastToday), o = p.outage, sun = p.solar, night = p.night;
   const head = [];
 
@@ -1236,7 +1301,7 @@ async function saveSettings() {
   let rejectedErrors;
   button.disabled = cancel.disabled = true; button.textContent = t('btn_saving'); savingSettings = true;
   try {
-    if (['panel_tilt_deg','panel_azimuth_deg','panel_mppt','extra_pv_arrays'].some(k=>k in options)
+    if (['panel_tilt_deg','panel_tilt_schedule','panel_azimuth_deg','panel_mppt','extra_pv_arrays'].some(k=>k in options)
         && !await confirmPvPeriods(options)) return;
     const response = await fetch('api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({options,lang:LANG})});
     const result = await response.json();

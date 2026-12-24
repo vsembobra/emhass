@@ -9,7 +9,7 @@ description: >-
   хуже, определяет ёмкость батареи и ориентацию панелей. По умолчанию
   только советует; с «Применять план к инвертору» пишет цели в инвертор.
 
-version: "0.55.0"
+version: "0.56.0"
 slug: emhass_shadow
 init: false
 arch:
@@ -87,6 +87,7 @@ schema:
     - name: str
       kwp: float(0.1,100)
       tilt_deg: float(0,90)
+      tilt_schedule: str?
       azimuth_deg: float(0,360)
       inverter: str?
       mppt: str?
@@ -95,6 +96,7 @@ schema:
     - name: str
       kwp: float(0.1,100)
       tilt_deg: float(0,90)
+      tilt_schedule: str?
       azimuth_deg: float(0,360)
       inverter: str?
       mppt: str?
@@ -106,6 +108,7 @@ schema:
   time_zone: str?
   capacity_kwh: float(1,200)?
   panel_tilt_deg: float(0,90)?
+  panel_tilt_schedule: str?
   panel_azimuth_deg: float(0,360)?
   panel_mppt: str?
   panel_name: str?
@@ -183,6 +186,9 @@ translations:
       panel_tilt_deg:
         name: Наклон панелей, градусы
         description: 0 = лежат горизонтально, 90 = вертикально. Например 26.
+      panel_tilt_schedule:
+        name: Сезонный наклон основного массива
+        description: "ММ-ДД=градусы, например 03-01=30,11-01=60. Пусто для постоянного наклона."
       panel_start:
         name: Дата запуска основного массива
         description: ГГГГ-ММ-ДД, пусто для определения по MPPT.
@@ -401,6 +407,9 @@ translations:
       panel_tilt_deg:
         name: Panel tilt, degrees
         description: 0 = flat, 90 = vertical. E.g. 26.
+      panel_tilt_schedule:
+        name: Main array seasonal tilt
+        description: "MM-DD=degrees, e.g. 03-01=30,11-01=60. Leave blank for fixed tilt."
       panel_start:
         name: Main array commissioning date
         description: YYYY-MM-DD, blank to detect from MPPT.

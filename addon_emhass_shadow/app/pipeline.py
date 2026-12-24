@@ -3255,14 +3255,14 @@ def inverter_report(
     return result
 
 
-def pv_arrays_report(opts: dict) -> list[dict]:
+def pv_arrays_report(opts: dict, at: datetime | None = None) -> list[dict]:
     first = {
         "name": opts.get("panel_name") or settings_lists.MASTER_ARRAY_NAME,
         "kwp": float(opts["panel_kwp"]),
         "tilt_deg": float(opts["panel_tilt_deg"]),
         "azimuth_deg": float(opts["panel_azimuth_deg"]),
     }
-    return [
+    rows = [
         first,
         *(
             {
@@ -3274,6 +3274,16 @@ def pv_arrays_report(opts: dict) -> list[dict]:
             for a in opts.get("extra_pv_arrays") or []
         ),
     ]
+    if (at is not None and opts.get("latitude") is not None and opts.get("longitude") is not None
+            and any(a.get("tilt_schedule") for a in pv_periods.arrays(opts))):
+        for row, plane in zip(rows, _pv_planes(opts), strict=True):
+            if plane.tilt_schedule:
+                # Keep the editor available for invalid direct Supervisor edits.
+                try:
+                    row["tilt_deg"] = float(plane.tilt_at(pd.DatetimeIndex([at])).iloc[0])
+                except (ValueError, KeyError):
+                    continue
+    return rows
 
 
 def _battery_power_kw(ent: dict) -> float | None:
@@ -3464,35 +3474,26 @@ def pv_weather_frame(
     return frame
 
 
+def _pv_planes(opts: dict, estimated_from_data: bool = False) -> tuple[PvGeometry, ...]:
+    return tuple(
+        PvGeometry(
+            float(opts["latitude"]),
+            float(opts["longitude"]),
+            float(a["tilt_deg"]),
+            float(a["azimuth_deg"]),
+            float(a["kwp"]),
+            estimated_from_data=estimated_from_data,
+            tilt_schedule=a.get("tilt_schedule") or "",
+            time_zone=(opts.get("time_zone") or "UTC") if a.get("tilt_schedule") else "UTC",
+        )
+        for a in pv_periods.arrays(opts)
+    )
+
+
 def site_pv_geometry(opts: dict, estimated_from_data: bool = False) -> PvGeometry | PvArrays:
     """Array 1 from the panel settings plus every extra array of the site."""
-    first = PvGeometry(
-        float(opts["latitude"]),
-        float(opts["longitude"]),
-        float(opts["panel_tilt_deg"]),
-        float(opts["panel_azimuth_deg"]),
-        float(opts["panel_kwp"]),
-        estimated_from_data=estimated_from_data,
-    )
-    extra = opts.get("extra_pv_arrays") or []
-    if not extra:
-        return first
-    return PvArrays(
-        (
-            first,
-            *(
-                PvGeometry(
-                    first.latitude,
-                    first.longitude,
-                    float(a["tilt_deg"]),
-                    float(a["azimuth_deg"]),
-                    float(a["kwp"]),
-                    estimated_from_data=estimated_from_data,
-                )
-                for a in extra
-            ),
-        )
-    )
+    planes = _pv_planes(opts, estimated_from_data)
+    return planes[0] if len(planes) == 1 else PvArrays(planes)
 
 
 def _fallback_pv_forecast(
@@ -4022,7 +4023,7 @@ def validate_entities() -> list[dict]:
     # array on the inverter it names (the master when it names none).
     names = [i["name"] for i in ent["inverters"]]
     arrays_of: dict[int, list[str]] = {}
-    for position, array in enumerate(pv_arrays_report(opts)):
+    for position, array in enumerate(pv_arrays_report(opts, datetime.now(UTC))):
         owner = str(
             (opts.get("extra_pv_arrays") or [{}])[position - 1].get("inverter")
             if position
@@ -4496,7 +4497,7 @@ def _forecast(
             audit,
             learning.read_forecast_log(DATA / "forecast_log.jsonl"),
             issue,
-            [(a["tilt_deg"], a["kwp"]) for a in pv_arrays_report(opts)],
+            [(a.tilt_at if a.tilt_schedule else a.tilt_deg, a.kwp) for a in _pv_planes({**opts, **site})],
         )
         snow.save_state(DATA / snow.STATE_FILE, snow_state)
         audit, marked = snow.mark_audit(audit, snow_state, issue)
@@ -4588,7 +4589,7 @@ def _forecast(
         "inverters": len(ent.get("inverters", [])), "max_charge_kw": opts.get("max_charge_kw"),
         "periods": pv_periods.signature(opts), "mppt_scope": mppt.scope(opts, inverter_set),
         "trained_until": str(pv_bundle.trained_until) if getattr(pv_bundle, "trained_until", None) else None,
-        "arrays": [{k: a[k] for k in ("kwp", "tilt_deg", "azimuth_deg", "start", "until") if k in a}
+        "arrays": [{k: a[k] for k in ("kwp", "tilt_deg", "tilt_schedule", "azimuth_deg", "start", "until") if k in a}
                    for a in pv_periods.versions(opts)],
         "sensor": hashlib.sha256(str(opts.get("entity_pv_power")).encode()).hexdigest()[:12],
         "method": pv_method, "version": model_versions["pv"], "bundle": PV_MODEL,
@@ -5919,7 +5920,7 @@ def _build_report(facts: RunFacts, lines: list[str], summary: list[str]) -> dict
             **({"battery_layout": "separate", "capacity_kwh": facts.opts["capacity_kwh"]}
                if facts.ent.get("banks") else {}),
             "inverters": inverter_report(facts.opts, facts.ent, inverter.inverter_notes, inverter.master_notes),
-            "pv_arrays": pv_arrays_report(facts.opts),
+            "pv_arrays": pv_arrays_report(facts.opts, facts.issue),
             "self_learning_error": forecast.self_learning_error,
             "battery_soh": round(reserve.soh, 4),
             "battery_soh_source": reserve.soh_source,

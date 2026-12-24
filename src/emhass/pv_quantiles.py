@@ -29,8 +29,9 @@ Approach:
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from importlib import import_module
 from pathlib import Path
 
@@ -84,6 +85,26 @@ def _lightgbm():
         ) from error
 
 
+def annual_tilts(schedule: str) -> dict[str, float]:
+    """Parse annual MM-DD=degrees positions. Each date must exist every year."""
+    if schedule == "":
+        return {}
+    if not isinstance(schedule, str):
+        raise ValueError("Expected an annual tilt schedule")
+    positions = {}
+    for entry in schedule.split(","):
+        day, _, angle = entry.strip().partition("=")
+        if not re.fullmatch(r"[0-9]{2}-[0-9]{2}", day) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", angle):
+            raise ValueError("Expected MM-DD=degrees")
+        date.fromisoformat("2001-" + day)
+        if day in positions or not 0 <= float(angle) <= 90:
+            raise ValueError("Repeated day or invalid tilt")
+        positions[day] = float(angle)
+    if len(positions) < 2:
+        raise ValueError("At least two positions required")
+    return dict(sorted(positions.items()))
+
+
 @dataclass(frozen=True)
 class PvGeometry:
     """One coplanar array group; combine groups before calling when several."""
@@ -94,6 +115,18 @@ class PvGeometry:
     azimuth_deg: float  # pvlib convention: 0=N, 90=E, 180=S, 270=W
     kwp: float
     estimated_from_data: bool = False
+    tilt_schedule: str = ""
+    time_zone: str = "UTC"
+
+    def tilt_at(self, times: pd.DatetimeIndex) -> float | pd.Series:
+        """Use the last local change, wrapping to December for early-year dates."""
+        if not self.tilt_schedule:
+            return self.tilt_deg
+        positions = annual_tilts(self.tilt_schedule)
+        local = times.tz_convert(self.time_zone)
+        dates = [int(day.replace("-", "")) for day in positions]
+        index = np.searchsorted(dates, local.month * 100 + local.day, side="right") - 1
+        return pd.Series(np.asarray(list(positions.values()))[index], index=times)
 
     def __post_init__(self) -> None:
         if not -90 <= self.latitude <= 90 or not -180 <= self.longitude <= 180:
@@ -147,7 +180,7 @@ def clear_sky_power_kw(geometry: PvGeometry | PvArrays, times: pd.DatetimeIndex)
     position = location.get_solarposition(times)
     clearsky = location.get_clearsky(times, model="ineichen")
     poa = pvlib.irradiance.get_total_irradiance(
-        geometry.tilt_deg,
+        geometry.tilt_at(times),
         geometry.azimuth_deg,
         position["apparent_zenith"],
         position["azimuth"],
@@ -175,7 +208,7 @@ def plane_power_kw(
     location = pvlib.location.Location(geometry.latitude, geometry.longitude)
     position = location.get_solarposition(times)
     poa = pvlib.irradiance.get_total_irradiance(
-        geometry.tilt_deg,
+        geometry.tilt_at(times),
         geometry.azimuth_deg,
         position["apparent_zenith"],
         position["azimuth"],

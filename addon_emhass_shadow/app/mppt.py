@@ -33,6 +33,8 @@ def scope(opts, inverter_set):
             for a in arrays
         ],
     ]
+    if any(a.get("tilt_schedule") for a in arrays):
+        identity.append([a.get("tilt_schedule", "") for a in arrays])
     if any(a.get("start") for a in arrays):
         identity.append([(a["mppt"], a.get("start")) for a in arrays])
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:20]
@@ -98,6 +100,7 @@ def train(folder, site, audit, weather, power=None):
             panel_start="", pv_history=[], _pv_starts={},
             panel_kwp=array["kwp"],
             panel_tilt_deg=array["tilt_deg"],
+            panel_tilt_schedule=array.get("tilt_schedule", ""),
             panel_azimuth_deg=array["azimuth_deg"],
         )
         retrain._fit_pv(folder / str(i), part, params, weather)

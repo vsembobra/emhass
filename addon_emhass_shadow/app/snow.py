@@ -138,7 +138,7 @@ def _held(audit, log, after, before) -> bool:
 def _coverage(weather, start, initial: float, arrays) -> tuple[pd.Series, pd.Series]:
     """Share of the array under snow per hour (indexed by the hour's start),
     from ``start`` to the end of the weather, kWp-weighted over ``arrays``
-    [(tilt_deg, kwp)], and the snowfall of those hours (cm). Empty without
+    [(fixed degrees or tilt_at, kwp)], and the snowfall of those hours (cm). Empty without
     snow data."""
     if weather is None or "snowfall" not in weather or "snow_depth" not in weather:
         return pd.Series(dtype=float), pd.Series(dtype=float)
@@ -166,7 +166,7 @@ def _coverage(weather, start, initial: float, arrays) -> tuple[pd.Series, pd.Ser
             fall,
             light,
             air,
-            tilt,
+            tilt(starts) if callable(tilt) else tilt,
             snow_depth=depth_cm,
             initial_coverage=initial,
             # pvlib compares with ">": an hour of exactly the minimum counts.

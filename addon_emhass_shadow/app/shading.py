@@ -146,7 +146,8 @@ def analyze(opts, audit, stats, parse_hour):
     ratios = {}
     for a in wired:
         geometry = PvGeometry(
-            lat, lon, float(a["tilt_deg"]), float(a["azimuth_deg"]), float(a["kwp"])
+            lat, lon, float(a["tilt_deg"]), float(a["azimuth_deg"]), float(a["kwp"]),
+            tilt_schedule=a.get("tilt_schedule") or "", time_zone=opts["time_zone"],
         )
         clear = clear_sky_power_kw(geometry, mid).to_numpy()
         ratios[a["mppt"]] = power[a["mppt"]] / np.where(clear >= 0.1 * geometry.kwp, clear, np.nan)

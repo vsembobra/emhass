@@ -131,6 +131,17 @@
   .pv-row :invalid { border-color:var(--bad); }
   .pv-row small.pv-error { color:#ff9c96; display:block; }
   .pv-geometry { grid-template-columns:1.15fr 1fr 1fr; margin:10px 0; }
+  .pv-season { grid-column:1/-1; min-width:0; }
+  .pv-season > label { display:flex; align-items:center; gap:8px; min-height:34px; }
+  .pv-season input[type=checkbox] { margin:0; min-height:18px; width:18px; height:18px; accent-color:var(--accent); }
+  .pv-season fieldset { min-width:0; border:0; margin:6px 0; padding:10px; border-radius:10px; background:#1c2733; }
+  .tilt-row { display:grid; grid-template-columns:minmax(48px,.75fr) 1.5fr 1fr auto; align-items:end; gap:6px; margin-bottom:6px; }
+  .tilt-row button.pv-remove { width:28px; }
+  .tilt-row button:disabled { visibility:hidden; }
+  .pv-season small { display:block; margin:6px 0; }
+  .pv-season output { margin-left:auto; color:var(--accent); }
+  .pv-row:has(.pv-season input:checked) .pv-geometry { grid-template-columns:1fr 1fr; }
+  .pv-row:has(.pv-season input:checked) label:has([data-field=tilt_deg],#opt-panel_tilt_deg,[data-past=tilt_deg]) { display:none; }
   .pv-facing { grid-template-columns:48px minmax(0,1fr) 76px; align-items:center; border-top:1px solid var(--border); padding-top:10px; }
   .pv-facing svg { width:100%; stroke:#61768d; fill:none; stroke-width:1.5; }
   .pv-facing .needle { fill:var(--sun); stroke:none; }
@@ -273,7 +284,7 @@
   .energy { display:grid; grid-template-columns:minmax(0, 2.2fr) minmax(295px,1fr); gap:14px; margin-bottom:14px; }
   .energy:has([hidden]#energy-card) { grid-template-columns:1fr; }
   .energy h3, .risk-title { font-size:17px; font-weight:600; color:var(--text); }
-  .energy-head, .risk-title, .flow-row { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+  .energy-head, .flow-row { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
   .energy-head button { background:none; color:var(--accent); padding:4px; font-size:13px; }
   .key, .flow-row { font-size:13px; font-variant-numeric:tabular-nums; }
   .key { display:flex; flex-wrap:wrap; gap:6px 16px; color:var(--muted); margin:6px 0; }
@@ -298,19 +309,44 @@
   }
   .flow-row { margin:9px 0; }
   .flow-row b { font-weight:500; }
-  .flow-bar, #risk-hours { display:flex; gap:3px; height:10px; border-radius:6px; overflow:hidden; margin:14px 0; }
+  .flow-bar { display:flex; gap:3px; height:10px; border-radius:6px; overflow:hidden; margin:14px 0; }
   #solar-range { border-top:1px solid var(--border); margin-top:18px; padding-top:14px; }
   .quantiles { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); }
   .quantiles b { display:block; font-size:17px; color:var(--text); }
   .quantiles span:nth-child(2) { text-align:center; }
   .quantiles span:nth-child(2) b { color:var(--sun); }
   .quantiles span:last-child { text-align:right; }
-  #risk-detail { margin-top:10px; line-height:1.45; }
-  .risk-title span:last-child { font-size:14px; color:var(--warn); font-weight:500; }
-  #risk-hours { height:16px; gap:4px; margin-bottom:4px; }
-  #risk-hours i { flex:1; background:#354c49; border-radius:4px; }
-  #risk-hours .high { background:var(--warn); }
-  .ticks { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); }
+  #risk { font-variant-numeric:tabular-nums; --risk-highlight:#ffc476; }
+  .risk-title { display:flex; align-items:center; gap:9px; }
+  #risk svg { fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round; }
+  .risk-title svg { width:21px; height:21px; flex:none; color:#57decb; }
+  .risk-body { display:grid; grid-template-columns:1fr 1.15fr; gap:20px; align-items:center; max-width:840px; margin:12px auto; }
+  .risk-dial { position:relative; width:min(100%,234px); aspect-ratio:1; margin:auto; }
+  #risk-hours { display:block; width:100%; height:100%; }
+  #risk-hours path { stroke:#34404f; stroke-width:12; stroke-linecap:butt; }
+  #risk-hours path[data-window] { stroke:var(--risk-highlight); opacity:.5; cursor:pointer; }
+  #risk-hours path.selected { stroke-width:20; opacity:1; }
+  #risk-hours text { stroke:none; fill:var(--muted); font-size:14px; text-anchor:middle; dominant-baseline:central; }
+  #risk-peak { position:absolute; inset:0; display:grid; align-content:center; justify-items:center; pointer-events:none; }
+  #risk-peak strong { font-size:21px; letter-spacing:-.6px; }
+  #risk-windows { display:grid; gap:8px; min-width:0; }
+  #risk-windows button { display:grid; grid-template-columns:22px 1fr auto; align-items:center; gap:10px; padding:12px 14px;
+    text-align:left; font-size:16px; color:var(--text); background:transparent; border-radius:12px; font-variant-numeric:tabular-nums; }
+  #risk-windows button:hover { background:var(--border); }
+  #risk-windows button[aria-pressed=true] { background:#392f24; color:var(--risk-highlight); }
+  #risk-windows svg { width:19px; height:19px; }
+  #risk-windows small { display:block; font-size:13px; font-weight:400; color:var(--muted); margin-top:3px; }
+  .risk-stats { display:flex; justify-content:space-between; flex-wrap:wrap; gap:5px 12px; border-top:1px solid var(--border); padding-top:12px; }
+  #risk-reason { margin-top:8px; }
+  @media (max-width:600px) {
+    .risk-body { grid-template-columns:minmax(0,1fr); gap:6px; }
+    .risk-dial { width:190px; }
+    #risk-peak strong { font-size:17px; }
+    #risk-windows { grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr)); gap:6px; }
+    #risk-windows button { display:block; padding:10px 4px; font-size:14px; text-align:center; }
+    #risk-windows small { font-size:12px; }
+    #risk-windows svg { display:none; }
+  }
   summary { cursor:pointer; }
   .tabs { overflow:auto; }
   .tabs button { white-space:nowrap; }
@@ -973,12 +1009,19 @@
       <div id="solar-range" hidden></div>
     </div>
   </div>
-  <div class="card full" id="risk" hidden>
-    <div class="risk-title"><span data-i18n="risk_title"></span><span id="risk-windows"></span></div>
+  <section class="card full" id="risk" aria-labelledby="risk-title" hidden>
+    <h2 class="risk-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 2 4 14h7l-.5 8L20 10h-7l.5-8Z"/></svg><span id="risk-title" data-i18n="risk_title"></span></h2>
     <div class="sub" id="risk-detail"></div>
-    <div id="risk-hours" aria-hidden="true"></div>
-    <div class="ticks" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
-  </div>
+    <div class="risk-body">
+      <div class="risk-dial">
+        <svg id="risk-hours" viewBox="0 0 240 240" aria-hidden="true"></svg>
+        <div id="risk-peak" aria-live="polite" aria-atomic="true"></div>
+      </div>
+      <div id="risk-windows" role="group" aria-labelledby="risk-title"></div>
+    </div>
+    <div class="risk-stats sub"><span id="risk-count"></span><span id="risk-average"></span></div>
+    <div class="sub" id="risk-reason"></div>
+  </section>
   <div id="decision" class="decision" aria-live="polite"></div>
   </div>
 </section>
@@ -2321,10 +2364,74 @@ function readArrays() {
   })));
 }
 
+function currentTilt(schedule, zone, now=new Date()) {
+  const parts = new Intl.DateTimeFormat('en',{timeZone:zone,month:'2-digit',day:'2-digit'}).formatToParts(now);
+  const day = parts.find(p=>p.type==='month').value+'-'+parts.find(p=>p.type==='day').value;
+  const steps = schedule.split(',').sort();
+  return Number((steps.filter(s=>s.slice(0,5)<=day).at(-1) || steps.at(-1)).split('=')[1]);
+}
+function tiltRow(entry) {
+  const [date,angle] = entry.split('=');
+  const [month,day] = date.split('-');
+  const months = copyFor('янв фев мар апр май июн июл авг сен окт ноя дек','Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec').split(' ');
+  return '<div class="tilt-row"><label>'+copyFor('День','Day')+
+    '<input type="number" inputmode="numeric" min="1" required value="'+esc(day)+'"></label><label>'+copyFor('Месяц','Month')+
+    '<select onchange="onOptionInput()">'+months.map((m,i)=>'<option value="'+(i+1)+'" '+(i+1===Number(month)?'selected':'')+'>'+m+'</option>').join('')+
+    '</select></label><label>'+copyFor('Угол, °','Tilt, °')+'<input type="number" inputmode="decimal" step="any" min="0" max="90" required value="'+esc(angle)+'"></label>'+
+    '<button type="button" class="pv-remove" aria-label="'+copyFor('Удалить дату','Remove date')+'" onclick="this.parentElement.remove();onOptionInput()">×</button></div>';
+}
+function tiltEditor(schedule, attrs) {
+  return '<div class="pv-season"><input type="hidden" '+attrs+' value="'+esc(schedule)+'">'+
+    '<label><input type="checkbox" '+(schedule?'checked':'')+'>'+copyFor('Изменяемый угол','Seasonal tilt')+'<output></output></label>'+
+    '<fieldset hidden disabled><small>'+copyFor('Ежегодно с указанного дня по времени станции. Последний угол года действует до первой смены в новом году.',
+      'Repeats each year in station time. The last angle carries over until the first change.')+'</small><div>'+
+    (schedule || '03-01=45,06-01=25,09-01=45,12-01=65').split(',').map(tiltRow).join('')+'</div>'+
+    '<button class="pv-add" type="button" onclick="addTilt(this)">＋ '+copyFor('Добавить дату','Add date')+'</button>'+
+    '<small class="pv-error"></small></fieldset></div>';
+}
+function addTilt(button) {
+  const list = button.previousElementSibling;
+  list.insertAdjacentHTML('beforeend',tiltRow('01-='));
+  onOptionInput();
+  list.lastElementChild.querySelector('input').focus();
+}
+function updateTiltEditor(editor) {
+  const input = editor.querySelector('input[type=hidden]');
+  const box = editor.querySelector('fieldset');
+  const preview = editor.querySelector('output');
+  box.hidden = box.disabled = !editor.querySelector('input[type=checkbox]').checked;
+  preview.textContent = '';
+  if (box.disabled) { input.value = ''; return; }
+  const seen = new Set();
+  const rows = [...box.querySelectorAll('.tilt-row')];
+  const pad = n=>String(n).padStart(2,'0');
+  let message = '';
+  input.value = rows.map(row=>{
+    const [day,angle] = row.querySelectorAll('input');
+    const month = row.querySelector('select').value;
+    day.max = new Date(Date.UTC(2001,Number(month),0)).getUTCDate();
+    const date = pad(month)+'-'+pad(Number(day.value));
+    const duplicate = seen.has(date);
+    if (duplicate) message = copyFor('Дата повторяется','Duplicate date');
+    day.setCustomValidity(duplicate ? message : '');
+    seen.add(date);
+    row.querySelector('button').disabled = rows.length<=2;
+    return date+'='+(angle.value ? Number(angle.value) : '');
+  }).sort().join(',');
+  box.querySelector('.pv-error').textContent = message;
+  if (!box.querySelector(':invalid') && !input.dataset.past) {
+    const zone = document.getElementById('opt-time_zone')?.value || lastReport?.site?.time_zone;
+    try {
+      const angle = currentTilt(input.value,zone);
+      preview.textContent = copyFor('Сегодня ','Today ')+angle+'°';
+      return angle;
+    } catch { /* The station time zone is being edited. */ }
+  }
+}
 function pvRow(item, order, owners, meta) {
   const main = order == null;
   const field = (key, value) => main
-    ? 'class="optinput" id="opt-panel_'+key+'" data-key="panel_'+key+'" data-type="'+(key==='inverter'||key==='name'||key==='mppt'||key==='start'?'str':'float')+'" data-original="'+esc(value)+'"'
+    ? 'class="optinput" id="opt-panel_'+key+'" data-key="panel_'+key+'" data-type="'+(['inverter','name','mppt','start','tilt_schedule'].includes(key)?'str':'float')+'" data-original="'+esc(value)+'"'
     : 'data-field="'+key+'"';
   const numeric = (key, label, low, high) => {
     const m = meta['panel_'+key];
@@ -2351,6 +2458,7 @@ function pvRow(item, order, owners, meta) {
     select+(main?'':'<button type="button" class="pv-remove" onclick="removeArray(this)" aria-label="'+esc(t('arr_remove'))+'">×</button>')+'</div>'+
     '<div class="pv-geometry">'+numeric('kwp','arr_kwp',main?0.5:0.1,100)+numeric('tilt_deg','arr_tilt',0,90)+
     numeric('azimuth_deg','arr_azimuth',0,360)+'</div>'+
+    tiltEditor(item.tilt_schedule||'',field('tilt_schedule',meta.panel_tilt_schedule?.value||''))+
     '<label style="display:block;margin-top:10px">'+copyFor('Мощность MPPT · выработка и затенение','MPPT power · yield and shading')+
     '<input data-entity-picker autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="'+copyFor('Поиск по названию или ID','Search by name or ID')+'" '+field('mppt',item.mppt||'')+' value="'+esc(item.mppt||'')+'"><small class="pv-error"></small></label>'+
     '<div class="pv-dates"><label>'+copyFor('Работает с','In operation since')+
@@ -2448,7 +2556,7 @@ function renderConnections(banks) {
       const title=row.querySelector('[data-array-name]').value.trim() || '—';
       const [power,tilt,angle]=[...row.querySelectorAll('[data-min]')].map(input=>input.validity.valid ? displayNumber(Number(input.value.trim().replace(',','.')),3) : '—');
       const direction=row.querySelector('.pv-dir').selectedOptions[0]?.textContent || '—';
-      const detail=direction+' '+angle+'°\n'+copyFor('Наклон ','Tilt ')+tilt+'°';
+      const detail=direction+' '+angle+'°\n'+copyFor('Наклон ','Tilt ')+(row.dataset.tilt ?? tilt)+'°';
       return node('pv',title,power+' '+copyFor('кВтп','kWp'),detail,row);
     }).join('');
     const row=i+1;
@@ -2565,6 +2673,7 @@ function pastArrayRow(a) {
     input('inverter','Инвертор','Inverter','text',true)+input('kwp','Мощность, кВтп','Capacity, kWp','number')+
     input('tilt_deg','Наклон, °','Tilt, °','number')+input('azimuth_deg','Азимут, °','Azimuth, °','number')+
     input('start','Работал с','From','date',true)+input('until','Дата изменения','Change date','date')+
+    tiltEditor(a.tilt_schedule||'','data-past="tilt_schedule"')+
     '<button class="secondary" type="button" onclick="removeArray(this)">'+copyFor('Убрать запись','Remove record')+'</button></div>';
 }
 function addPastArray(a) {
@@ -2585,6 +2694,7 @@ function archiveArray(button) {
 }
 function savedMainArray(meta) {
   const main = {name:meta.panel_name?.value || 'Поле 1'};
+  if (meta.panel_tilt_schedule?.value) main.tilt_schedule = meta.panel_tilt_schedule.value;
   for (const key of ['kwp','tilt_deg','azimuth_deg','inverter','mppt','start'])
     main[key] = meta['panel_'+key]?.value ?? '';
   return main;
@@ -2595,7 +2705,8 @@ function pvPeriodChanges(meta, options, orders) {
   function check(old, next, index) {
     if (!old) return; // Newly added array.
     const angle = ['tilt_deg','azimuth_deg'].some(k=>number(old[k])!==number(next[k]));
-    if (!angle && !(old.mppt && old.mppt!==next.mppt)) return;
+    const schedule = (old.tilt_schedule||'')!==(next.tilt_schedule||'');
+    if (!angle && !schedule && !(old.mppt && old.mppt!==next.mppt)) return;
     const same = a=>(a.mppt||a.name)===(old.mppt||old.name);
     const prior = (meta.pv_history.value || []).filter(same).map(a=>a.until).sort().at(-1);
     const start = old.start || prior || meta.panel_start?.changes?.[old.mppt]?.date || '';
@@ -2604,6 +2715,7 @@ function pvPeriodChanges(meta, options, orders) {
   }
   const main = savedMainArray(meta);
   const next = {...main};
+  next.tilt_schedule = options.panel_tilt_schedule ?? main.tilt_schedule;
   for (const k of Object.keys(main)) next[k] = options['panel_'+k] ?? main[k];
   check(main,next,-1);
   options.extra_pv_arrays?.forEach((a,i)=>check(meta.extra_pv_arrays.value?.[orders[i]],a,i));
@@ -2615,9 +2727,12 @@ async function confirmPvPeriods(options) {
   const changes = pvPeriodChanges(meta,options,pvRows().map(row=>row.dataset.order));
   if (!changes.length) return true;
   const dialog = document.getElementById('pv-change');
-  dialog.innerHTML = '<form method="dialog"><h2 id="pv-change-title">'+copyFor('Панели переставили?', 'Did the panels move?')+
+  const seasonal = changes.some(c=>c.old.tilt_schedule) || options.panel_tilt_schedule || options.extra_pv_arrays?.some(a=>a.tilt_schedule);
+  dialog.innerHTML = '<form method="dialog"><h2 id="pv-change-title">'+(seasonal ? copyFor('Когда изменились настройки панелей?', 'When did the panel settings change?') : copyFor('Панели переставили?', 'Did the panels move?'))+
     '</h2><p>'+copyFor('Для каждого массива укажите первый день с новым углом или подключением MPPT по времени станции. Прежние настройки сохранятся в истории.',
       'Enter the first day with the new orientation or MPPT connection in station time. The previous settings will be saved in PV history.')+'</p>'+
+    (seasonal ? '<p class="muted">'+copyFor('Если расписание уже действовало весь текущий период, выберите «Только исправить настройки».',
+      'If this schedule already applied throughout the current period, choose “Just correct settings”.')+'</p>' : '')+
     changes.map(({old,date})=>{
       const min = old.start ? new Date(Date.parse(old.start)+86400000).toISOString().slice(0,10) : '';
       return '<label>'+esc(old.name)+'<input type="date" required min="'+esc(min)+'" value="'+esc(date)+'"></label>';
@@ -2665,7 +2780,7 @@ function renderArrays(items, pending) {
   }).join('')+
     '<button class="secondary" onclick="selectTab(&quot;settings&quot;);jumpSettings(&quot;pv-editor&quot;)">'+
     copyFor('Проверить даты','Review dates')+'</button>';
-  const original = arrays.map(a=>({name:a.name,inverter:a.inverter||'',kwp:a.kwp,tilt_deg:a.tilt_deg,azimuth_deg:a.azimuth_deg,mppt:a.mppt||'',start:a.start||''}));
+  const original = arrays.map(a=>({name:a.name,inverter:a.inverter||'',kwp:a.kwp,tilt_deg:a.tilt_deg,azimuth_deg:a.azimuth_deg,tilt_schedule:a.tilt_schedule||'',mppt:a.mppt||'',start:a.start||''}));
   root.innerHTML = stationSummary()+
     '<p class="muted">'+copyFor('Добавляйте массив к тому инвертору, куда подключены панели. Для каждой ориентации создайте отдельный массив.',
       'Add each array to the inverter it connects to. Use a separate array for each orientation.')+'</p>'+
@@ -2708,6 +2823,7 @@ function renderArrays(items, pending) {
   root.querySelector('#opt-extra_pv_arrays').dataset.original = JSON.stringify(original);
   const slots = root.querySelectorAll('.pv-rows');
   const append = (a,order) => slots[Math.max(0,owners.indexOf(a.inverter))].insertAdjacentHTML('beforeend',pvRow(a,order,owners,meta));
+  if ('panel_tilt_schedule' in edits) main.tilt_schedule = edits.panel_tilt_schedule;
   append(main,null);
   if (edits.extra_pv_arrays) edits.extra_pv_arrays.forEach((a,i)=>append(a,orders[i] ?? i));
   else arrays.forEach(append);
@@ -2885,7 +3001,7 @@ function updateArrayTotal() {
       capacity += power ?? NaN;
       row.querySelector('.pv-dir').value = angle == null ? '' : Math.round(angle/45)%8*45;
       row.querySelector('.needle').setAttribute('transform','rotate('+(angle||0)+' 22 22)');
-      row.querySelector('.pv-tilt g').setAttribute('transform','rotate('+(-tilt)+' 10 36)');
+      row.querySelector('.pv-tilt g').setAttribute('transform','rotate('+(-(row.dataset.tilt ?? tilt))+' 10 36)');
     }
     card.querySelector('b').textContent = (Number.isFinite(capacity) ? displayNumber(capacity,3) : '—')+' '+copyFor('кВтп','kWp');
     total += capacity;
@@ -2915,7 +3031,7 @@ function renderOptions(groups) {
     g.items.map(item => {
       let input;
       const attrs = "id='opt-" + item.key + "' class='optinput' data-key='" + item.key + "' data-type='" + item.type + "'";
-      if (["capacity_kwh","panel_name","panel_mppt","panel_start","pv_history","panel_inverter","panel_kwp","panel_azimuth_deg","panel_tilt_deg","extra_pv_arrays"].includes(item.key)) return "";
+      if (["capacity_kwh","panel_name","panel_mppt","panel_start","pv_history","panel_inverter","panel_kwp","panel_azimuth_deg","panel_tilt_deg","panel_tilt_schedule","extra_pv_arrays"].includes(item.key)) return "";
       if (item.type === "loads") {
         const loads = (item.value || []).map(normalizedLoad);
         input = "<div " + attrs + " role='group' aria-labelledby='label-opt-" + item.key + "' data-original='" + esc(JSON.stringify(loads)) + "'>" +
@@ -2972,6 +3088,12 @@ function choiceLabel(item, c) {
 }
 
 function onOptionInput() {
+  document.querySelectorAll('#pv-editor .pv-season').forEach(editor=>{
+    const tilt = updateTiltEditor(editor);
+    const row = editor.closest('.pv-row');
+    if (tilt == null) delete row.dataset.tilt;
+    else row.dataset.tilt = tilt;
+  });
   updateArrayTotal();
   document.querySelectorAll(".optinput").forEach(el => {
     const now = optionSnapshot(el);
@@ -3119,7 +3241,7 @@ function renderLearning(r) {
     else if (since) rows.push([t("learn_battery"), t("learn_battery_change", {date: since}), esc(b.status || "—")]);
     else rows.push([t("learn_battery"), t("learn_battery_few"), esc(b.status || "—")]);
     const g = hw.pv_geometry;
-    if (g && g.skipped) rows.push([t("learn_panels"), t("learn_panels_settings"), t("learn_panels_several")]);
+    if (g && g.skipped) rows.push([t("learn_panels"), t("learn_panels_settings"), g.skipped==='seasonal tilt' ? copyFor('Сезонный наклон','Seasonal tilt') : t("learn_panels_several")]);
     else if (g) rows.push([t("learn_panels"), t("learn_panels_geom", {kwp: fx(g.kwp, 1), tilt: fx(g.tilt_deg, 0), az: fx(g.azimuth_deg, 0)}),
       g.reliable === false ? t("learn_panels_unreliable", {reason: esc(pick(g, "reason") || "")}) : t("learn_panels_mae", {v: fx(g.mae_kw, 2)})]);
     const l = hw.limits || {};

@@ -938,6 +938,28 @@ and, when available, `mppt_hourly_w.json` with the raw hourly means in watts.
 Run `python tools/shade_lab.py ARCHIVE.zip` from the add-on directory to
 replay the map offline. Older archives require a separate statistics file.
 
+**Higher-risk outage hours.** During an active outage series with enough
+history, the 24-hour dial highlights the station's higher-risk hours in
+local time. Select a range or its arc to see the hour with the most time
+offline. Each range shows the approximate total downtime across all observed
+days. The dial describes historical outages. Future outages can occur at
+other times.
+
+**Seasonal tilt.** Enable **Seasonal tilt** on an individual array and replace
+the example dates and angles with your own. Choose at least two distinct
+annual dates and angles from 0° to 90°. February 29 is unavailable. Each
+position applies from local midnight until the next change, including
+across New Year. For example, April 15 at 25° and October 20 at 60° keep
+the array at 60° through April 14. The schedule describes the physical
+installation for forecasts, training and shading. It does not move panels.
+
+Use **Save with history** to date the start of a new schedule. **Just correct
+settings** applies the schedule throughout the current installation period,
+including past years. Seasonal transitions within a schedule do not reset
+training. Disable the checkbox to restore the fixed tilt. The optional
+settings are `panel_tilt_schedule` for the main array and `tilt_schedule`
+for extra or archived arrays, e.g. `04-15=25,10-20=60`.
+
 **Array installation dates.** Enter the local commissioning date in
 **In operation since** (`panel_start` for the main array, `start` for the
 others). Leave it blank for automatic detection when all arrays have
