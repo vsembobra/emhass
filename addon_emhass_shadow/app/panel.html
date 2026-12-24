@@ -274,6 +274,10 @@
   .power-top svg { width:58px; height:58px; color:var(--port); fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
   .power-top b { display:block; color:var(--text); font-size:29px; font-weight:600; line-height:1.2; letter-spacing:-.6px; white-space:nowrap; }
   .power-top b::before { content:attr(data-arrow); color:var(--port); font-size:.74em; }
+  .grid-slash, .grid-off .power-top span { display:none; }
+  .grid-off .grid-slash { display:inline; stroke:var(--card); stroke-width:10; }
+  .grid-off .grid-slash path:last-child { stroke:#ff927c; stroke-width:4; }
+  .grid-off .power-top b { color:#ff927c; }
   .power-node small { color:var(--muted); font-size:14px; font-weight:500; letter-spacing:0; }
   .power-totals { border-top:1px solid #ffffff17; margin-top:9px; padding-top:7px; display:grid; gap:3px; }
   .power-row { font-size:14px; color:#aeb9c8; }
@@ -290,14 +294,17 @@
   .power-hub { position:relative; background:#1d2c39; border:1px solid #617d92; box-shadow:0 0 0 7px #233442,0 0 0 8px #395165,0 0 34px #36b5d933; width:80px; height:80px; border-radius:50%; display:grid; place-items:center; }
   .power-hub svg { width:48%; fill:#e0f5ff; filter:drop-shadow(0 0 8px #79dfff77); }
   @media(max-width:940px) {
-    .power-map { grid-template-columns:1fr 26% 1fr; }
+    .power-map { grid-template-columns:1fr min(35%, 100% - 420px) 1fr; }
     .power-node { padding:0 11px; }
     .power-top svg { width:42px; height:42px; }
     .power-top b { font-size:24px; }
     .power-row { font-size:13px; }
   }
   @media(max-width:695px) {
-    .power-map { grid-template-columns:minmax(0,1fr) 23% minmax(0,1fr); grid-template-rows:178px 190px; }
+    .power-map { grid-template-columns:minmax(0,1fr) min(41%, 100% - 218px) minmax(0,1fr); grid-template-rows:178px 190px; }
+    /* In the stacked layout the wires can extend into the space beside the icons. */
+    .power-links { margin-inline:-18px; }
+    .grid-off .power-top div { min-height:47px; display:grid; align-items:center; }
     .power-node { padding:0; align-self:start; margin-top:17px; }
     .power-node .power-top, .power-node.right .power-top { flex-direction:column; text-align:center; gap:2px; }
     .power-top div { font-size:13px; }
@@ -580,7 +587,7 @@
   }
   @media (max-width:370px) {
     .overview .card { padding:8px; }
-    .power-map { grid-template-columns:minmax(0,1fr) 21% minmax(0,1fr); }
+    .power-map { grid-template-columns:minmax(0,1fr) min(39%, 100% - 196px) minmax(0,1fr); }
     .power-card { padding-inline:9px; }
     .power-row { font-size:11px; }
     .power-row strong { font-size:12px; }
@@ -1007,6 +1014,7 @@
           <svg viewBox="0 0 64 64" aria-hidden="true">
             <path d="M15 59 29 8h6l14 51M17 52l24-20-14-13m20 33L23 32l14-13M13 59h38M25 18h14M21 30h22"/>
             <path d="M29 10 9 21h46L35 10M24 24 4 35h56L40 24M10 21v6m44-6v6M5 35v6m54-6v6"/>
+            <g class="grid-slash"><path d="M6 6L58 58"/><path d="M6 6L58 58"/></g>
           </svg>
         </div>
         <div class="power-totals">

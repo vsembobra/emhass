@@ -34,7 +34,7 @@ const PANEL_I18N = {
     total_import:'Из сети', total_export:'В сеть', total_charge:'Приняла', total_discharge:'Отдала',
     totals_partial:'≈ В истории есть пропуски. Учтены только интервалы с показаниями.',
     power_source:'Генерация', power_load:'Потребление', power_import:'Импорт', power_export:'Экспорт',
-    power_charge:'Заряд', power_discharge:'Разряд', power_idle:'Нет потока', power_unknown:'Нет данных',
+    power_charge:'Заряд', power_discharge:'Разряд', power_idle:'Нет потока', power_unknown:'Нет данных', power_outage:'Нет сети',
     power_partial:'Часть данных · {v}', power_missing:'Нет текущих показаний',
     loading_now:'Загружаем расчёт…', reserve_line:'Резерв', ready:'Резерв обеспечен', insufficient:'Недостаточно резерва',
     energy_produced:'Выработано', energy_day_forecast:'Прогноз на день', energy_remaining:'Осталось выработать',
@@ -170,7 +170,7 @@ const PANEL_I18N = {
     total_import:'Imported', total_export:'Exported', total_charge:'Charged', total_discharge:'Discharged',
     totals_partial:'≈ History has gaps. Only measured intervals are included.',
     power_source:'Generating', power_load:'Consumption', power_import:'Importing', power_export:'Exporting',
-    power_charge:'Charging', power_discharge:'Discharging', power_idle:'Idle', power_unknown:'Unavailable',
+    power_charge:'Charging', power_discharge:'Discharging', power_idle:'Idle', power_unknown:'Unavailable', power_outage:'Grid off',
     power_partial:'Partial readings · {v}', power_missing:'No current readings',
     loading_now:'Loading plan…', reserve_line:'Reserve', ready:'Reserve covered', insufficient:'Reserve shortfall',
     energy_produced:'Generated', energy_day_forecast:'Day forecast', energy_remaining:'Still expected',
@@ -526,11 +526,13 @@ function renderPower(power, live = false) {
   for (const node of document.querySelectorAll('.power-node')) {
     const port = node.dataset.port;
     const wire = document.querySelector(`.power-links [data-port="${port}"]`);
-    const {kw, direction, reverse} = PanelState.powerPort(port, power?.[port]);
+    const {kw, direction, reverse} = PanelState.powerPort(port, power[port], power.grid_state);
+    const outage = direction === 'outage';
+    node.classList.toggle('grid-off', outage);
     const value = node.querySelector('b');
-    value.textContent = '—';
+    value.textContent = outage ? t('power_outage') : '—';
+    if (outage || kw != null) available++;
     if (kw != null) {
-      available++;
       const unit = document.createElement('small');
       unit.textContent = ' '+t('unit_kw');
       value.textContent = flowNumber(kw);

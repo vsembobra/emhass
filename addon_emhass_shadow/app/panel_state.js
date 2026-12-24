@@ -410,7 +410,9 @@
     return {top, count, conflicts:[...changed].filter(([,n]) => n >= 2).map(([id]) => id)};
   }
   // Wires run from each device to the inverter. Only grid and battery are bidirectional.
-  function powerPort(port, value) {
+  function powerPort(port, value, gridState) {
+    // The meter can still hold the last import or export after a grid loss.
+    if (port === 'grid' && gridState === 'off') return {kw:null, direction:'outage', reverse:false};
     const power = number(value);
     if (power == null || (power < 0 && (port === 'solar' || port === 'home')))
       return {kw:null, direction:null, reverse:false};

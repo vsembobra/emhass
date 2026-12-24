@@ -461,6 +461,21 @@ test('live power paths follow inverter signs, with zero distinct from missing re
     assert.deepEqual(powerPort('solar',value), {kw:null,direction:null,reverse:false});
 });
 
+test('only a confirmed outage suppresses the grid flow, including a stale import or export', () => {
+  const {powerPort} = require('../addon_emhass_shadow/app/panel_state.js');
+  for (const value of [0, null, 1.2, -2.4]) {
+    assert.deepEqual(powerPort('grid', value, 'off'), {kw:null, direction:'outage', reverse:false});
+  }
+  for (const state of ['on', 'unknown', undefined]) {
+    assert.equal(powerPort('grid', 0, state).direction, 'idle');
+    assert.equal(powerPort('grid', null, state).direction, null);
+    assert.equal(powerPort('grid', -1, state).direction, 'export');
+  }
+  for (const port of ['battery', 'solar', 'home']) {
+    assert.deepEqual(powerPort(port, 1, 'off'), powerPort(port, 1));
+  }
+});
+
 test('outage totals count only seconds without power', () => {
   const hours = [[[0,19]], [[3052,3174]], [[918,3600]]].map(outage_seconds =>
     ({past:true, observed:true, outage:true, outage_seconds}));
