@@ -938,12 +938,13 @@ and, when available, `mppt_hourly_w.json` with the raw hourly means in watts.
 Run `python tools/shade_lab.py ARCHIVE.zip` from the add-on directory to
 replay the map offline. Older archives require a separate statistics file.
 
-**Higher-risk outage hours.** During an active outage series with enough
-history, the 24-hour dial highlights the station's higher-risk hours in
-local time. Select a range or its arc to see the hour with the most time
-offline. Each range shows the approximate total downtime across all observed
-days. The dial describes historical outages. Future outages can occur at
-other times.
+**When the grid was down longest.** During an active outage series with enough
+history, each bar shows total downtime for one hour of the day across all
+observed days, in station local time. Select a higher-risk interval above
+the chart or tap one of its bars. The interval turns peach and the summary
+shows its peak hour. For example, 6 hours offline from 19:00 to 20:00 over
+30 days means the outages in that hour added up to about 6 hours across
+those days. Future outages can occur at other times.
 
 **Seasonal tilt.** Enable **Seasonal tilt** on an individual array and replace
 the example dates and angles with your own. Choose at least two distinct

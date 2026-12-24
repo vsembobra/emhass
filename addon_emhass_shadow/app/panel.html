@@ -352,35 +352,40 @@
   .quantiles span:nth-child(2) { text-align:center; }
   .quantiles span:nth-child(2) b { color:var(--sun); }
   .quantiles span:last-child { text-align:right; }
-  #risk { font-variant-numeric:tabular-nums; --risk-highlight:#ffc476; }
+  #risk { font-variant-numeric:tabular-nums; --risk-highlight:#ffc198; }
   .risk-title { display:flex; align-items:center; gap:9px; }
   #risk svg { fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round; }
   .risk-title svg { width:21px; height:21px; flex:none; color:#57decb; }
-  .risk-body { display:grid; grid-template-columns:1fr 1.15fr; gap:20px; align-items:center; max-width:840px; margin:12px auto; }
-  .risk-dial { position:relative; width:min(100%,234px); aspect-ratio:1; margin:auto; }
-  #risk-hours { display:block; width:100%; height:100%; }
-  #risk-hours path { stroke:#34404f; stroke-width:12; stroke-linecap:butt; }
-  #risk-hours path[data-window] { stroke:var(--risk-highlight); opacity:.5; cursor:pointer; }
-  #risk-hours path.selected { stroke-width:20; opacity:1; }
-  #risk-hours text { stroke:none; fill:var(--muted); font-size:14px; text-anchor:middle; dominant-baseline:central; }
-  #risk-peak { position:absolute; inset:0; display:grid; align-content:center; justify-items:center; pointer-events:none; }
-  #risk-peak strong { font-size:21px; letter-spacing:-.6px; }
-  #risk-windows { display:grid; gap:8px; min-width:0; }
-  #risk-windows button { display:grid; grid-template-columns:22px 1fr auto; align-items:center; gap:10px; padding:12px 14px;
-    text-align:left; font-size:16px; color:var(--text); background:transparent; border-radius:12px; font-variant-numeric:tabular-nums; }
-  #risk-windows button:hover { background:var(--border); }
-  #risk-windows button[aria-pressed=true] { background:#392f24; color:var(--risk-highlight); }
-  #risk-windows svg { width:19px; height:19px; }
-  #risk-windows small { display:block; font-size:13px; font-weight:400; color:var(--muted); margin-top:3px; }
-  .risk-stats { display:flex; justify-content:space-between; flex-wrap:wrap; gap:5px 12px; border-top:1px solid var(--border); padding-top:12px; }
+  .risk-title, #risk-detail { text-wrap:balance; }
+  #risk-windows { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0; }
+  #risk-windows button { display:flex; align-items:center; justify-content:center; gap:7px; min-height:40px;
+    padding:8px 14px; background:#283342; color:#bed4ed; border:1px solid transparent; border-radius:22px;
+    font-variant-numeric:tabular-nums; }
+  #risk-windows svg { width:18px; height:18px; }
+  #risk-windows button:hover { border-color:currentColor; }
+  #risk-windows button[aria-pressed=true] { background:#42312c; color:var(--risk-highlight); border-color:#825744; }
+  .risk-scale, #risk-peak { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:4px 12px; }
+  .risk-scale { margin:14px 0 7px; }
+  #risk-hours { display:grid; grid-template-columns:repeat(24,1fr); align-items:end; gap:clamp(2px,.6vw,6px);
+    height:clamp(104px,15vw,152px); border-block:1px solid #384251;
+    background:linear-gradient(var(--border),var(--border)) center/100% 1px no-repeat; }
+  #risk-hours i { display:block; border-radius:4px 4px 1px 1px; background:#7499c6; min-height:2px; }
+  #risk-hours i.empty { background:#404b5c; }
+  #risk-hours [data-window] { background:#a3c2e6; cursor:pointer; }
+  #risk-hours .selected { background:#e79e80; }
+  #risk-hours .peak { background:var(--risk-highlight); box-shadow:inset 0 3px #ffe7d5; }
+  .risk-ticks { display:grid; grid-template-columns:1fr repeat(3,2fr) 1fr; text-align:center; margin-top:5px; }
+  .risk-ticks span:first-child { text-align:left; }
+  .risk-ticks span:last-child { text-align:right; }
+  #risk-peak { margin-top:13px; padding-top:12px; border-top:1px solid var(--border); font-size:14px; }
+  #risk-peak strong { color:var(--risk-highlight); white-space:nowrap; }
   #risk-reason { margin-top:8px; }
   @media (max-width:600px) {
-    .risk-body { grid-template-columns:minmax(0,1fr); gap:6px; }
-    .risk-dial { width:190px; }
-    #risk-peak strong { font-size:17px; }
-    #risk-windows { grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr)); gap:6px; }
-    #risk-windows button { display:block; padding:10px 4px; font-size:14px; text-align:center; }
-    #risk-windows small { font-size:12px; }
+    #risk-windows { gap:6px; }
+    #risk-windows button { padding:8px 10px; font-size:13px; gap:5px; }
+    .risk-ticks, .risk-scale { font-size:12px; }
+  }
+  @media (max-width:360px) {
     #risk-windows svg { display:none; }
   }
   summary { cursor:pointer; }
@@ -1060,14 +1065,13 @@
   <section class="card full" id="risk" aria-labelledby="risk-title" hidden>
     <h2 class="risk-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 2 4 14h7l-.5 8L20 10h-7l.5-8Z"/></svg><span id="risk-title" data-i18n="risk_title"></span></h2>
     <div class="sub" id="risk-detail"></div>
+    <div id="risk-windows" role="group" aria-labelledby="risk-title"></div>
     <div class="risk-body">
-      <div class="risk-dial">
-        <svg id="risk-hours" viewBox="0 0 240 240" aria-hidden="true"></svg>
-        <div id="risk-peak" aria-live="polite" aria-atomic="true"></div>
-      </div>
-      <div id="risk-windows" role="group" aria-labelledby="risk-title"></div>
+      <div class="risk-scale muted"><span id="risk-caption" data-i18n="risk_caption"></span><span id="risk-max"></span></div>
+      <div id="risk-hours" role="group" aria-labelledby="risk-caption"></div>
+      <div class="risk-ticks muted" aria-hidden="true"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
     </div>
-    <div class="risk-stats sub"><span id="risk-count"></span><span id="risk-average"></span></div>
+    <div id="risk-peak" aria-live="polite" aria-atomic="true"></div>
     <div class="sub" id="risk-reason"></div>
   </section>
   <div id="decision" class="decision" aria-live="polite"></div>

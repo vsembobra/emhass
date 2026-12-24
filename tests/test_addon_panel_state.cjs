@@ -757,8 +757,30 @@ test('seasonal preview uses local date, inclusive boundaries and previous Decemb
   assert.equal(resolve('2026-11-14T23:00Z'),65);
 });
 
-const {riskPeriods} = require('../addon_emhass_shadow/app/panel_state.js');
-test('outage clock uses flagged local hours, with total time offline and a peak for each period',()=>{
+const {riskPeriods, hourlyOutageMinutes} = require('../addon_emhass_shadow/app/panel_state.js');
+test('hourly outage bars use the observed span and include hours outside risk periods',()=>{
+  const profile = Array(24).fill(0);
+  profile[7]=.02; profile[18]=.15; profile[19]=.2; profile[20]=.1;
+  const risk={risk_hours:[18,19,20],hourly_probability:profile,days_observed:30};
+  const bars=hourlyOutageMinutes(risk);
+  assert.equal(bars.length,24);
+  assert.equal(bars[0],0);
+  assert.equal(bars[7],36);
+  assert.equal(bars[riskPeriods(risk)[0].peak],360);
+  assert.equal(hourlyOutageMinutes({...risk,days_observed:12.3})[19],148);
+});
+test('hourly outage bars distinguish missing history from zero downtime',()=>{
+  const profile=Array(24).fill(0);
+  assert.deepEqual(hourlyOutageMinutes({hourly_probability:profile,days_observed:5}),profile);
+  for(const days_observed of [undefined,0,-1,Infinity]) {
+    assert.deepEqual(hourlyOutageMinutes({hourly_probability:profile,days_observed}),[]);
+  }
+  const invalid=[null,-1,NaN,Infinity].map(v=>[v,...profile.slice(1)]);
+  for(const hourly_probability of [undefined,profile.slice(1),Array(24),...invalid]) {
+    assert.deepEqual(hourlyOutageMinutes({hourly_probability,days_observed:5}),[]);
+  }
+});
+test('outage history uses flagged local hours, with total time offline and a peak for each period',()=>{
   const profile = Array(24).fill(0);
   profile[7]=.1; profile[8]=.15; profile[18]=.2; profile[19]=.3; profile[20]=.1;
   profile[13]=.05;
@@ -769,7 +791,7 @@ test('outage clock uses flagged local hours, with total time offline and a peak 
   assert.deepEqual(periods.map(p=>p.minutes),[150,360]);
   assert.equal(riskPeriods({...risk,days_observed:13.9})[1].minutes,500);
 });
-test('outage clock joins midnight, handles isolated and all-day hours and ignores duplicates',()=>{
+test('outage history joins midnight, handles isolated and all-day hours and ignores duplicates',()=>{
   const risk={risk_hours:[0,1,8,22,23,23,-1,24],hourly_probability:Array(24).fill(.1),days_observed:5};
   risk.hourly_probability[0]=.2;
   const periods=riskPeriods(risk);
@@ -778,7 +800,7 @@ test('outage clock joins midnight, handles isolated and all-day hours and ignore
   assert.equal(periods[1].minutes,150);
   assert.equal(riskPeriods({...risk,risk_hours:Array.from({length:24},(_,i)=>i)})[0].hours.length,24);
 });
-test('outage clock never invents a peak or duration for incomplete reports',()=>{
+test('outage history never invents a peak or duration for incomplete reports',()=>{
   assert.deepEqual(riskPeriods(null),[]);
   assert.deepEqual(riskPeriods({risk_hours:[]}),[]);
   for(const hourly_probability of [undefined,[],[null,.1],[.2,NaN],[.2,-1]]) {

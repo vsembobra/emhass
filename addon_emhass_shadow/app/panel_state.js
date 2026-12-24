@@ -464,6 +464,17 @@
     return arrays.map(a=>({...a, ...a.seasons?.[period]}));
   }
 
+  function hourlyOutageMinutes(risk) {
+    const profile = risk?.hourly_probability, days = number(risk?.days_observed);
+    if (!Array.isArray(profile) || profile.length!==24 || !(days>0)) return [];
+    const minutes = [];
+    for (const weight of profile) {
+      if (!Number.isFinite(weight) || weight<0) return [];
+      minutes.push(Math.round(weight*days*60));
+    }
+    return minutes;
+  }
+
   function riskPeriods(risk) {
     if (!Array.isArray(risk?.risk_hours)) return [];
     const groups = [];
@@ -472,7 +483,7 @@
       if (groups.at(-1)?.at(-1) !== hour-1) groups.push([]);
       groups.at(-1).push(hour);
     }
-    // The dial has no break at midnight.
+    // A risk period may span midnight.
     if (groups.length>1 && groups[0][0]===0 && groups.at(-1).at(-1)===23) {
       groups.at(-1).push(...groups.shift());
     }
@@ -528,7 +539,7 @@
     }).sort((a,b)=>rank(a)-rank(b));
   }
 
-  const api = {yieldComparison, entityIndex, entityMatches, requiredSensors, stationCheck, riskPeriods, shadePeriod, shadeHours, bankSummary, powerPort, journalSummary, summary, plan, chartForecast, remainingSolar, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, accuracy, solarMiss};
+  const api = {yieldComparison, entityIndex, entityMatches, requiredSensors, stationCheck, hourlyOutageMinutes, riskPeriods, shadePeriod, shadeHours, bankSummary, powerPort, journalSummary, summary, plan, chartForecast, remainingSolar, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, accuracy, solarMiss};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

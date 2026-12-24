@@ -41,9 +41,11 @@ const PANEL_I18N = {
     energy_today:'Энергия сегодня', chart_more:'Подробный график →', energy_hours:'Солнце за завершённые часы · {n} ч', energy_actual:'Факт', energy_expected:'Прогноз', energy_live:'Солнце сейчас',
     flow_title:'Солнечная энергия', flow_today:'По плану до конца дня', flow_next:'Ближайшие 24 часа',
     flow_home:'В дом', flow_battery:'В батарею', flow_lost:'Излишки', quantiles:'Прогноз выработки',
-    risk_title:'Часы повышенного риска отключений', risk_none:'По истории нет часов с повышенным риском.',
-    risk_stats:'По истории за {d} дн. · местное время станции', risk_count:'Отключений за период · {n}',
-    risk_average:'Средняя длительность · {v}', risk_total:'≈ {v} без сети за период', risk_window:'Интервал',
+    risk_title:'Когда дольше всего не было света', risk_none:'Нет часов с повышенным риском.',
+    risk_stats:'За {d} · {n} · в среднем по {v}', risk_total:'≈ {v} без сети за {d}',
+    risk_outages:{one:'отключение',few:'отключения',many:'отключений',other:'отключения'},
+    risk_caption:'Всего без сети по часам суток', risk_max:'До {v}', risk_missing:'Нет почасовых данных.',
+    risk_local:'Местное время станции', risk_window:'Интервал',
     risk_peaks:['Пик ночью','Пик утром','Пик днём','Пик вечером'], risk_minutes:'мин',
     limits:'Инвертор {f}% · Рекомендация {p}%', required:'Нужно {h} ч · {v} кВт·ч', critical:'При нагрузке {kw} кВт без солнца',
     bought:'Из сети {v} кВт·ч', zone_goal:'Цель зоны {p}%', produced:'Выработано ≈{v} кВт·ч', hours_unit:'ч', tab_history:'История', tab_settings:'Настройки',
@@ -177,9 +179,11 @@ const PANEL_I18N = {
     energy_today:'Energy today', chart_more:'Detailed chart →', energy_hours:'Solar over completed hours · {n} h', energy_actual:'Actual', energy_expected:'Forecast', energy_live:'Solar now',
     flow_title:'Solar allocation', flow_today:'Remaining plan hours today', flow_next:'Next 24 hours',
     flow_home:'Home', flow_battery:'Battery', flow_lost:'Surplus', quantiles:'Solar forecast',
-    risk_title:'Higher-risk outage hours', risk_none:'No higher-risk hours in this period.',
-    risk_stats:'Based on {d} days of history · station time', risk_count:'Outages in this period · {n}',
-    risk_average:'Average duration · {v}', risk_total:'≈ {v} offline in total', risk_window:'Time range',
+    risk_title:'When the grid was down longest', risk_none:'No higher-risk hours in this period.',
+    risk_stats:'Over {d} · {n} · {v} on average', risk_total:'≈ {v} offline over {d}',
+    risk_outages:{one:'outage',other:'outages'},
+    risk_caption:'Total time offline by hour', risk_max:'Up to {v}', risk_missing:'Hourly data unavailable.',
+    risk_local:'Station local time', risk_window:'Time range',
     risk_peaks:['Night peak','Morning peak','Afternoon peak','Evening peak'], risk_minutes:'min',
     limits:'Inverter {f}% · Suggested {p}%', required:'Required {h} h · {v} kWh', critical:'At {kw} kW without solar',
     bought:'Grid purchase {v} kWh', zone_goal:'Zone target {p}%', produced:'Generated ≈{v} kWh', hours_unit:'h', tab_history:'History', tab_settings:'Settings',
@@ -669,51 +673,68 @@ function renderRisk(risk, reason) {
   if (el.hidden) { delete el.dataset.start; return; }
   const windows = PanelState.riskPeriods(risk);
   const list = document.getElementById('risk-windows');
-  const dial = document.getElementById('risk-hours');
-  const center = document.getElementById('risk-peak');
+  const bars = document.getElementById('risk-hours');
+  const summary = document.getElementById('risk-peak');
+  const minutes = PanelState.hourlyOutageMinutes(risk);
+  const max = Math.max(0,...minutes);
   const note = document.getElementById('risk-reason');
   note.textContent = reason || '';
   note.hidden = !reason;
-  document.getElementById('risk-count').textContent = t('risk_count',{n:displayNumber(risk.outages_count)});
   const mean = Number.isFinite(risk.mean_duration_hours) ? Math.round(60*risk.mean_duration_hours) : null;
-  document.getElementById('risk-average').textContent = t('risk_average',{v:riskDuration(mean)});
-  document.getElementById('risk-detail').textContent = t('risk_stats',{d:displayNumber(risk.days_observed)})
-    + (windows.length ? '' : ' · '+t('risk_none'));
-  el.querySelector('.risk-body').hidden = !windows.length;
-  if (!windows.length) { delete el.dataset.start; return; }
-
+  const days = Number.isFinite(risk.days_observed) ? risk.days_observed.toLocaleString(locale(),{
+    style:'unit',unit:'day',unitDisplay:'long',maximumFractionDigits:1
+  }) : '—';
+  const count = risk.outages_count;
+  const outages = t('risk_outages')[new Intl.PluralRules(locale()).select(count)];
+  document.getElementById('risk-detail').textContent = t('risk_stats',{
+    d:days,n:displayNumber(count)+' '+outages,v:riskDuration(mean).replaceAll(' ',' ')
+  });
+  list.hidden = !windows.length;
+  el.querySelector('.risk-body').hidden = !max;
+  document.getElementById('risk-max').textContent = t('risk_max',{v:riskDuration(max)});
   const pad = h=>String(h).padStart(2,'0');
   const range = (a,b)=>pad(a)+':00–'+pad(b)+':00';
   const label = hours=>range(hours[0],hours.at(-1)+1);
-  const point = (h,r)=>[120+r*Math.sin(h*Math.PI/12),120-r*Math.cos(h*Math.PI/12)];
+  const total = value=>t('risk_total',{v:riskDuration(value),d:days});
+  bars.innerHTML = minutes.map((value,h)=>{
+    const i = windows.findIndex(w=>w.hours.includes(h));
+    const text = esc(range(h,h+1)+' · '+total(value)+' · '+t('risk_local'));
+    return '<i role="img" aria-label="'+text+'" title="'+text+'" '+(i<0?'':'data-window="'+i+'" ')+
+      'class="'+(value?'':'empty')+'" style="height:'+(max ? value/max*100 : 0)+'%"></i>';
+  }).join('');
+  if (!windows.length) {
+    delete el.dataset.start;
+    list.replaceChildren();
+    summary.textContent = t(minutes.length ? 'risk_none' : 'risk_missing');
+    return;
+  }
   const icons = [
     'M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z M17 3v6 M14 6h6',
     'M2 18h20 M5 21h14 M6 15a6 6 0 0 1 12 0 M12 2v4 M3.5 7l2 2 M20.5 7l-2 2 M1 14h2 M21 14h2',
     'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5',
     'M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z'
   ];
-  dial.innerHTML = Array.from({length:24},(_,h)=>{
-    const i = windows.findIndex(w=>w.hours.includes(h));
-    const [x,y] = point(h,109);
-    return '<path '+(i<0?'':'data-window="'+i+'" ')+'d="M'+point(h+.065,87)+' A87 87 0 0 1 '+point(h+.935,87)+'"/>'+
-      (h%3===0 ? '<text x="'+x+'" y="'+y+'">'+pad(h)+'</text>' : '');
-  }).join('');
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.window : null;
   list.innerHTML = windows.map(({hours,peak,minutes},i)=>{
     const path = icons[Math.floor((peak ?? hours[0])/6)];
-    return '<button type="button" data-window="'+i+'" aria-controls="risk-peak">'+
-      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg><span>'+label(hours)+
-      (minutes==null ? '' : '<small>'+esc(t('risk_total',{v:riskDuration(minutes)}))+'</small>')+
-      '</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>';
+    const text = esc(label(hours)+(minutes==null ? '' : ' · '+total(minutes))+' · '+t('risk_local'));
+    return '<button type="button" data-window="'+i+'" aria-controls="risk-hours risk-peak" title="'+text+'" aria-label="'+text+'">'+
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg>'+label(hours)+'</button>';
   }).join('');
   function select(i) {
     const {hours,peak} = windows[i];
-    dial.querySelectorAll('[data-window]').forEach(arc=>arc.classList.toggle('selected',+arc.dataset.window===i));
+    [...bars.children].forEach((bar,h)=>{
+      bar.classList.toggle('selected',hours.includes(h));
+      bar.classList.toggle('peak',h===peak);
+    });
     [...list.children].forEach((button,index)=>button.setAttribute('aria-pressed',String(index===i)));
-    center.innerHTML = '<span class="muted">'+(peak==null ? t('risk_window') : t('risk_peaks')[Math.floor(peak/6)])+
-      '</span><strong>'+(peak==null ? label(hours) : range(peak,peak+1))+'</strong>';
+    const showPeak = max && peak!=null;
+    const name = showPeak ? t('risk_peaks')[Math.floor(peak/6)] : t('risk_window');
+    const value = showPeak ? range(peak,peak+1) : label(hours);
+    const detail = showPeak ? total(minutes[peak]) : t(minutes.length ? 'risk_none' : 'risk_missing');
+    summary.innerHTML = '<span>'+name+' · <strong>'+value+'</strong></span><span>'+detail+'</span>';
   }
-  list.onclick = dial.onclick = event=>{
+  list.onclick = bars.onclick = event=>{
     const target = event.target.closest('[data-window]');
     if (!target) return;
     const i = +target.dataset.window;
