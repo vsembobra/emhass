@@ -16,13 +16,13 @@ test('overview and saved line preferences do not request the history tab', async
   const tab = {hidden:true};
   const noop = () => {};
   const page = {
-    document:{getElementById:()=>tab},
+    document:{getElementById:()=>tab}, AbortController, setTimeout:noop, clearTimeout:noop,
     fetch:async url => {
       requests.push(url);
-      const data = {'api/status':{}, 'api/ui_prefs':{hidden:{day:['soc']}}};
+      const data = {'api/status':{running:false}, 'api/ui_prefs':{hidden:{day:['soc']}}};
       return {ok:true, json:async () => data[url] || null};
     },
-    LANG:'en', langRead:()=>null, chartDay:0, dayRequest:0, lastReport:null,
+    LANG:'en', langRead:()=>null, chartDay:0, dayRequest:0, lastReport:null, panelOnline:true,
     renderDayCharts:noop, renderOverview:noop, renderStatus:noop, renderTilt:noop,
     renderPvSources:noop, renderJournal:noop, lastDayData:null, panelLoaded:false,
   };
@@ -71,4 +71,110 @@ test('maintenance actions wait for completion and restore the button on a failed
     assert.equal(button.disabled,false);
     assert.equal(refreshes,1);
   }
+});
+
+function overview() {
+  const timers = new Map(), events = {}, calls = [];
+  const noop = () => {};
+  const listen = (name, fn) => { events[name] = fn; };
+  const page = {
+    document:{hidden:false, getElementById:()=>({hidden:true}), addEventListener:listen},
+    window:{addEventListener:listen}, AbortController, console:{error:noop},
+    setTimeout(fn, delay) { const id = {}; timers.set(id, {fn,delay}); return id; },
+    clearTimeout: id => timers.delete(id),
+    fetch:async (url, opts) => {
+      calls.push(url);
+      if (url === 'api/status' && page.statusReply) return page.statusReply(opts);
+      if (url === 'api/latest' && page.latestReply) return page.latestReply(opts);
+      return {ok:true, json:async()=>url==='api/status' ? {running:false} : null};
+    },
+    panelOnline:true, panelLoaded:false, panelAccess:0, panelError:'', lastSetup:{groups:[]}, setupError:false,
+    chartDay:0, dayRequest:0, lastReport:null, lastStatus:{}, lastDayData:null,
+    renderDayCharts:noop, renderOverview:noop, renderStatus:noop, renderTilt:noop,
+    renderPvSources:noop, renderJournal:noop, refreshPower:noop, render:noop,
+  };
+  runInNewContext(section('let HIDDEN =', 'function renderStatus('), page);
+  return {page,calls,events,timers,async fire(ms) {
+    const [id,timer] = [...timers].find(([,t]) => t.delay===ms) || [];
+    assert(timer, 'missing timer '+ms);
+    timers.delete(id);
+    await timer.fn();
+  }};
+}
+
+test('one failed refresh retries quickly, repeated failures keep the snapshot until recovery', async () => {
+  const {page,fire,timers,calls} = overview();
+  await page.load();
+  const good = page.lastStatus;
+  page.statusReply = async () => { throw new Error('network'); };
+  await page.load();
+  assert.equal(page.panelOnline,true);
+  await fire(2000);
+  assert.equal(page.panelOnline,false);
+  assert.equal(page.lastStatus,good);
+  page.statusReply = null;
+  await fire(5000);
+  assert.equal(page.panelOnline,true);
+  assert.notEqual(page.lastStatus,good);
+  assert.equal(timers.size,1);
+  assert.equal(calls.filter(url=>url==='api/status').length,4);
+});
+
+test('a late failure cannot invalidate a newer refresh', async () => {
+  const {page,timers} = overview();
+  let reject;
+  page.statusReply = () => new Promise((_,fail)=>{reject=fail;});
+  const old = page.load();
+  page.statusReply = null;
+  await page.load();
+  reject(new Error('old request failed'));
+  await old;
+  assert.equal(page.panelOnline,true);
+  assert.equal(timers.size,1);
+});
+
+test('timeout aborts a stalled request and a successful retry clears the failure', async () => {
+  const {page,fire} = overview();
+  page.statusReply = ({signal}) => new Promise((_,reject) =>
+    signal.addEventListener('abort',()=>reject(new Error('timeout'))));
+  const pending = page.load();
+  await fire(15000);
+  await pending;
+  page.statusReply = null;
+  await fire(2000);
+  assert.equal(page.panelOnline,true);
+  assert.equal(page.lastStatus.running,false);
+});
+
+test('access errors and upstream errors preserve the report, only a real empty station clears it', async () => {
+  const {page} = overview();
+  const saved = page.lastReport = {issue_utc:'yesterday'};
+  for (const status of [401,403,502]) {
+    page.latestReply = async()=>({ok:false,status,json:async()=>({error:'denied'})});
+    await page.load();
+    assert.equal(page.lastReport,saved);
+    assert.equal(page.panelAccess,status===502 ? 0 : status);
+  }
+  page.latestReply = async()=>({ok:false,status:404,json:async()=>({error:'no reports yet'})});
+  await page.load();
+  assert.equal(page.lastReport,null);
+  assert.equal(page.panelOnline,true);
+  assert.equal(page.panelAccess,0);
+});
+
+test('resume and network recovery immediately reload the panel without background polling', async () => {
+  const {page,events,timers,calls} = overview();
+  runInNewContext(section('function watchPanel()', 'initEntityPicker();\n\n// Extra unit')+'watchPanel();',page);
+  await page.load();
+  page.document.hidden = true;
+  await events.visibilitychange();
+  await events.online();
+  assert.equal(timers.size,0);
+  page.document.hidden = false;
+  await events.visibilitychange();
+  await events.online();
+  await events.pageshow({persisted:false});
+  await events.pageshow({persisted:true});
+  assert.equal(calls.filter(url=>url==='api/status').length,4);
+  assert.equal(timers.size,1);
 });

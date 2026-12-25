@@ -60,7 +60,10 @@ const PANEL_I18N = {
     application_error:'Есть неподтверждённые изменения', application_pending:'Ожидается расчёт в режиме управления',
     application_unknown:'Подтверждение применения недоступно', application_shadow:'План только для ознакомления',
     plan_stale:'План устарел — требуется пересчёт. Показан последний доступный снимок.',
-    connection_lost:'Нет связи с аддоном. Показаны последние полученные данные.',
+    connection_lost:'Не удалось обновить данные. Восстанавливаем связь с аддоном…',
+    connection_login:'Home Assistant запросил повторный вход. Откройте аддон заново через Home Assistant.',
+    connection_denied:'Home Assistant отклонил доступ к аддону. Проверьте права пользователя.',
+    retry_connection:'Повторить сейчас',
     panel_error:'Страница не смогла показать данные ({v}). Обновите страницу без кэша; если не помогло — перезапустите аддон и пришлите этот текст.',
     reserve_shortfall:'Резерв не помещается в батарею: не хватает {v} кВт·ч.',
     floor_relaxed:'Расчёт не смог обеспечить требуемый резерв. Проверьте подробности плана.',
@@ -191,7 +194,10 @@ const PANEL_I18N = {
     application_error:'Some changes are unconfirmed', application_pending:'Waiting for a calculation in control mode',
     application_unknown:'Application confirmation unavailable', application_shadow:'Advisory plan only',
     plan_stale:'Plan is overdue for recalculation. Showing the last available snapshot.',
-    connection_lost:'Cannot reach the add-on. Showing the last received data.',
+    connection_lost:'Could not refresh data. Reconnecting to the add-on…',
+    connection_login:'Home Assistant requires a new session. Reopen the add-on from Home Assistant.',
+    connection_denied:'Home Assistant denied access to the add-on. Check user permissions.',
+    retry_connection:'Retry now',
     panel_error:'The page could not show the data ({v}). Reload it without the cache; if that does not help, restart the add-on and send this text.',
     reserve_shortfall:'Reserve exceeds battery capacity by {v} kWh.',
     floor_relaxed:'The calculation could not provide the required reserve. Check Plan details.',
@@ -267,7 +273,7 @@ const PANEL_I18N = {
     group_plan:'Plan and inverter writes', group_learning:'Learning and accuracy', group_other:'Other',
   }
 };
-let panelLoaded = false;
+let panelLoaded = false, panelAccess = 0;
 let lastReport = null, lastStatus = {}, lastToday = null, panelOnline = true, panelError = '';
 // Last resort when even the overview cannot be drawn.
 function showPanelError() {
@@ -322,7 +328,10 @@ function renderOverview() {
   const alerts = [];
   for (const id of PanelState.journalSummary(lastStatus.write_journal || []).conflicts)
     alerts.push(t('conflict',{id}));
-  if (!panelOnline) alerts.push(t('connection_lost'));
+  const connection = document.getElementById('connection-notice');
+  connection.hidden = panelOnline;
+  if (!panelOnline) connection.querySelector('span').textContent = t(
+    panelAccess === 401 ? 'connection_login' : panelAccess === 403 ? 'connection_denied' : 'connection_lost');
   if (panelError) alerts.push(t('panel_error',{v:panelError}));
   if (setupError) alerts.push(t('settings_load_error'));
   if (grid === 'off') alerts.push(t('outage_alert'));
@@ -1502,8 +1511,6 @@ async function saveSettings() {
   }
 }
 function initPanelNavigation() {
-  document.addEventListener('visibilitychange', refreshPower);
-  window.addEventListener('online', refreshPower);
   const layers = document.getElementById('toggle-layers');
   layers.addEventListener('click',()=>{
     layers.setAttribute('aria-expanded',String(layers.getAttribute('aria-expanded') !== 'true'));

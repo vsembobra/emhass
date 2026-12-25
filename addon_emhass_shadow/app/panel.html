@@ -1051,6 +1051,10 @@
   <button role="tab" id="tab-settings" aria-controls="view-settings" aria-selected="false" tabindex="-1" onclick="selectTab('settings')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h10m4 0h4M3 12h3m4 0h11M3 18h11m4 0h3M17 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M10 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg><span data-i18n="tab_settings"></span></button>
 </nav>
 <div id="health" class="health" aria-live="polite"></div>
+<div id="connection-notice" class="notice error" role="status" hidden>
+  <span></span>
+  <button type="button" class="secondary" onclick="load()" data-i18n="retry_connection"></button>
+</div>
 <div id="alerts" aria-live="polite"></div>
 <main>
 <section id="view-now" role="tabpanel" aria-labelledby="tab-now">
@@ -2073,26 +2077,71 @@ function drawHistory() {
 const pct = v => Math.round(v * 100) + "%";
 const pp = v => (v > 0 ? "+" + v : v) + t("pp");
 
+let panelTimer, panelRequest, panelFailures = 0;
+function cancelPanelRefresh() {
+  clearTimeout(panelTimer);
+  panelRequest?.abort();
+  panelRequest = null;
+}
+
+async function panelRead(url, signal) {
+  const response = await fetch(url, {signal, cache:"no-store"});
+  if (response.status === 404 && url === "api/latest") {
+    const body = await response.json();
+    if (body?.error === "no reports yet") return null;
+  }
+  if (!response.ok) throw Object.assign(new Error("Panel HTTP " + response.status), {status:response.status});
+  return response.json();
+}
+
 // The minute refresh reads only the add-on's own files. Entity checks and the
 // options ask Home Assistant / the Supervisor, so they load once (loadSetup)
 // and after a save. The sensor picker loads the entity list on first focus.
 async function load() {
+  cancelPanelRefresh();
+  if (document.hidden) return;
+  const request = panelRequest = new AbortController();
+  const timeout = setTimeout(() => request.abort(), 15000);
   let data;
   try {
     data = await Promise.all([
-      fetch("api/latest").then(r => r.ok ? r.json() : null),
-      fetch("api/status").then(r => r.json()),
+      panelRead("api/latest", request.signal),
+      panelRead("api/status", request.signal),
       // Today for the sun tile; a failure only takes the tile back to 24 hours.
-      fetch("api/day_charts?day=0").then(r => r.ok ? r.json() : null).catch(() => null),
+      panelRead("api/day_charts?day=0", request.signal).catch(() => null),
     ]);
-  } catch (e) { console.error(e); panelOnline = false; panelLoaded = true; renderOverview(); return; }
+    if (panelRequest !== request) return;
+    if (typeof data[1]?.running !== "boolean") throw new Error("Invalid panel status");
+    panelFailures = 0;
+    panelAccess = 0;
+  } catch (e) {
+    if (panelRequest !== request) return;
+    request.abort();
+    panelFailures++;
+    panelAccess = [401,403].includes(e.status) ? e.status : 0;
+    if (panelFailures >= 2 || panelAccess) {
+      panelOnline = false;
+      panelLoaded = true;
+      renderOverview();
+    }
+    return;
+  } finally {
+    clearTimeout(timeout);
+    if (panelRequest === request) {
+      panelRequest = null;
+      // Keep one timer. A normal refresh falls just after the UTC minute.
+      const delay = panelFailures ? [2000,5000,10000,20000][panelFailures-1] ?? 30000
+        : 61000 - Date.now() % 60000;
+      panelTimer = setTimeout(load, delay);
+    }
+  }
   // The add-on answered. A failure below is the page's own (an old script in
   // the browser cache, data it did not expect): say that, not "no connection".
   const [latest, status, todayData] = data;
   panelLoaded = true;
-  const hadReport = !!lastReport;
+  const restartPower = !panelOnline || !!lastReport !== !!latest;
   lastReport = latest; lastStatus = status; panelOnline = true; panelError = "";
-  if (hadReport !== !!latest) refreshPower();
+  if (restartPower) refreshPower();
   lastToday = todayData && todayData.day === 0 && Array.isArray(todayData.days) ? todayOf(todayData) : null;
   try {
     if (chartDay === 0) renderDayCharts(todayData, ++dayRequest, false);
@@ -4093,6 +4142,18 @@ async function loadSetup() {
   } catch (e) { console.error(e); setupError = true; renderOverview(); }
 }
 
+function watchPanel() {
+  function resume() {
+    refreshPower();
+    return load();
+  }
+  document.addEventListener("visibilitychange", resume);
+  window.addEventListener("online", resume);
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) return resume();
+  });
+}
+
 initEntityPicker();
 
 // Extra unit keys used in dynamic strings.
@@ -4102,15 +4163,11 @@ I18N.en.unit_kwh = "kWh"; I18N.en.unit_kw = "kW";
 applyStatic();
 applyHints();
 initPanelNavigation();
+watchPanel();
 load();
 loadSetup();
 loadAddonInfo();
 loadPrefs();
-// Refresh just after each UTC minute, including the first minute of a new hour.
-setTimeout(function refreshPanel() {
-  load();
-  setTimeout(refreshPanel, 61000 - Date.now() % 60000);
-}, 61000 - Date.now() % 60000);
 </script>
 </body>
 </html>
