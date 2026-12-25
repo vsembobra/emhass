@@ -18,7 +18,12 @@ def test_solar_reserve_keeps_the_installation_identity():
     assert config["panel_title"] == "Solar Reserve"
     assert config["slug"] == "emhass_shadow"
     assert config["ingress_port"] == 8099
-    assert len(config["schema"]) == 73
+    assert len(config["schema"]) == 75
+    assert config["schema"]["backup_layout"] == "list(auto|whole|partial|flexible)?"
+    assert config["schema"]["ct_power_pairs"] == "str?"
+    load = config["schema"]["deferrable_loads"][0]
+    assert load["mode"] == "list(recommend|observe|surplus|schedule)?"
+    assert all(load[key].endswith("?") for key in ("entity", "min_soc", "battery_kwh", "delay_s", "cooldown_s"))
     assert config["schema"]["panel_tilt_schedule"] == "str?"
     for key in ("extra_pv_arrays", "pv_history"):
         assert config["schema"][key][0]["tilt_schedule"] == "str?"

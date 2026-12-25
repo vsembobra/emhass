@@ -140,7 +140,7 @@ def predict(root, key, planes, weather, starts):
             return None
         total = np.zeros(len(starts))
         for i, plane in enumerate(planes):
-            model = PvQuantileBundle.load(root / ("mppt_" + key) / str(i))
+            model = data_store.load_model(PvQuantileBundle.load, root / ("mppt_" + key) / str(i))
             if plane.tilt_changes is not None:
                 model.geometry = plane
             frame = pipeline.pv_weather_frame(model.geometry, weather, starts)

@@ -10,6 +10,7 @@ is negative while charging, grid power is positive while importing.
 
 import bisect
 import os
+import threading
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -29,6 +30,10 @@ DATA = Path(os.environ.get("EMHASS_SHADOW_DATA", "/data"))
 WEATHER_HIST = DATA / "weather_previous_day1.jsonl"
 MODELS = DATA / "models"
 
+
+_PREDICT_LOCK = threading.Lock()
+
+
 def _potential_pv(bundle, hours: pd.DatetimeIndex) -> pd.Series:
     """Model P50 for the given hours; NaN where as-of weather is missing."""
     history_path = weather_models.scoped(WEATHER_HIST, weather_models.from_data(DATA))
@@ -42,7 +47,8 @@ def _potential_pv(bundle, hours: pd.DatetimeIndex) -> pd.Series:
     frame = frame.dropna(subset=["poa_forecast_kw"])
     if frame.empty:
         return pd.Series(np.nan, index=hours)
-    prediction = bundle.predict(frame)["pv_p50_kw"]
+    with _PREDICT_LOCK:
+        prediction = bundle.predict(frame)["pv_p50_kw"]
     prediction.index = prediction.index - pipeline.HALF_HOUR  # back to hour starts
     return prediction.reindex(hours)
 
@@ -60,25 +66,13 @@ def _early_solcast_kwh(
     return round(sum(p50.values()), 2) if p50 and all(h in p50 for h in daylight) else None
 
 
-def _day_score(actual: pd.Series, found: dict) -> dict | None:
-    """How far a day's forecast (P10/P50/P90 by hour start) missed it."""
-    if None in found.values():
-        return None
-    return pipeline._score(
-        actual.reindex(list(found)), *([f[q] for f in found.values()] for q in ("p10", "p50", "p90"))
-    )
-
-
 def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[dict]:
     audit_path = DATA / "hourly_audit.jsonl"
     if not data_store.exists(audit_path):
         return []
     opts = discovery.load_options(DATA)
     tz = ZoneInfo(opts.get("time_zone", "UTC"))
-    audit = data_store.read_frame(audit_path)
-    # Writers disagree on spelling ("…Z" vs "+00:00"); mixed parses both.
-    audit["start_utc"] = pd.to_datetime(audit["start_utc"], utc=True, format="mixed")
-    audit = pipeline.clear_false_curtailment(audit.set_index("start_utc").sort_index())
+    audit = pipeline.read_audit(DATA)
 
     today = (pd.Timestamp.now(tz) if now is None else now.tz_convert(tz)).normalize()
     # Calendar days, not 24 h steps: across a clock change a Timedelta lands
@@ -92,40 +86,45 @@ def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[
         return []
 
     folder = weather_models.scoped(MODELS, weather_models.selected(opts)) / pipeline.PV_MODEL
-    bundle = try_load(folder) if pv_periods.compatible(folder, opts) else None
     boundaries = pv_periods.boundaries(opts)
     limited = charts.throttled_hours(audit)
     curtailed = audit[limited]
     if boundaries:
         curtailed = curtailed.loc[pv_periods.local_dates(curtailed.index + pd.Timedelta(minutes=30), opts) > boundaries[-1]]
     potential = None
-    if bundle is not None and not curtailed.empty:
-        potential = _potential_pv(bundle, curtailed.index)
+    if not curtailed.empty and pv_periods.compatible(folder, opts):
+        bundle = data_store.load_model(try_load, folder)
+        if bundle is not None:
+            potential = _potential_pv(bundle, curtailed.index)
 
     try:
         history = learning.ForecastHistory(DATA)
     except OSError:
         history = None
 
-    actual = {target: learning.actual_series(audit, target) for target in ("pv", "load")}
-    actual["pv"] = actual["pv"].mask(limited)
+    # Validate each hourly series once. Keep the sums per local day so
+    # missing measurements and partial days retain their original semantics.
+    load = pd.to_numeric(audit["load_kw"], errors="coerce")
+    pv = pd.to_numeric(audit["pv_measured_kw"], errors="coerce")
+    grid = pd.to_numeric(audit["grid_power_kw_raw_sign"], errors="coerce")
+    coverage = audit.get("flow_grid_s", pd.Series(np.nan, index=audit.index))
+    # Legacy rows carry only a signed mean, never a measured export.
+    imported = grid.clip(lower=0).where(coverage.isna(), audit.get("flow_import", np.nan))
+    valid_load = np.isfinite(load) & (load >= 0)
+    prepared = audit.assign(
+        load_kw=load, pv_measured_kw=pv, flow_grid_s=coverage, imported=imported,
+        battery_kw=pd.to_numeric(audit["battery_power_kw_raw_sign"], errors="coerce"),
+        grid_hours=valid_load & np.isfinite(imported),
+        pv_hours=valid_load & np.isfinite(pv) & (pv >= 0),
+        autonomous=(load - imported).clip(lower=0), limited=limited,
+    )
     rows = []
-    for day, chunk in audit.groupby(audit.index.tz_convert(tz).normalize()):
-        load = pd.to_numeric(chunk["load_kw"], errors="coerce")
-        pv = pd.to_numeric(chunk["pv_measured_kw"], errors="coerce")
-        batt = pd.to_numeric(chunk["battery_power_kw_raw_sign"], errors="coerce")
-        grid = pd.to_numeric(chunk["grid_power_kw_raw_sign"], errors="coerce")
-        # Legacy rows stored only the signed hourly mean. Keep the old lower
-        # bound for that table, explicitly labelled, never as a measured export.
-        coverage = chunk.get("flow_grid_s", pd.Series(np.nan, index=chunk.index))
-        imported = grid.clip(lower=0).where(coverage.isna(), chunk.get("flow_import", np.nan))
-        exported = chunk.get("flow_export")
-        # Estimate direct grid use per hour. Imports above the load (e.g.
-        # charging at night) cannot offset autonomy in a different hour.
-        valid_load = np.isfinite(load) & (load >= 0)
-        grid_hours = valid_load & np.isfinite(imported)
-        pv_hours = valid_load & np.isfinite(pv) & (pv >= 0)
-        autonomous = (load[grid_hours] - imported[grid_hours]).clip(lower=0)
+    for day, chunk in prepared.groupby(prepared.index.tz_convert(tz).normalize()):
+        load, pv, batt = chunk["load_kw"], chunk["pv_measured_kw"], chunk["battery_kw"]
+        imported, exported = chunk["imported"], chunk.get("flow_export")
+        grid_hours, pv_hours = chunk["grid_hours"], chunk["pv_hours"]
+        coverage = chunk["flow_grid_s"]
+        autonomous = chunk["autonomous"][grid_hours]
         partial = len(chunk) != len(charts.day_hours(day)) or not (grid_hours & pv_hours).all()
         partial = partial or bool((coverage < 3600).any())
         try:
@@ -136,18 +135,7 @@ def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[
         cutoff = charts.sun_cutoff(day, opts)
         daylight = charts.daylight_hours(day, opts, chunk)
         plan = charts.day_forecast(entries, day, pv, cutoff)
-        pv_score = load_score = None
-        if day != today:
-            if plan and plan["from"] is None:
-                pv_score = _day_score(actual["pv"], plan["hours"])
-            # Part of the night's consumption is known by sunrise, so the load
-            # is judged by the forecast made by midnight.
-            midnight = charts.day_cutoff(day)
-            load_score = _day_score(
-                actual["load"],
-                {h: charts._forecast(entries, h, "load", midnight) for h in charts.day_hours(day)},
-            )
-        cur_hours = chunk.index[limited.loc[chunk.index]]
+        cur_hours = chunk.index[chunk["limited"]]
         lost = None
         if potential is not None and len(cur_hours):
             # Loss is the part of the potential ABOVE what was actually
@@ -161,7 +149,6 @@ def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[
         rows.append(
             {
                 "date": stamp,
-                "pv_period": max((d for d in boundaries if d <= stamp), default=""),
                 "pv_change": stamp in boundaries,
                 "pv_kwp": pv_periods.capacity(opts, stamp) if boundaries else None,
                 "today": bool(day == today),  # still running: its sums are partial
@@ -179,8 +166,6 @@ def daily_stats(days: int | None = 14, now: pd.Timestamp | None = None) -> list[
                 "pv_plan_kwh": plan["kwh"] if plan else None,
                 "pv_plan_from": plan["from"] if plan else None,
                 "pv_plan_issued": plan["issued"] if plan else None,
-                "pv_score": pv_score,
-                "load_score": load_score,
                 "pv_partial": day < today and charts.pv_incomplete(pv, daylight),
                 "pv_solcast_kwh": _early_solcast_kwh(entries, issues, day, cutoff, daylight),
                 "pv_curtailed_hours": len(cur_hours),

@@ -761,7 +761,19 @@ power, operating hours, time window), the add-on selects the best start
 time: first hours when the plan expects **solar curtailment** (this energy
 is free), then hours with surplus solar. The result appears on the
 dashboard, in the notification, and, with `publish_sensors`, in a sensor.
-Your automation is responsible for switching the load on.
+The default `recommend` mode leaves switching to your automation. In
+`observe`, the dashboard shows what the controller would do. The optional
+`surplus` and `schedule` modes can operate a switch or climate entity even
+when inverter writes are off. Set the actual fixed power, minimum SOC,
+battery energy budget, delay and cooldown before enabling either mode.
+
+For partial backup, provide a dedicated UPS power sensor or set both load
+fields to the whole-house sensor and enter `ct_power_pairs` in watts,
+external first, internal second, one pair per phase separated by commas.
+For example, `sensor.ext1 sensor.int1, sensor.ext2 sensor.int2`.
+The autonomy estimate uses backup power. Choose `backup_layout: flexible`
+only if **all** non-UPS loads can be omitted from the baseline forecast.
+Use `partial` to keep them in the normal forecast. CT pairs are optional.
 
 ---
 
@@ -1004,7 +1016,7 @@ The station model skips change days and needs 24 usable daylight hours
 under the current setup. Until then, the planner uses its physical forecast.
 Older periods can contribute to training when their own panel geometry
 improves forecasts on recent measurements. Historical measurements and
-issued forecasts remain available. Forecast accuracy is grouped by period.
+issued forecasts remain available. History marks the date of each change.
 
 **History → Array yield.** Choose today, yesterday or a date for hourly kWh,
 or compare the last 7 or 30 days (including today) by day. Use kWh/kWp to
@@ -1091,21 +1103,17 @@ Select **Solar Reserve** in the Home Assistant sidebar.
   A dash means missing data, an asterisk marks incomplete coverage and ≈
   marks estimates from old hourly means. Available flows remain visible
   even when the balance cannot be reconciled.
-- **History** also shows daily data for 14 days (with **Forecast before sunrise**,
-  the last run before the hour containing sunrise, next to **Actual**), import savings over
-  24 hours (planned, recomputed with the measured sun and load, and by the
-  meter; only windows with the grid up all the time), the weather source
-  comparison, mean forecast errors by horizon, forecast accuracy, self-learning,
-  recommendation history, and buttons for loading history, retraining, and
-  downloading a diagnostics archive (it holds the site's coordinates; API keys are removed).
-  The accuracy table uses the corrected load forecast. When an older log
-  contains only the corrected median, the table shows its error and a dash
-  for P10–P90 coverage. With no weather data the planner assumes zero solar
-  generation. The accuracy table uses the latest available forecast before
-  sunrise or skips the solar score if none exists. Missing daylight readings
-  hide the full-day difference, while measured hours still count toward accuracy.
-  Solcast totals require a forecast for every daylight hour. Curtailment losses
-  are estimated only when all limited hours can be evaluated.
+- **History** also shows daily data for 14 days, self-learning, import savings
+  and past recommendations. **Forecast before sunrise** shows the last forecast
+  before the hour containing sunrise next to **Actual**. Missing daylight
+  readings hide the full-day difference. Solcast totals require a forecast
+  for every daylight hour. Curtailment losses are estimated only when all
+  limited hours can be evaluated. The savings table compares the plan,
+  a replay with measured solar and load, and meter readings over complete
+  24-hour windows with uninterrupted grid power.
+  At the bottom, **Maintenance and diagnostics** lets you load history,
+  retrain models and download a diagnostics archive. The archive contains
+  the site's coordinates. API keys are removed.
 - **Settings**: all parameters and sensors. Search matches names,
   help text, and parameter keys. Every parameter is visible. Help text
   expands with the **Details** button. Modified fields remain visible when filtering.

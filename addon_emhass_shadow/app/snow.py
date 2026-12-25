@@ -26,8 +26,8 @@ is the forecast without snow: it never fell, or it was thin and went at once.
 
 Measured production overrules the model. A daylight hour after the snowfall
 that produces at least half of the snow-free forecast for it, and at least
-0.3 kW, proves the panels clear at once; an hour that should have given
-0.6 kW or more and gave under a tenth of it proves them still covered, and
+0.3 kW, proves the panels clear at once; two consecutive hours with at least
+0.6 kW expected and under a tenth measured prove them still covered, and
 the forecast stays closed until production returns. The hours counted as
 covered are marked in the audit and never teach the PV model, its calibration
 or the nowcast that a clear sky gives nothing.
@@ -113,10 +113,10 @@ def _unmeasured(audit, after, before) -> bool:
 
 
 def _held(audit, log, after, before) -> bool:
-    """Does the latest judged daylight hour in [after, before) prove a cover?
+    """Do two consecutive eligible daylight hours prove a cover?
 
-    Judged: PV measured and a snow-free forecast of HELD_MIN_KW or more. The
-    hour proves a cover when it produced under HELD_SHARE of that forecast.
+    Judged: PV measured and a snow-free forecast of HELD_MIN_KW or more. Both
+    must produce under HELD_SHARE of that forecast.
     """
     if audit is None or "pv_measured_kw" not in audit or "solar_elevation_deg" not in audit:
         return False
@@ -128,10 +128,15 @@ def _held(audit, log, after, before) -> bool:
         window &= audit.pv_filter.isin(["keep", "grid_quality", FILTER]).to_numpy()
     if "possible_pv_curtailment" in audit:
         window &= ~audit.possible_pv_curtailment.eq(True).fillna(False).to_numpy(dtype=bool)
+    latest = None
     for start in index[window].sort_values()[::-1]:
         expected = learning._forecast_before(log, start, SNOW_FREE_KEYS) or 0.0
         if expected >= HELD_MIN_KW and np.isfinite(pv[start]):
-            return bool(pv[start] < HELD_SHARE * expected)
+            if not 0 <= pv[start] < HELD_SHARE * expected:
+                return False
+            if latest is not None:
+                return latest - start == HOUR
+            latest = start
     return False
 
 

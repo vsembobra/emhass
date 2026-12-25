@@ -249,28 +249,40 @@ def blend_cold(entry, plan, paired, lower, upper, report):
 
 
 def calibrate_upper(log, entry, actual, upper, ceiling):
-    """Check P90 at 4–24 h lead. Validate on the latest three observed days."""
+    return _calibrate_tail(log, entry, actual, upper, ceiling, "p90", 1)
+
+
+def calibrate_lower(log, entry, actual, lower):
+    return _calibrate_tail(log, entry, actual, lower, None, "p10", -1)
+
+
+def _calibrate_tail(log, entry, actual, values, ceiling, key, sign):
+    """Validate outward shifts on held-out days using the corresponding quantile loss."""
     cutoff = pd.Timestamp(entry["issue_utc"]).floor("h")
     since = cutoff - 28 * DAY
     targets = actual.loc[(actual.index >= since) & (actual.index < cutoff)].dropna().to_dict()
     pairs = {}
     for row in sorted(log, key=lambda e: e["issue_utc"]):
-        if not row.get("baseline_kw") or pd.Timestamp(row["issue_utc"]) < since - DAY:
+        if (
+            not row.get("baseline_kw")
+            or row.get("pv_scope") != entry.get("pv_scope")
+            or pd.Timestamp(row["issue_utc"]) < since - DAY
+        ):
             continue
         for group, t, i in _groups(row):
             if group != "ahead" or t not in targets:
                 continue
-            issued = _value(row.get("pv_p90_used"), i)
-            raw = _value(row.get("pv_p90_before_calibration", row.get("pv_p90_used")), i)
+            issued = _value(row.get(f"pv_{key}_used"), i)
+            raw = _value(row.get(f"pv_{key}_before_calibration", row.get(f"pv_{key}_used")), i)
             limit = _value(row.get("pv_ceiling_kw"), i)
             if isfinite(raw) and isfinite(issued):
                 pairs[t] = (
-                    targets[t] - raw,
-                    targets[t] > issued,
-                    max(0, limit - raw) if isfinite(limit) else np.inf,
+                    sign * (targets[t] - raw),
+                    sign * (targets[t] - issued) > 0,
+                    raw if sign < 0 else (max(0, limit - raw) if isfinite(limit) else np.inf),
                 )
     days = sorted({t.date() for t in pairs})
-    result = list(upper)
+    result = list(values)
     info = {
         "hours": len(pairs),
         "days": len(days),
@@ -278,10 +290,11 @@ def calibrate_upper(log, entry, actual, upper, ceiling):
         "exceeded": sum(int(v[1]) for v in pairs.values()),
         "before": sum(int(v[0] > 0) for v in pairs.values()),
     }
-    if len(days) < 10:
+    holdout = 7 if sign < 0 else 3
+    if len(days) < 7 + holdout:
         return result, info
-    train = [v[0] for t, v in pairs.items() if t.date() < days[-3]]
-    check = [v for t, v in pairs.items() if t.date() >= days[-3]]
+    train = [v[0] for t, v in pairs.items() if t.date() < days[-holdout]]
+    check = [v for t, v in pairs.items() if t.date() >= days[-holdout]]
     if len(train) < 30 or len(check) < 10 or np.mean(np.asarray(train) > 0) <= 0.20:
         return result, info
     shift = float(np.quantile(train, 0.9))
@@ -291,11 +304,62 @@ def calibrate_upper(log, entry, actual, upper, ceiling):
         return np.mean(np.maximum(0.9 * delta, -0.1 * delta))
 
     info["validated"] = bool(loss(errors - np.minimum(shift, room)) < loss(errors))
+    if sign < 0 and info["validated"]:
+        # A short spell of low PV must not systematically increase night charging.
+        wins = 0
+        for day in days[-holdout:]:
+            err, _, room = np.asarray([v for t, v in pairs.items() if t.date() == day]).T
+            wins += int(loss(err - np.minimum(shift, room)) < loss(err))
+        recent, _, room = np.asarray([v for t, v in pairs.items() if t.date() >= days[-3]]).T
+        info["validated"] = wins > holdout // 2 and bool(
+            loss(recent - np.minimum(shift, room)) < loss(recent)
+        )
     if not info["validated"]:
         return result, info
     for group, _, i in _groups(entry):
-        if group == "ahead" and ceiling[i] > upper[i]:
-            result[i] = float(min(ceiling[i], upper[i] + shift))
+        room = values[i] if sign < 0 else ceiling[i] - values[i]
+        if group == "ahead" and room > 0:
+            result[i] = float(values[i] + sign * min(room, shift))
             info["active"] += 1
     info["shift_kw"] = round(shift, 3)
+    return result, info
+
+
+def retain_fresh(log, entry, plan, lower, upper):
+    """Reuse the fresh ensemble for the same cached weather vintage, at matching instants."""
+    trace = entry.get("pv_trace") or {}
+    result, info = list(plan), {"hours": 0}
+    if (
+        not trace.get("stale")
+        or not trace.get("weather_name")
+        or not entry.get("pv_scope")
+        or trace.get("snow_confirmed")
+        or trace.get("method") == "fallback"
+    ):
+        return result, info
+    issue = pd.Timestamp(entry["issue_utc"])
+    for row in reversed(log):
+        source = row.get("pv_trace") or {}
+        age = issue - pd.Timestamp(row["issue_utc"])
+        if (
+            not pd.Timedelta(0) < age <= pd.Timedelta(hours=6)
+            or row.get("pv_scope") != entry["pv_scope"]
+            or source.get("stale") is not False
+            or source.get("weather_name") != trace["weather_name"]
+            or source.get("provider") != trace.get("provider")
+            or source.get("version") != trace.get("version")
+            or row.get("pv_available") is False
+            or not row.get("baseline_kw")
+        ):
+            continue
+        past = {t: _value(row.get("pv_p50_used"), i) for g, t, i in _groups(row) if g == "ahead"}
+        for i, stamp in enumerate(entry["starts_utc"]):
+            value = past.get(pd.Timestamp(stamp), np.nan)
+            if trace.get("nowcast") and pd.Timestamp(stamp) <= issue + NEAR:
+                continue
+            if isfinite(value) and upper[i] > 0:
+                result[i] = float(np.clip(value, lower[i], upper[i]))
+                info["hours"] += 1
+        info["issue_utc"] = row["issue_utc"]
+        break
     return result, info

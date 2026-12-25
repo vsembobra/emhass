@@ -19,6 +19,7 @@ import data_store
 import diagnostics
 import discovery
 import energy_history
+import load_control
 import options_meta
 import pipeline
 import power_flow
@@ -267,6 +268,20 @@ def reports() -> list[Path]:
     if not directory.exists():
         return []
     return list(reversed(data_store.json_paths(directory)))
+
+
+@data_store.cached_file(limit=30)
+def _report_summary(file):
+    report = data_store.read_json(file)
+    advisory = report["advisory"]
+    return {
+        "date": file.stem,
+        "recommended_floor_soc": advisory["recommended_floor_soc"],
+        "current_floor_soc": advisory["current_floor_soc"],
+        "delta_pp": advisory["delta_pp"],
+        "reserve_kwh": report["reserve"]["reserve_kwh"],
+        "hold_until_local": report["reserve"]["hold_until_local"],
+    }
 
 
 def latest_report() -> dict | None:
@@ -590,17 +605,7 @@ class Handler(BaseHTTPRequestHandler):
             items = []
             for file in reports()[:30]:
                 try:
-                    report = data_store.read_json(file)
-                    items.append(
-                        {
-                            "date": file.stem,
-                            "recommended_floor_soc": report["advisory"]["recommended_floor_soc"],
-                            "current_floor_soc": report["advisory"]["current_floor_soc"],
-                            "delta_pp": report["advisory"]["delta_pp"],
-                            "reserve_kwh": report["reserve"]["reserve_kwh"],
-                            "hold_until_local": report["reserve"]["hold_until_local"],
-                        }
-                    )
+                    items.append(_report_summary(file))
                 except (OSError, ValueError, KeyError):
                     continue
             self._json(200, items)
@@ -684,27 +689,7 @@ class Handler(BaseHTTPRequestHandler):
                     for line in data_store.read_text(metrics_path).splitlines()
                     if line.strip()
                 ]
-            recent = [d for d in days[-7:] if d.get("load") or d.get("pv")]
-
-            def avg(key, field):
-                values = [d[key][field] for d in recent if d.get(key) and d[key].get(field) is not None]
-                return round(sum(values) / len(values), 2) if values else None
-
-            self._json(
-                200,
-                {
-                    "days": days[-14:],
-                    "avg7": {
-                        "load_total_error_kwh": avg("load", "total_error_kwh"),
-                        "pv_total_error_kwh": avg("pv", "total_error_kwh"),
-                        "load_mae_kwh": avg("load", "mae_kwh"),
-                        "load_coverage_pct": avg("load", "coverage_pct"),
-                        "pv_mae_kwh": avg("pv", "mae_kwh"),
-                        "pv_coverage_pct": avg("pv", "coverage_pct"),
-                        "days": len(recent),
-                    },
-                },
-            )
+            self._json(200, {"days": days[-14:]})
         elif path.endswith("/api/entities") or path == "/api/entities":
             try:
                 pipeline.sync_options()
@@ -764,7 +749,7 @@ class Handler(BaseHTTPRequestHandler):
             audit_rows = None
             audit_path = DATA / "hourly_audit.jsonl"
             if data_store.exists(audit_path):
-                audit_rows = len(data_store.read_text(audit_path).splitlines())
+                audit_rows = data_store.line_count(audit_path)
             self._json(
                 200,
                 {
@@ -779,6 +764,7 @@ class Handler(BaseHTTPRequestHandler):
                     "last_backfill": STATE.get("last_backfill"),
                     "last_trigger": STATE.get("last_trigger"),
                     "grid_state": STATE.get("grid_state"),
+                    "flexible": STATE.get("flexible", []),
                     "grid_observed_utc": STATE.get("grid_observed_utc"),
                     "apply_mode": bool(current_options.get("apply_mode", False)),
                     "write_journal": pipeline._write_state().get("journal", []),
@@ -1035,6 +1021,7 @@ def main() -> None:
     threading.Thread(target=scheduler, daemon=True).start()
     threading.Thread(target=archive_array_energy, daemon=True).start()
     threading.Thread(target=grid_watcher, daemon=True).start()
+    threading.Thread(target=load_control.watch, args=(DATA, latest_report, STATE), daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"panel listening on :{PORT}", flush=True)
     server.serve_forever()

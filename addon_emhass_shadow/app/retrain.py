@@ -136,10 +136,7 @@ def _drift_detected() -> bool:
 
 
 def _audit_frame() -> pd.DataFrame:
-    audit = data_store.read_frame(DATA / "hourly_audit.jsonl")
-    # Writers disagree on spelling ("…Z" vs "+00:00"); mixed parses both.
-    audit["start_utc"] = pd.to_datetime(audit["start_utc"], utc=True, format="mixed")
-    audit = pipeline.clear_false_curtailment(audit.set_index("start_utc").sort_index())
+    audit = pipeline.read_audit(DATA)
     audit = audit[~audit.index.duplicated(keep="last")]
     full = pd.date_range(audit.index[0], audit.index[-1], freq="h", tz=UTC)
     return audit.reindex(full)
@@ -148,12 +145,16 @@ def _audit_frame() -> pd.DataFrame:
 def _write_inverter_set(directory: Path, site: dict | None) -> None:
     """Record the inverter set a promoted bundle learned (see pipeline.bundle_inverter_set)."""
     payload = {"inverter_set": (site or {}).get("inverter_set")}
+    if pipeline.load_basis(site) != "auto":
+        payload["load_basis"] = pipeline.load_basis(site)
     (directory / pipeline.MODEL_SET_FILE).write_text(json.dumps(payload), encoding="utf-8")
 
 
 def _other_set(final: Path, site: dict | None) -> bool:
     """Whether the live bundle learned another inverter set than the current one."""
-    return pipeline.bundle_inverter_set(final) != (site or {}).get("inverter_set")
+    return pipeline.bundle_inverter_set(final) != (site or {}).get("inverter_set") or (
+        final.name == "load_quantiles_v1" and pipeline.bundle_load_basis(final) != pipeline.load_basis(site or {})
+    )
 
 
 def _set_aside(final: Path, site: dict | None) -> None:
@@ -408,11 +409,11 @@ def _fit_load(
         # Day-ahead forecast as it was issued: the as-of twin of the live
         # forecast the daily plan feeds in.
         grid["temp_forecast_c"] = weather["temperature_2m_previous_day1"].reindex(grid.index)
-    load = pd.to_numeric(audit["load_kw"], errors="coerce")
+    audit.attrs["backup_layout"] = (site or {}).get("backup_layout", "auto")
     # Only clean rows are training targets; outage hours would teach the
     # wrong consumption pattern — unless the whole house is on the backup
     # output, where an outage cuts nothing (learning.load_target_mask).
-    grid["load_kw"] = load.where(learning.load_target_mask(audit))
+    grid["load_kw"] = learning.actual_series(audit, "load")
     weights = recency_weights(grid.index)
     start = _holdout_start(grid.index, champion.trained_until if champion else None)
     # Require a week's worth of consumption before enabling the early
@@ -960,6 +961,7 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
             "max_charge_kw": opts.get("max_charge_kw"),
             "time_zone": opts.get("time_zone"),
             "load_holidays": opts.get("load_holidays", ""),
+            "backup_layout": opts.get("backup_layout", "auto"),
             "open_meteo_model": model,
             "inverter_set": _inverter_set(opts),
         }
@@ -981,7 +983,8 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     # the new configuration. Retry a failed rebuild daily, never every hour.
     incompatible = foreign or wrong_pv
     pending = state.get("pv_rebuild_pending", False)
-    changed_set = foreign and state.get("set_tried", "") != target
+    changed_basis = state.get("load_basis", "auto") != pipeline.load_basis(site)
+    changed_set = foreign and (state.get("set_tried", "") != target or changed_basis)
     changed_geometry = wrong_pv and state.get("pv_geometry_tried") != panels
     upgrade = upgrade or changed_periods or changed_set or changed_geometry or (incompatible and not pending)
     mppt_key = mppt.scope(site, site.get("inverter_set"))
@@ -1109,6 +1112,7 @@ def retrain_if_due(force: bool = False, site: dict | None = None) -> dict:
     state["pv_geometry_tried"] = _panel_key(site)
     state["pv_periods"] = periods
     state["set_tried"] = target
+    state["load_basis"] = pipeline.load_basis(site)
     if pending or changed_periods or incompatible:
         state["pv_rebuild_pending"] = (
             result["models"]["pv"].get("status") == "failed"

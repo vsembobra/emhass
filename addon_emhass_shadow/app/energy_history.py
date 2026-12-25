@@ -252,7 +252,26 @@ def _read(ports, spans, archive, tz, now, detail=False):
     return rows, failed
 
 
-def _counter_hours(ports, start, stop, now, today_start):
+def backup_split(archive, totals, starts):
+    """Scale a measured whole-hour split to the authoritative household total."""
+    if not starts or totals.get("home") is None or totals["home_s"] < totals["seconds"] - .001:
+        return None
+    load = backup = 0.
+    for start in starts:
+        row = archive.get(start, {})
+        total, ups = row.get("load_kw"), row.get("critical_load_kw")
+        if (total is None or ups is None or not 0 <= ups <= total + .05 or total < 0
+                or row.get("backup_uncertain") or row.get("load_filter") == "inverter_set"):
+            return None
+        load += total
+        backup += min(total, ups)
+    if not load and totals["home"]:
+        return None
+    share = totals["home"] * (backup / load) if load else 0.
+    return {"backup": share, "non_backup": totals["home"] - share, "hours": len(starts)}
+
+
+def _counter_hours(ports, start, stop, now, today_start, split_pairs, split_rows, ct_count):
     """Use HA's reset-aware kWh changes only for their exact UTC intervals."""
     daily, totals = power_flow.counter_sources(ports)
     today = power_flow.counter_states(daily, today_start) if today_start is not None else {}
@@ -260,6 +279,7 @@ def _counter_hours(ports, start, stop, now, today_start):
     if not sources:
         return {}, today
     live = dict(today)
+    powers = {e for pairs in split_pairs.values() for e, _ in pairs if e.startswith("sensor.")}
     if stop == now and (now.minute or now.second or now.microsecond):
         live.update(power_flow.counter_states({k: v for k, v in totals.items() if k not in today}))
     try:
@@ -268,12 +288,12 @@ def _counter_hours(ports, start, stop, now, today_start):
                 pipeline._ws_request(
                     {
                         "type": "recorder/statistics_during_period",
-                        "statistic_ids": sorted(set(totals.values()) | set(sources.values())),
+                        "statistic_ids": sorted(set(totals.values()) | set(sources.values()) | powers),
                         "start_time": (start - HOUR).isoformat(),
                         "end_time": stop.isoformat(),
                         "period": "hour",
-                        "types": ["state", "change"],
-                        "units": {"energy": "kWh"},
+                        "types": ["state", "change", "mean"],
+                        "units": {"energy": "kWh", "power": "W"},
                     },
                     timeout=10,
                 )
@@ -282,6 +302,25 @@ def _counter_hours(ports, start, stop, now, today_start):
         )
     except (aiohttp.ClientError, OSError, RuntimeError, KeyError, ValueError):
         return {}, today
+    # Read the UPS means in the same request as the meters, with no raw
+    # history scan. Missing phases must not turn into a zero or a partial sum.
+    means = {}
+    for sensor in powers:
+        means[sensor] = {}
+        for sample in series.get(sensor, []):
+            try:
+                at = pipeline._stat_hour(sample["start"])
+            except (KeyError, ValueError, TypeError, OverflowError, OSError):
+                continue
+            value = pipeline._finite(sample.get("mean"))
+            if value is not None:
+                means[sensor][at] = value
+    if means:
+        for at in set.intersection(*(set(m) for m in means.values())):
+            values = {field: [means[e][at] * scale for e, scale in pairs]
+                      for field, pairs in split_pairs.items()}
+            if not ct_count or pipeline.valid_ct_parts(values["critical_load_kw"], ct_count):
+                split_rows[at] = {field: sum(parts) for field, parts in values.items()}
     values = {}
     for key, sensor in sources.items():
         for entity in {sensor, totals.get(key)} - {None}:
@@ -431,9 +470,16 @@ def report(opts, period, anchor, end, now=None):
     prior_stop = min(start, prior + (stop - start)) if last == today else start
     spans = list(_intervals(first, last, tz, stop))
     comparison = list(_intervals(previous, first - DAY, tz, prior_stop))
-    ports = power_flow.power_ports(pipeline.resolve_entities(opts))
+    ent = pipeline.resolve_entities(opts)
+    ports = power_flow.power_ports(ent)
+    split_rows = {}
+    pairs = {field: pipeline._role_pairs(ent, field) for field in ("load_kw", "critical_load_kw")}
+    if (pairs["load_kw"] == pairs["critical_load_kw"]
+            or not all(e.startswith("sensor.") for parts in pairs.values() for e, _ in parts)):
+        pairs = {}
     today_start = start if period == "day" and first == today else None
-    counters, live_day = _counter_hours(ports, prior, stop, now, today_start)
+    ct_count = len(ent["ct_pairs"]) if ent.get("ct_backup") else 0
+    counters, live_day = _counter_hours(ports, prior, stop, now, today_start, pairs, split_rows, ct_count)
 
     @cache
     def archive():
@@ -452,6 +498,13 @@ def report(opts, period, anchor, end, now=None):
         for key in ("home", "solar", "import", "export")
     ):
         chart = []
+    completed = [a for a, b in spans if b - a == HOUR]
+    split = None
+    if pairs and completed:
+        if not counters and not split_rows:
+            split_rows = archive()
+        subtotal = totals if len(completed) == len(hours) else _sum(hours[:len(completed)])
+        split = backup_split(split_rows, subtotal, completed)
     peak = None
     days = {}
     for (at, _), row in zip(spans, hours, strict=True):
@@ -472,6 +525,7 @@ def report(opts, period, anchor, end, now=None):
         "comparable": last != today or prior_stop - prior == stop - start,
         "totals": totals,
         "routes": _balance_routes(hours, totals),
+        "backup_split": split,
         "previous": _sum(before),
         "rows": rows,
         "chart_rows": chart,

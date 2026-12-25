@@ -19,13 +19,6 @@ const PANEL_I18N = {
     saved_title:'Экономия на импорте за 24 часа', saved_note:'Оценка в единицах тарифа по сравнению с домом без батареи. Только полные интервалы с сетью. Пересчёт использует измеренные солнце и нагрузку. Остаток включает изменения плана и работу инвертора. Изменение заряда батареи за это время в деньги не переведено.',
     saved_empty:'Пока нет 24 часов с полными замерами и сетью.', saved_plan:'План', saved_actual:'По счётчику',
     saved_impact:'Поправка прогноза', saved_rest:'Остаток', saved_from:'Начало', saved_replay:'Пересчёт', saved_soc:'Заряд батареи, п.п.',
-    weather_title:'Сравнение источников солнца', weather_on:'Смесь улучшила прогноз на проверке на {gain}%.',
-    weather_off:'Смесь пока не улучшила прогноз. Используется Auto.', weather_collecting:'Копим данные за 7 дней и 24 солнечных часа.',
-    weather_unavailable:'Недостаточно свежих данных. Сравнение пропущено.', weather_weight:'Вес', weather_model:'Модель',
-    weather_error:'Средняя ошибка, кВт', weather_samples:'Сравнимых часов {h} за {d} дн.',
-    horizons_title:'Средняя ошибка по часам', horizons_note:'Последние 14 дней · кВт и число измеренных часов',
-    band_next4:'Ближайшие 4 часа', band_today:'До полуночи', band_tomorrow:'Завтра', band_night:'Перед дешёвым тарифом',
-    band_label:'Прогноз', band_pv:'Солнце', band_load:'Дом',
     shadow_plan_title:'Теневой план батареи',
     energy_stats:'Статистика', tab_now:'Обзор', tab_plan:'План', chart_layers:'Слои графика', tab_forecast:'Прогноз', tab_optimization:'Оптимизация',
     battery_at_plan:'При расчёте ≈{v} кВт·ч', power_live:'Онлайн · {v}', power_poll:'Опрос · {v}', battery_snapshot:'Батарея · отчёт',
@@ -157,13 +150,6 @@ const PANEL_I18N = {
     saved_title:'24-hour import savings', saved_note:'Estimated in tariff units against the same home without a battery. Only complete windows with grid power. Replay uses measured solar and demand. The remainder includes replanning and inverter operation. The change in battery charge over the window is not priced.',
     saved_empty:'Waiting for 24 complete hours with grid power.', saved_plan:'Plan', saved_actual:'Metered', saved_impact:'Forecast adjustment',
     saved_rest:'Remainder', saved_from:'Start', saved_replay:'Replay', saved_soc:'Battery charge, pp',
-    weather_title:'Solar weather sources', weather_on:'The blend improved validation error by {gain}%.',
-    weather_off:'No proven gain from blending. Using Auto.', weather_collecting:'Collecting 7 days and 24 daylight hours.',
-    weather_unavailable:'Fresh data unavailable. Comparison skipped.', weather_weight:'Weight', weather_model:'Model',
-    weather_error:'Mean error, kW', weather_samples:'{h} comparable hours over {d} days.',
-    horizons_title:'Mean hourly error', horizons_note:'Last 14 days · kW and measured hours',
-    band_next4:'Next 4 hours', band_today:'Until midnight', band_tomorrow:'Tomorrow', band_night:'Before cheap rate',
-    band_label:'Forecast', band_pv:'Solar', band_load:'Home',
     shadow_plan_title:'Battery shadow plan',
     energy_stats:'Statistics', tab_now:'Overview', tab_plan:'Plan', chart_layers:'Chart layers', tab_forecast:'Forecast', tab_optimization:'Optimization',
     battery_at_plan:'At plan time ≈{v} kWh', power_live:'Live · {v}', power_poll:'Polling · {v}', battery_snapshot:'Battery · report',
@@ -409,10 +395,36 @@ function renderBatteryLevel(s = PanelState.summary(lastReport,lastStatus)) {
   renderBatteryGauge(pct, measured);
 }
 
+function renderLoadControl(rows) {
+  const tr = copyFor;
+  const container = document.getElementById('load-control');
+  container.hidden = !rows.length;
+  if (!rows.length) return;
+  const labels = {
+    grid:tr('Сеть недоступна','Grid unavailable'), plan:tr('Нет актуального плана','No current plan'),
+    missing:tr('Нет свежих показаний','Stale readings'), device:tr('Проверьте прибор и связь с HA','Check device and HA connection'),
+    duration:tr('Суточное время исчерпано','Daily duration reached'), window:tr('Вне окна','Outside window'),
+    cooldown:tr('Пауза после отключения','Cooldown'), reserve:tr('Сохраняем резерв','Protecting reserve'),
+    import:tr('Потребление из сети','Importing power'), limit:tr('Лимит мощности АКБ','Battery power limit'),
+    budget:tr('Лимит энергии АКБ','Battery energy limit'), bridge:tr('Краткий разряд АКБ','Brief battery support'),
+    deficit:tr('Длительный дефицит','Sustained deficit'), running:tr('Включено','Enabled'),
+    waiting:tr('Ждём устойчивой мощности','Waiting for stable power'), shortfall:tr('Мало солнца','Insufficient solar'),
+    pending:tr('Ждём подтверждения HA','Awaiting HA'), manual:tr('Ручное управление','Manual control'),
+    busy:tr('Работает другой прибор','Another device is active'), disabled:tr('Автоматика отключена','Control disabled')
+  };
+  container.innerHTML = rows.map(r=>{
+    const observe = r.mode === 'observe';
+    const reason = r.reason === 'start' ? (observe ? tr('Можно включить','Ready to start') : tr('Отправлен пуск','Start sent')) : labels[r.reason];
+    return '<span><b>'+esc(r.name)+'</b> · '+(observe ? tr('Наблюдение','Observe') : tr('Авто','Auto'))+' · '+(reason || '—')+
+      (r.floor != null ? ' · '+tr('Порог ','Floor ')+displayNumber(r.floor,1)+'%' : '')+
+      (r.used_kwh != null ? ' · '+tr('Разряд ','Discharge ')+displayNumber(r.used_kwh,2)+' / '+displayNumber(r.budget_kwh,2)+' '+t('unit_kwh') : '')+'</span>';
+  }).join('');
+}
+
 function renderBatteryGauge(pct, measured) {
   const tr = copyFor, kw = t('unit_kw'), kwh = t('unit_kwh');
   const set = (id,text) => { document.getElementById('soc-'+id).textContent = text; };
-  const load = measured ? livePower.home : null;
+  const load = measured ? PanelState.backupLoad(livePower) : null;
   const g = PanelState.batteryGauge(lastReport, pct, load);
   const port = PanelState.powerPort('battery', livePower?.battery);
   const arc = document.getElementById('soc-arc');
@@ -428,7 +440,7 @@ function renderBatteryGauge(pct, measured) {
   set('offgrid', tr('Без солнца и сети','No solar or grid'));
   set('duration', g.minutes == null ? '—' : '≈ '+Math.floor(g.minutes/60)+' '+t('hours_unit')+' '+g.minutes%60+tr(' мин',' min'));
   set('load', g.limited ? tr('Выше лимита разряда','Above discharge limit') :
-    load > 0 ? tr('При нагрузке ','At ')+flowNumber(load)+' '+kw : tr('Нет нагрузки для оценки','Load unavailable'));
+    load > 0 ? (livePower.non_backup != null ? 'UPS ' : tr('При нагрузке ','At '))+flowNumber(load)+' '+kw : tr('Нет нагрузки для оценки','Load unavailable'));
 }
 
 let totalsTimer, totalsRequest;
@@ -526,14 +538,33 @@ async function pollPower() {
   powerTimer = setTimeout(refreshPower, 15000);
 }
 
-function renderPower(power, live = false) {
+let powerAt, powerLive;
+function renderPower(power, live = false, at = new Date()) {
+  powerAt = at;
+  powerLive = live;
   const previous = livePower;
   const previousGrid = previous?.grid_state, previousSoc = previous?.soc, previousPv = previous?.solar;
   livePower = power;
+  const split = document.getElementById('power-split');
+  const kw = t('unit_kw');
+  split.hidden = power.non_backup == null || power.backup == null;
+  split.innerHTML = '';
+  if (!split.hidden) {
+    split.innerHTML = '<span>UPS <b>'+flowNumber(power.backup)+' '+kw+'</b></span><span>'+
+      copyFor('Вне UPS','Outside UPS')+' <b>'+flowNumber(power.non_backup)+' '+kw+'</b></span>';
+    if (power.phases?.length && power.grid_state === 'on') {
+      const ok = power.phases.every(x=>Number.isFinite(x) && x >= -.05) &&
+        Math.abs(power.phases.reduce((a,b)=>a+b,0)-power.non_backup) <= .15;
+      const note = document.createElement('span');
+      note.textContent = ok ? power.phases.map((x,i)=>'L'+(i+1)+' '+flowNumber(Math.max(0,x))).join(' · ')+' '+kw
+        : copyFor('Проверьте показания CT','Check CT readings');
+      split.append(note);
+    }
+  }
   if (power.grid_state !== previousGrid) renderOverview();
   else {
     if (previousSoc !== power.soc) renderBatteryLevel();
-    else if (previous?.home !== power.home || previous?.battery !== power.battery)
+    else if (previous?.home !== power.home || previous?.backup !== power.backup || previous?.battery !== power.battery)
       renderBatteryGauge(power.soc ?? PanelState.summary(lastReport,lastStatus).batteryPct, Number.isFinite(power.soc));
     if ((previousPv !== power.solar || previousSoc !== power.soc) && !document.getElementById('view-now').hidden)
       renderEnergy(lastToday, power);
@@ -577,7 +608,7 @@ function renderPower(power, live = false) {
   }
   const time = document.getElementById('power-time');
   time.classList.toggle('active',available === 4);
-  const stamp = new Date().toLocaleTimeString(locale(), {
+  const stamp = at.toLocaleTimeString(locale(), {
     timeZone:lastReport?.site?.time_zone || undefined, hour:'2-digit',minute:'2-digit',second:'2-digit'
   });
   time.textContent = available ? t(available < 4 ? 'power_partial' : live ? 'power_live' : 'power_poll',{v:stamp}) : t('power_missing');
@@ -1173,7 +1204,7 @@ function selectTab(name, focus=false) {
   if (window.matchMedia('(max-width:640px)').matches) window.scrollTo(0,0);
   refreshPower();
   if (name === 'forecast') { positionHours(); loadShadeMap(); }
-  if (name === 'history') { EnergyStats.load(); loadArrayEnergy(); }
+  if (name === 'history') { loadHistory(); EnergyStats.load(); loadArrayEnergy(); }
   if (name === 'now' && lastReport) renderEnergy(lastToday, livePower);
   resizeCharts();
 }
@@ -1501,13 +1532,9 @@ function initPanelNavigation() {
 }
 
 // Every cell is plain text, including entity names and states supplied by HA.
-function renderReview(data, days, journal) {
-  const row = cells => '<tr>' + cells.map(v => '<td>' + esc(String(v)) + '</td>').join('') + '</tr>';
-  const table = (headers, rows) => '<table><thead><tr>' +
-    headers.map(k => '<th>' + esc(t(k)) + '</th>').join('') +
-    '</tr></thead><tbody>' + rows.map(row).join('') + '</tbody></table>';
-  const title = key => '<h3>' + esc(t(key)) + '</h3>';
-  const note = text => '<p class="sub">' + esc(text) + '</p>';
+const reviewRow = cells => '<tr>' + cells.map(v => '<td>' + esc(String(v)) + '</td>').join('') + '</tr>';
+
+function renderJournal(journal) {
   const info = PanelState.journalSummary(journal);
   document.getElementById('journal-info').textContent = info.top
     ? t('journal_top',{id:info.top,n:info.count}) : journal.length ? '' : t('journal_none');
@@ -1518,29 +1545,20 @@ function renderReview(data, days, journal) {
     const label = [dispName(item.inverter), t('zone_n',{n:item.n}), t(soc?'journal_soc':'journal_flag')].join(' · ');
     const change = format(item.before) + ' → ' + format(item.expected) + (item.attempts > 1 ? ' ×' + item.attempts : '');
     const result = t('check_' + item.status) + (item.status === 'changed' ? ' · ' + format(item.observed) : '');
-    return row([reportTime(item.time), label, change, reason, result]);
+    return reviewRow([reportTime(item.time), label, change, reason, result]);
   }).join('');
+}
 
+function renderSavings(days) {
+  const table = (headers, rows) => '<table><thead><tr>' +
+    headers.map(k => '<th>' + esc(t(k)) + '</th>').join('') +
+    '</tr></thead><tbody>' + rows.map(reviewRow).join('') + '</tbody></table>';
+  const note = text => '<p class="sub">' + esc(text) + '</p>';
   const savings = days.filter(d => d.savings).reverse();
   document.getElementById('savings').innerHTML = savings.length
     ? table(['saved_from','saved_plan','saved_replay','saved_actual','saved_impact','saved_rest','saved_soc'],
       savings.map(d => [reportTime(d.issue_utc), ...['planned','hindsight','actual','forecast_delta','execution_delta','soc_change_pct']
         .map(k => displayNumber(d.savings[k],2))])) : note(t('saved_empty'));
-
-  const w = data.weather_comparison, weather = document.getElementById('weather-comparison');
-  weather.hidden = !w;
-  if (w) {
-    weather.innerHTML = title('weather_title') + note(t('weather_' + w.status,{gain:displayNumber(100*w.gain)}))
-      + (w.hours == null ? '' : note(t('weather_samples',{h:w.hours,d:w.days})))
-      + table(['weather_model','weather_error','weather_weight'], ['auto','ecmwf','icon','gfs'].map(m =>
-          [m.toUpperCase(), displayNumber(w.mae_kw?.[m],3), displayNumber(100*(w.weights[m] || 0))+'%']));
-  }
-  const score = v => v ? displayNumber(v.mae_kw,3) + ' (' + v.hours + ')' : '—';
-  document.getElementById('horizons').innerHTML = title('horizons_title') + note(t('horizons_note'))
-    + table(['band_label','band_pv','band_load'], ['next4','today','tomorrow','night'].map(k => {
-      const group = data.forecast_horizons?.[k];
-      return [t('band_' + k), score(group?.pv), score(group?.load)];
-    }));
 }
 
 // Hourly samples are indexed by UTC instant. Labels can repeat on a clock change.

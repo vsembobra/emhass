@@ -459,14 +459,14 @@ def test_power_flow_preserves_signs_and_never_shows_partial_inverter_sums(monkey
 
     monkeypatch.setattr(pipeline, "ha_get", get)
     assert power_flow.Sensors(multi_options()).snapshot() == {
-        "soc": 75, "grid_state": "on",
+        "soc": 75, "grid_state": "on", "backup": None, "non_backup": None,
         "solar": 3.4, "home": 1.5, "grid": -0.4, "battery": -1.5,
     }
     readings["sensor.i2_batt"] = "unavailable"
     readings["sensor.i2_pv"] = "nan"
     readings["sensor.inverter_grid_power"] = "0"
     assert power_flow.Sensors(multi_options()).snapshot() == {
-        "soc": 75, "grid_state": "on",
+        "soc": 75, "grid_state": "on", "backup": None, "non_backup": None,
         "solar": None, "home": 1.5, "grid": 0, "battery": None,
     }
 

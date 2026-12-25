@@ -144,6 +144,33 @@ def weights(log, actual, issue):
     return {key: (len(v) + 6) / (sum(v.values()) + 6) for key, v in errors.items()}
 
 
+def score_simple(log, actual, issue):
+    """The plain average against the issued forecast on the same closed hours, 5-24 h ahead."""
+    cutoff = pd.Timestamp(issue).floor("h")
+    since = cutoff - pd.Timedelta(days=28)
+    errors = {}
+    for row in sorted(log, key=lambda e: e["issue_utc"]):
+        if not row.get("simple_kw") or not row.get("pv_p50_used"):
+            continue
+        issued = pd.Timestamp(row["issue_utc"])
+        for stamp, simple, used in zip(row["starts_utc"], row["simple_kw"], row["pv_p50_used"]):
+            t = pd.Timestamp(stamp)
+            if (
+                simple is None
+                or not since <= t < cutoff
+                or not pd.Timedelta(hours=4) < t - issued <= pd.Timedelta(hours=24)
+                or t not in actual
+                or not isfinite(actual[t])
+            ):
+                continue
+            errors[t] = abs(simple - actual[t]), abs(used - actual[t])
+    info = {"hours": len(errors), "days": len({t.date() for t in errors})}
+    if errors:
+        simple, used = np.mean(list(errors.values()), axis=0)
+        info.update(mae_w=round(1000 * simple), used_mae_w=round(1000 * used))
+    return info
+
+
 def recent_mix(log, actual, issue):
     cutoff = pd.Timestamp(issue).floor("h")
     pairs = {}

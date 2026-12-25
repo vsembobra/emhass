@@ -82,26 +82,15 @@ def _soc_plan(reports: list[dict]) -> dict[str, float]:
     show what was actually planned for them and can be compared against the
     measured SOC. Reports older than any plan covering an hour leave None.
     """
-    issued = []
-    seen = set()
-    for report in reports:
-        optimizer = ((report or {}).get("advisory") or {}).get("optimizer") or {}
+    def values(report):
+        optimizer = (report.get("advisory") or {}).get("optimizer") or {}
         soc = [float(v) for v in optimizer.get("soc_opt") or []]
-        issue_text = (report or {}).get("issue_utc")
-        if soc and issue_text and issue_text not in seen:
-            seen.add(issue_text)
-            issued.append((pd.Timestamp(issue_text), soc))
-    issued.sort(key=lambda item: item[0])
-    plan: dict[str, float] = {}
-    for k, (issue, soc) in enumerate(issued):
-        stop = issued[k + 1][0] if k + 1 < len(issued) else None
-        for i, end in enumerate(soc):
-            hour = issue + pd.Timedelta(hours=i)
-            if stop is not None and hour >= stop:
-                break
-            start = soc[i - 1] if i else end
-            plan[hour.isoformat()] = round((start + end) / 2 * 100, 1)
-    return plan
+        return [
+            round(((soc[i - 1] if i else end) + end) / 2 * 100, 1)
+            for i, end in enumerate(soc)
+        ]
+
+    return _hourly_plan(reports, values)
 
 
 def _hourly_plan(reports: list[dict], values_of) -> dict[str, float]:
@@ -210,7 +199,13 @@ def day_hours(start: pd.Timestamp) -> pd.DatetimeIndex:
     """The whole UTC hours that start within the local day beginning at
     ``start``: forecasts and measurements are kept on that grid, so in a
     half-hour zone (UTC+5:30) the day's first hour starts at 00:30 local."""
-    end = start + pd.DateOffset(days=1)
+    # Equal timestamps can span different local days across DST boundaries.
+    return _day_hours(start, start.tz)
+
+
+@lru_cache(maxsize=32)
+def _day_hours(start, zone):
+    end = start.tz_convert(zone) + pd.DateOffset(days=1)
     return pd.date_range(
         start.tz_convert(UTC).ceil("h"), end.tz_convert(UTC), freq="h", inclusive="left"
     )
@@ -286,6 +281,8 @@ def day_forecast(
     ``hours`` holds the P10/P50/P90 by hour start. None when an hour of the
     day has neither.
     """
+    if not entries:
+        return None
     hours = day_hours(start)
     cutoff = cutoff or day_cutoff(start)
     end = (start + pd.DateOffset(days=1)).tz_convert(UTC)

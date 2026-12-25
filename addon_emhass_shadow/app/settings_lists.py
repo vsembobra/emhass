@@ -10,17 +10,40 @@ import pv_periods
 _WINDOW = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d-(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$")
 
 
+def ct_pairs(text, lang="ru"):
+    if not text or not text.strip():
+        return []
+    pairs = [part.split() for part in text.split(",")]
+    ids = [entity for pair in pairs for entity in pair]
+    if (len(pairs) > 3 or any(len(pair) != 2 for pair in pairs) or len(set(ids)) != len(ids)
+            or any(not re.fullmatch(r"sensor\.[a-z0-9_]+", e) for e in ids)):
+        raise ValueError("Expected unique external/internal sensor pairs" if lang == "en"
+                         else "Нужны разные пары sensor.external sensor.internal через запятую")
+    return pairs
+
+
+def _number(row, key, low, high, error):
+    try:
+        number = float(str(row[key]).replace(",", "."))
+    except (ValueError, TypeError):
+        number = math.nan
+    if not math.isfinite(number) or not low <= number <= high:
+        raise ValueError(error + f"{key}: {low}–{high}")
+    return number
+
+
 def deferrable_loads(value, lang: str = "ru") -> list[dict]:
     label = "Flexible loads" if lang == "en" else "Переносимые нагрузки"
     if not isinstance(value, list):
         raise ValueError(f"{label}: " + ("expected a list" if lang == "en" else "ожидается список"))
     result = []
+    targets = set()
     for index, row in enumerate(value, start=1):
         error = f"{label}, {index}: "
         if (
             not isinstance(row, dict)
             or not {"name", "power_kw", "hours"}.issubset(row)
-            or set(row) - {"name", "power_kw", "hours", "window"}
+            or set(row) - {"name", "power_kw", "hours", "window", "mode", "entity", "min_soc", "battery_kwh", "delay_s", "cooldown_s"}
             or not isinstance(row["name"], str)
         ):
             raise ValueError(
@@ -28,15 +51,7 @@ def deferrable_loads(value, lang: str = "ru") -> list[dict]:
             )
         item = {"name": row["name"].strip()}
         for key, low, high in (("power_kw", 0.1, 30.0), ("hours", 0.5, 12.0)):
-            try:
-                if isinstance(row[key], bool):
-                    raise ValueError
-                number = float(str(row[key]).replace(",", "."))
-            except (ValueError, TypeError):
-                number = math.nan
-            if not math.isfinite(number) or not low <= number <= high:
-                raise ValueError(error + f"{key}: {low}–{high}")
-            item[key] = number
+            item[key] = _number(row, key, low, high, error)
         window = row.get("window", "")
         if (
             not isinstance(window, str)
@@ -53,6 +68,28 @@ def deferrable_loads(value, lang: str = "ru") -> list[dict]:
             )
         if window.strip():
             item["window"] = window.replace(" ", "")
+        mode = row.get("mode", "recommend")
+        entity = str(row.get("entity") or "").strip()
+        if mode not in ("recommend", "observe", "surplus", "schedule"):
+            raise ValueError(error + "mode")
+        if entity or mode in ("surplus", "schedule"):
+            if not re.fullmatch(r"(?:switch|climate)\.[a-z0-9_]+", entity) or entity in targets:
+                raise ValueError(error + ("unique switch.* or climate.* required" if lang == "en"
+                                          else "Укажите отдельную сущность switch.* или climate.*"))
+            item["entity"] = entity
+            targets.add(entity)
+        if mode != "recommend":
+            item["mode"] = mode
+        for key, lo, hi in (("min_soc", 0, 100), ("battery_kwh", 0, 100), ("delay_s", 30, 1800), ("cooldown_s", 60, 7200)):
+            if key not in row:
+                continue
+            try:
+                value = float(str(row[key]).replace(",", "."))
+            except (TypeError, ValueError):
+                value = math.nan
+            if not lo <= value <= hi or (key.endswith("_s") and not value.is_integer()):
+                raise ValueError(error + f"{key}: {lo}–{hi}")
+            item[key] = int(value) if key.endswith("_s") else value
         result.append(item)
     return result
 
@@ -242,15 +279,7 @@ def extra_pv_arrays(value, lang: str = "ru") -> list[dict]:
         if row.get("inverter", "").strip():
             item["inverter"] = row["inverter"].strip()
         for key, low, high in (("kwp", 0.1, 100.0), ("tilt_deg", 0.0, 90.0), ("azimuth_deg", 0.0, 360.0)):
-            try:
-                if isinstance(row[key], bool):
-                    raise ValueError
-                number = float(str(row[key]).replace(",", "."))
-            except (ValueError, TypeError):
-                number = math.nan
-            if not math.isfinite(number) or not low <= number <= high:
-                raise ValueError(error + f"{key}: {low}–{high}")
-            item[key] = number
+            item[key] = _number(row, key, low, high, error)
         result.append(item)
     return result
 
@@ -314,6 +343,15 @@ def check_pv_meters(opts, sensors, lang="ru"):
 def check_topology(opts: dict, lang: str = "ru") -> None:
     """Cross-field checks of the inverter topology; raises ValueError."""
     ru = lang != "en"
+    try:
+        pairs = ct_pairs(opts.get("ct_power_pairs"), lang)
+    except ValueError as exc:
+        raise WiringError("ct_power_pairs", str(exc)) from exc
+    if opts.get("backup_layout") in ("partial", "flexible") and not pairs:
+        if all(i.get("entity_load_power") == i.get("entity_critical_load_power")
+               for i in (opts, *(opts.get("extra_inverters") or []))):
+            raise WiringError("backup_layout", "Укажите отдельную мощность UPS или пары CT" if ru
+                              else "Provide a separate UPS power sensor or CT pairs")
     banks = battery_banks(opts, lang)
     topology = opts.get("inverter_topology", "single")
     extras = opts.get("extra_inverters") or []

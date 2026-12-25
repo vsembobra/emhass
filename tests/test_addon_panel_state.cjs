@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {bankSummary, chartForecast, summary, plan, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, accuracy, solarMiss} = require('../addon_emhass_shadow/app/panel_state.js');
+const {bankSummary, chartForecast, summary, plan, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, solarMiss} = require('../addon_emhass_shadow/app/panel_state.js');
 const now = Date.parse('2026-11-25T12:00:00Z');
 const report = () => ({
   issue_utc: '2026-11-25T11:30:00Z', apply_mode: true, battery_now_pct: 60,
@@ -298,16 +298,6 @@ test('the sun tile and the daily table show the one forecast of the day', () => 
 test('the sun tile names the time the evening forecast was made', () => {
   const day = {...todayDay(), forecast_kwh: 22.1, forecast_from: null, forecast_issued: '23:00'};
   assert.equal(plan(planned(), day, halfPast).solar.forecastIssued, '23:00');
-});
-test('accuracy averages the last seven scored days and skips the days without a score', () => {
-  const score = (e, c) => ({total_error_kwh: e, coverage_pct: c, hours: 9});
-  const days = Array.from({length: 9}, (_, i) => ({date: '2026-12-0' + (i + 1), pv_score: score(i, 80), load_score: null}));
-  days.push({date: '2026-12-10', today: true, pv_score: null, load_score: null});
-  days[8].load_score = score(3, 60);
-  const {rows, average} = accuracy(days);
-  assert.equal(rows.length, 9);  // today is not over
-  assert.deepEqual(average, {days: 7, pv: {errorKwh: 5, coveragePct: 80}, load: {errorKwh: 3, coveragePct: 60}});
-  assert.deepEqual(accuracy(null), {rows: [], average: {days: 0, pv: null, load: null}});
 });
 test('today is added up at the moment the figures were read, not when the page is redrawn', () => {
   const day = {...todayDay(), now_utc: new Date(halfPast).toISOString()};
@@ -633,14 +623,6 @@ test('remaining solar uses the latest P50 until local midnight even without load
   assert.equal(remainingSolar(day),0);
 });
 
-test('PV accuracy is separated by installation period while load keeps its history', () => {
-  const rows = [10,2].map((x,i)=>({pv_period:i?'2026-11-06':'', pv_score:{total_error_kwh:x}, load_score:{total_error_kwh:x}}));
-  const stats = accuracy(rows);
-  assert.equal(stats.average.pv.errorKwh,2);
-  assert.equal(stats.average.load.errorKwh,6);
-  assert.equal(stats.periods[0].errorKwh,10);
-});
-
 test('array comparisons use shared days and the rating of each day', () => {
   const {yieldComparison} = require('../addon_emhass_shadow/app/panel_state.js');
   const arrays = [{name:'A',kwp:4},{name:'B',kwp:2}];
@@ -828,4 +810,13 @@ test('desktop battery uses live SOC and load, accounts for reserve, capacity and
   assert.equal(batteryGauge(r, 80, 0).minutes, null);
   assert.equal(batteryGauge(r, null, 2).stored, null);
   assert.equal(batteryGauge(report(), 60, 2).minutes, null);
+});
+
+
+test('autonomy uses the UPS reading, including zero, and distinguishes a missing reading from older panels', () => {
+  const {backupLoad} = require('../addon_emhass_shadow/app/panel_state.js');
+  assert.equal(backupLoad({home:6.5, backup:0.5}), 0.5);
+  assert.equal(backupLoad({home:6, backup:0}), 0);
+  assert.equal(backupLoad({home:6, backup:null}), null);
+  assert.equal(backupLoad({home:6}), 6);
 });

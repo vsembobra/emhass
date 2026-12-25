@@ -69,6 +69,16 @@ def test_each_day_shows_the_solar_forecast_from_the_evening_before(site):
     assert rows[yesterday]["pv_plan_from"] is None
 
 
+def test_opening_history_does_not_rescore_forecasts(site, monkeypatch):
+    def unexpected_score(*args):
+        pytest.fail("History should not score forecasts while reading daily totals")
+
+    monkeypatch.setattr(pipeline, "_score", unexpected_score)
+    rows = daily.daily_stats(None, now=site)
+    assert rows[-1]["pv_plan_kwh"] == 48.0
+    assert rows[-1]["load_kwh"] == 12.0
+
+
 def test_the_table_and_the_chart_show_the_same_forecast(site, tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "DATA", tmp_path)
     now = site + pd.Timedelta(hours=10)
@@ -171,19 +181,18 @@ def test_each_day_shows_solcast_from_the_evening_before(site, tmp_path):
 
 
 @pytest.mark.parametrize("previous", [True, False])
-def test_missing_weather_does_not_replace_a_solar_forecast_or_score_as_zero(site, tmp_path, previous):
+def test_missing_weather_does_not_replace_a_solar_forecast_with_zero(site, tmp_path, previous):
     _measured(tmp_path)
     start = site - pd.Timedelta(days=1)
     entries = [_entry(start - pd.Timedelta(hours=2), 1.0)] if previous else []
     entries.append(dict(_entry(start, 0.0), pv_available=False))
     (tmp_path / "forecast_log.jsonl").write_text("".join(json.dumps(e) + "\n" for e in entries))
     row = daily.daily_stats(14, now=site)[-1]
-    assert row["load_score"]["hours"] == 24
     assert row["pv_plan_issued"] == ("22:00" if previous else None)
     if previous:
-        assert row["pv_score"]["total_error_kwh"] == 0
+        assert row["pv_plan_kwh"] == 24.0
     else:
-        assert row["pv_score"] is None and row["pv_plan_kwh"] is None
+        assert row["pv_plan_kwh"] is None
         assert charts._forecast(entries, start) is None
 
 
@@ -207,7 +216,6 @@ def test_daylight_gaps_affect_both_measurements_and_solcast(tmp_path, monkeypatc
     assert history["pv_solcast_kwh"] == (None if partial else 8.0)
     assert history["pv_partial"] is partial
     assert chart["pv_partial"] is partial
-    assert history["pv_score"]["total_error_kwh"] == 0.0
 
 
 def test_limited_outage_hours_also_count_towards_loss(site, tmp_path, monkeypatch):
@@ -254,7 +262,7 @@ def test_archive_api_is_opt_in(monkeypatch):
 
 
 def _measured(tmp_path, **changes):
-    """Rewrite every audit row with the columns the accuracy score needs."""
+    """Add measured daylight conditions and per-hour overrides to the audit."""
     path = tmp_path / "hourly_audit.jsonl"
     rows = [json.loads(line) for line in path.read_text().splitlines()]
     for i, row in enumerate(rows):
@@ -287,7 +295,6 @@ def test_the_midnight_run_is_the_forecast_of_the_day_it_starts(site, tmp_path):
     (tmp_path / "forecast_log.jsonl").write_text("\n".join(json.dumps(e) for e in log) + "\n")
     row = next(r for r in daily.daily_stats(14) if r["date"] == day.date().isoformat())
     assert (row["pv_plan_kwh"], row["pv_plan_from"], row["pv_plan_issued"]) == (72.0, None, "00:00")
-    assert row["pv_score"]["total_error_kwh"] == 48.0
 
 
 def test_a_midnight_first_run_opens_its_own_day(site):
@@ -297,45 +304,14 @@ def test_a_midnight_first_run_opens_its_own_day(site):
     assert charts._min_day(entries, site, charts.ZoneInfo("UTC"), {}) == -1
 
 
-def test_accuracy_scores_the_evening_forecast_under_the_day_it_is_about(site, tmp_path):
-    _measured(tmp_path)
-    rows = {r["date"]: r for r in daily.daily_stats(14)}
-    score = rows[(site - pd.Timedelta(days=1)).date().isoformat()]
-    # 24 h x (2 kW - 1 kW): the evening run, not the 01:00 one.
-    assert score["pv_score"]["total_error_kwh"] == 24.0
-    assert score["pv_score"]["hours"] == 24
-    assert score["pv_score"]["coverage_pct"] == 100.0  # P10 1.0 <= 1.0 <= P90
-    assert score["load_score"]["total_error_kwh"] == 0.0
-
-
 @pytest.mark.parametrize("full_band", [False, True])
-def test_load_accuracy_never_mixes_corrected_median_with_raw_bounds(site, tmp_path, full_band):
-    _measured(tmp_path, load_kw=0.8)
+def test_load_chart_never_mixes_corrected_median_with_raw_bounds(site, full_band):
     entry = _entry(site - pd.Timedelta(hours=28), 2.0)
     entry["load_p50_used"] = [0.8] * 48
     if full_band:
         entry.update(load_p10_used=[0.7] * 48, load_p90_used=[0.9] * 48)
-    (tmp_path / "forecast_log.jsonl").write_text(json.dumps(entry) + "\n")
-    rows = {r["date"]: r for r in daily.daily_stats(14)}
-    score = rows[(site - pd.Timedelta(days=1)).date().isoformat()]["load_score"]
-    assert score["total_error_kwh"] == 0.0
-    assert score["coverage_pct"] == (100.0 if full_band else None)
-
-
-def test_accuracy_leaves_out_throttled_hours(site, tmp_path):
-    _measured(tmp_path, pv_filter=lambda i: "possible_curtailment" if i >= 40 else "keep")
-    rows = {r["date"]: r for r in daily.daily_stats(14)}
-    score = rows[(site - pd.Timedelta(days=1)).date().isoformat()]["pv_score"]
-    assert score["hours"] == 16 and score["total_error_kwh"] == 16.0
-
-
-def test_accuracy_needs_an_evening_forecast_and_a_finished_day(site, tmp_path):
-    _measured(tmp_path)
-    first = (site - pd.Timedelta(days=2)).date().isoformat()
-    row = next(r for r in daily.daily_stats(14) if r["date"] == first)
-    assert row["pv_score"] is None and row["load_score"] is None  # made during the day
-    running = daily.daily_stats(14, now=site - pd.Timedelta(minutes=1))[-1]
-    assert running["today"] and running["pv_score"] is None and running["load_score"] is None
+    forecast = charts._forecast([entry], site - pd.Timedelta(days=1), "load")
+    assert forecast == {"p10": 0.7 if full_band else None, "p50": 0.8, "p90": 0.9 if full_band else None}
 
 
 KYIV = {"latitude": 50.45, "longitude": 30.52, "time_zone": "Europe/Kyiv"}
@@ -412,9 +388,6 @@ def test_the_last_run_before_sunrise_is_the_forecast_everywhere(tmp_path, monkey
     later = day + pd.Timedelta(hours=34)
     row = next(r for r in daily.daily_stats(14, now=later) if r["date"] == "2026-12-21")
     assert (row["pv_plan_kwh"], row["pv_plan_issued"], row["pv_plan_from"]) == (16.0, "06:00", None)
-    assert row["pv_score"]["total_error_kwh"] == 8.0 and row["pv_score"]["hours"] == 8
-    # Part of the night's consumption is known by 06:00: it is judged by the midnight forecast.
-    assert row["load_score"]["total_error_kwh"] == 24.0  # 24 h x (1.5 - 0.5)
     running = charts.day_charts(None, now=day + pd.Timedelta(hours=15), live=False)["days"][0]
     past = charts.day_charts(None, now=later, live=False, day=-1)["days"][0]
     for chart in (running, past):
@@ -435,8 +408,6 @@ def test_a_first_night_run_needs_no_run_from_the_evening(tmp_path, monkeypatch):
     day = _winter_day(tmp_path, monkeypatch, {"2026-12-21 05:00": 2.0, "2026-12-21 09:00": 9.0})
     row = daily.daily_stats(14, now=day + pd.Timedelta(hours=34))[-1]
     assert (row["pv_plan_kwh"], row["pv_plan_issued"], row["pv_plan_from"]) == (16.0, "05:00", None)
-    assert row["pv_score"]["total_error_kwh"] == 8.0
-    assert row["load_score"] is None  # nothing was forecast by midnight
     assert charts.day_charts(None, now=day + pd.Timedelta(hours=34), live=False)["min_day"] == -1
 
 

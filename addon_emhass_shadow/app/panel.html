@@ -202,9 +202,16 @@
     .pv-foot button { width:100%; }
   }
   .flexload-row { display: grid; grid-template-columns: 1.5fr .8fr .8fr 1.4fr auto; gap: 8px; align-items: end; margin-bottom: 10px; }
+  .load-controls { grid-column:1/-1; display:grid; grid-template-columns:1.3fr 1.5fr repeat(4,minmax(0,1fr)); align-items:end; gap:8px; }
+  @media (max-width:1050px) { .load-controls { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  .optrow:has(.flexload-row) { grid-template-columns:minmax(0,1fr); }
+  .optrow:has(.flexload-row) .opthint { grid-column:1; }
+  .flexload-row { padding-bottom:12px; border-bottom:1px solid var(--border); }
+  .flexload-row:has(option[value="surplus"]:checked, option[value="schedule"]:checked) .auto-note { display:block; }
+  .auto-note { display:none; grid-column:1/-1; color:var(--warn); font-size:13px; }
   .flexload-row label { color: var(--muted); font-size: 12px; min-width: 0; }
   .loadinput { width: 100%; box-sizing: border-box; margin-top: 4px; background: #141821; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px; }
-  @media (max-width: 900px) { .flexload-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } .flexload-row button { justify-self: start; } }
+  @media (max-width: 900px) { .flexload-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } .flexload-row button { justify-self: start; order:1; } }
   .card.full { overflow-x: auto; }
   @media (max-width: 640px) {
     body { padding: 12px; }
@@ -296,6 +303,10 @@
   .power-hub { position:relative; background:#1d2c39; border:1px solid #617d92; box-shadow:0 0 0 7px #233442,0 0 0 8px #395165,0 0 34px #36b5d933; width:80px; height:80px; border-radius:50%; display:grid; place-items:center; }
   .power-hub svg { width:48%; fill:#e0f5ff; filter:drop-shadow(0 0 8px #79dfff77); }
   .power-pair, .energy { display:grid; grid-template-columns:minmax(0,2fr) minmax(320px,1fr); gap:14px; margin-bottom:14px; }
+  #power-split:not([hidden]), #load-control:not([hidden]) { display:flex; gap:6px 16px; flex-wrap:wrap; font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  #power-split:not([hidden]) { border-top:1px solid var(--border); padding-top:10px; margin-top:10px; }
+  #power-split b, #load-control b { color:var(--text); }
+  #load-control { overflow-wrap:anywhere; margin-bottom:14px; }
   .power-pair .card.full { margin-bottom:0; }
   @media(min-width:1024px) {
     .power-map { grid-template-columns:1fr min(32%, 100% - 430px) 1fr; }
@@ -519,6 +530,7 @@
   #stats .streams div:last-child { text-align:right; }
   #stats .streams b { color:var(--text); display:block; font-size:21px; }
   @media (max-width:760px) {
+    .maintenance > button { width:100%; min-height:44px; }
     #stats { padding:12px; }
     #stats-totals { grid-template-columns:repeat(2,1fr); }
     #stats-totals > div { padding-left:8px; font-size:13px; }
@@ -731,7 +743,6 @@
     #entscard #discovery-values td { white-space:normal; overflow-wrap:anywhere; }
     #view-history td { white-space:normal; min-width:96px; max-width:230px; overflow-wrap:anywhere; }
     #view-history tr > :first-child:not([colspan]) { position:sticky; left:0; background:var(--card); }
-    .maintenance > * { flex:1 1 135px; }
   }
   @media (max-width:370px) {
     .overview .card { padding:8px; }
@@ -1185,6 +1196,7 @@
         </div>
       </div>
     </div>
+    <div id="power-split" hidden></div>
     <div id="totals-partial" class="power-caption" data-i18n="totals_partial" hidden></div>
   </div>
   <div class="card full battery-gauge">
@@ -1204,6 +1216,7 @@
     </div>
   </div>
   </div>
+  <div id="load-control" class="card" hidden></div>
   <div class="energy">
     <div class="card" id="energy-card" hidden>
       <div class="energy-head"><h3 data-i18n="energy_today"></h3><button onclick="selectTab('forecast',true)" data-i18n="chart_more"></button></div>
@@ -1370,9 +1383,6 @@
       <details><summary id="stats-help"></summary><div id="stats-method"></div></details>
     </div>
   </section>
-  <div class="maintenance"><button id="backfill" class="secondary" onclick="backfillNow()" data-i18n="btn_backfill">Загрузить историю</button><button id="retrain" class="secondary" onclick="retrainNow()" data-i18n="btn_retrain">Переобучить модели</button><button id="diagnostics" class="secondary" onclick="location.href = 'api/diagnostics'" data-i18n="btn_diag">Скачать данные для диагностики</button></div>
-  <div class="sub" data-i18n="diag_note">Архив для разбора прогноза: замеры, прогнозы, отчёты, модели и настройки. В нём координаты установки — передавайте его лично, не в общий чат.</div>
-  <div id="status"></div>
   <div class="card full" id="learncard" style="display:none">
     <h3 data-i18n="learn_title" data-hint="hint_learn">Самообучение и автонастройка</h3>
     <div class="sub" id="learnnote" style="margin-bottom:6px"></div>
@@ -1442,19 +1452,6 @@
     <p class="sub" data-i18n="saved_note"></p>
     <div id="savings"></div>
   </div>
-  <div class="grid">
-    <div class="card" id="weather-comparison" style="min-width:0;overflow-x:auto"></div>
-    <div class="card" id="horizons" style="min-width:0;overflow-x:auto"></div>
-  </div>
-  <div class="card full">
-    <h3 data-i18n="metrics_title" data-hint="hint_metrics">Точность прогнозов (факт vs P50)</h3>
-    <div class="sub" data-i18n="metrics_explain" style="margin-bottom:6px">Солнце оценивается по последнему расчёту до восхода, потребление — по последнему расчёту не позже 00:00. Обновления в течение дня на оценку не влияют. Промах — разница сумм прогноза и факта за пригодные часы. В коридоре — доля часов, когда факт оказался между пессимистичным и оптимистичным прогнозом; хорошо, когда около 80 %.</div>
-    <div class="tiles" id="metrics-avg"></div>
-    <table>
-      <thead><tr><th data-i18n="th_day">День</th><th data-i18n="th_load_err" data-hint="hint_err">Потребление: промах</th><th data-i18n="th_load_band" data-hint="hint_band">Потребление: в коридоре</th><th data-i18n="th_pv_err" data-hint="hint_err">Солнце: промах</th><th data-i18n="th_pv_band" data-hint="hint_band">Солнце: в коридоре</th></tr></thead>
-      <tbody id="metrics"></tbody>
-    </table>
-  </div>
 
   <div class="card full">
     <h3 data-i18n="history_title" data-hint="hint_history">Что аддон советовал по дням</h3>
@@ -1463,6 +1460,17 @@
       <thead><tr><th data-i18n="th_day">День</th><th data-i18n="th_then">Стояло на инверторе</th><th data-i18n="th_floor">Аддон советовал</th><th data-i18n="th_delta">Изменение</th><th data-i18n="th_reserve" data-hint="hint_reserve_kwh">Запас на отключение</th><th data-i18n="th_raised_until" data-hint="hint_raised_until">Держать до</th></tr></thead>
       <tbody id="history"></tbody>
     </table>
+  </div>
+
+  <div class="card full">
+    <h3 data-i18n="maintenance_title">Обслуживание и диагностика</h3>
+    <div id="status"></div>
+    <div class="maintenance">
+      <button id="backfill" class="secondary" onclick="backfillNow()" data-i18n="btn_backfill">Загрузить историю</button>
+      <button id="retrain" class="secondary" onclick="retrainNow()" data-i18n="btn_retrain">Переобучить модели</button>
+      <button id="diagnostics" class="secondary" onclick="location.href = 'api/diagnostics'" data-i18n="btn_diag" aria-describedby="diag-note">Скачать данные для диагностики</button>
+    </div>
+    <div class="sub" id="diag-note" data-i18n="diag_note">Архив для разбора прогноза: замеры, прогнозы, отчёты, модели и настройки. В нём координаты установки — передавайте его лично, не в общий чат.</div>
   </div>
 </section>
 <section id="view-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
@@ -1547,6 +1555,7 @@ const I18N = {
     title: "Solar Reserve",
     badge_shadow: "только советует · в инвертор не пишет",
     badge_apply: "⚡ применяет план в инвертор",
+    maintenance_title: "Обслуживание и диагностика",
     btn_backfill: "Загрузить историю", btn_backfilling: "Загружаю историю…",
     btn_diag: "Скачать данные для диагностики",
     diag_note: "Архив для разбора прогноза: замеры, прогнозы, отчёты, модели и настройки. В нём координаты установки — передавайте его лично, не в общий чат.",
@@ -1558,7 +1567,7 @@ const I18N = {
     th_param: "Параметр", th_entity: "Сущность", th_value: "Значение", th_status: "Статус",
     opts_title: "Настройки аддона",
     opts_note: "— то же, что на странице конфигурации аддона, с подсказками",
-    load_name: "Название прибора", load_power: "Мощность, кВт", load_hours: "Длительность, ч",
+    load_name: "Название прибора", load_power: "Мощность, кВт", load_hours: "Часов в сутки",
     load_window: "Допустимое время", load_add: "Добавить прибор", load_remove: "Удалить",
     inv_add: "Добавить инвертор", inv_remove: "Удалить инвертор", arr_add: "Добавить массив", arr_remove: "Удалить массив",
     inv_name: "Название", arr_name: "Название", arr_kwp: "Мощность, кВтп", arr_tilt: "Наклон, °", arr_azimuth: "Азимут, °",
@@ -1603,19 +1612,12 @@ const I18N = {
     hint_autonomy: "Оценка доли потребления дома без прямого питания от сети. За каждый час учитываем импорт только в пределах нагрузки дома. Разряд АКБ учитывается независимо от источника заряда.",
     hint_generation: "Выработка панелей, делённая на потребление дома. Может превышать 100%, если панели произвели больше, чем потребил дом.",
     hint_pv_fact: "Сколько панели выработали на самом деле; рядом — отличие от прогноза в кВт·ч и процентах, для сегодняшнего дня — когда он закончится. «Ограничена» — инвертор часть дня не брал всё солнце, поэтому сравнивать с прогнозом нечестно. Полоска — выработка относительно лучшего дня периода.",
-    hint_err: "На сколько кВт·ч за день ожидаемый прогноз разошёлся с фактом. Меньше — лучше.",
-    hint_band: "Доля часов, когда факт оказался между пессимистичным и оптимистичным прогнозом. Хорошо — около 80 %.",
     hint_reserve_kwh: "Сколько энергии аддон держал в батарее на случай отключения сети.",
     hint_raised_until: "До какого времени нижний предел оставался повышенным из-за серии отключений.",
     tile_days: "За {n} дн.", tile_load: "потребление", tile_pv: "солнце дало", tile_grid: "куплено из сети",
     tile_lost: "солнца не использовано", tile_down: "без сети", hours_short: "ч",
-    tile_load_err: "потребление: средний промах в день", tile_pv_err: "солнце: средний промах в день", tile_band: "факт в коридоре",
-    metrics_explain: "Солнце оценивается по последнему расчёту до восхода, потребление — по последнему расчёту не позже 00:00. Обновления в течение дня на оценку не влияют. Промах — разница сумм прогноза и факта за пригодные часы. В коридоре — доля часов, когда факт оказался между пессимистичным и оптимистичным прогнозом; хорошо, когда около 80 %.",
     history_explain: "Нижний предел заряда — процент, ниже которого батарея не разряжается, чтобы остался запас на отключение.",
     no_change: "без изменений",
-    metrics_title: "Насколько точен прогноз",
-    th_load_err: "Потребление: промах", th_load_band: "Потребление: в коридоре",
-    th_pv_err: "Солнце: промах", th_pv_band: "Солнце: в коридоре",
     history_title: "Что аддон советовал по дням",
     th_floor: "Аддон советовал", th_then: "Стояло на инверторе", th_reserve: "Запас на отключение", th_raised_until: "Держать до",
     st_running: "⏳ идёт расчёт…",
@@ -1630,7 +1632,6 @@ const I18N = {
     word_updated: "обновлена", word_kept: "оставлена текущая",
     model_load: "нагрузка", model_pv: "солнце",
     last_error: "Ошибка последнего расчёта:",
-    metrics_empty: "Оценка появится, когда закончится первый день с таким прогнозом.",
     daily_curtail_noest: "{h} ч, нет оценки", miss_limited: "ограничена", miss_partial: "Неполные данные",
     ent_ok_number: "число вручную", ent_skipped: "не задано", ent_missing: "не найдена",
     ent_not_numeric: "не число", ent_unexpected: "странное значение",
@@ -1750,13 +1751,13 @@ const I18N = {
     hint_curt_loss: "Солнце, которое панели могли дать, но инвертор срезал: батарея была полной, а экспорта в сеть нет.",
     hint_min_soc: "Самый низкий заряд батареи за сутки.",
     hint_grid_down: "Сколько часов за сутки не было сети.",
-    hint_metrics: "Насколько прогноз (P50) промахнулся по дням и попадал ли факт в коридор P10–P90.",
     hint_history: "Какой пол аддон рекомендовал в прошлые дни и какой тогда стоял на инверторе.",
   },
   en: {
     title: "Solar Reserve",
     badge_shadow: "advisory only · never writes to the inverter",
     badge_apply: "⚡ applies the plan to the inverter",
+    maintenance_title: "Maintenance and diagnostics",
     btn_backfill: "Backfill history", btn_backfilling: "Backfilling…",
     btn_diag: "Download diagnostics data",
     diag_note: "An archive for checking the forecast: measurements, forecasts, reports, models and settings. It holds the site's coordinates — share it privately, not in a group chat.",
@@ -1768,7 +1769,7 @@ const I18N = {
     th_param: "Parameter", th_entity: "Entity", th_value: "Value", th_status: "Status",
     opts_title: "Add-on settings",
     opts_note: "— the same as the add-on configuration page, with hints",
-    load_name: "Appliance name", load_power: "Power, kW", load_hours: "Duration, h",
+    load_name: "Appliance name", load_power: "Power, kW", load_hours: "Hours per day",
     load_window: "Allowed time", load_add: "Add appliance", load_remove: "Remove",
     inv_add: "Add inverter", inv_remove: "Remove inverter", arr_add: "Add array", arr_remove: "Remove array",
     inv_name: "Name", arr_name: "Name", arr_kwp: "Power, kWp", arr_tilt: "Tilt, °", arr_azimuth: "Azimuth, °",
@@ -1813,19 +1814,12 @@ const I18N = {
     hint_autonomy: "Estimated share of home demand without direct grid supply. Hourly imports are capped at home demand. Battery discharge counts regardless of charging source.",
     hint_generation: "Panel production divided by home consumption. Can exceed 100% when generation exceeds demand.",
     hint_pv_fact: "What the panels really produced; beside it, the difference from the forecast in kWh and percent, for today once the day is over. “Limited” means the inverter did not take all the solar for part of the day, so comparing it with the forecast would be unfair. The bar is the production relative to the best day of the period.",
-    hint_err: "How many kWh over the day the expected forecast was off. Lower is better.",
-    hint_band: "The share of hours when the actual value fell between the pessimistic and the optimistic forecast. About 80 % is good.",
     hint_reserve_kwh: "How much energy the add-on kept in the battery for a grid outage.",
     hint_raised_until: "Until when the lower limit stayed raised because of an outage series.",
     tile_days: "Over {n} d.", tile_load: "consumption", tile_pv: "solar produced", tile_grid: "bought from the grid",
     tile_lost: "solar left unused", tile_down: "without grid", hours_short: "h",
-    tile_load_err: "consumption: average miss per day", tile_pv_err: "solar: average miss per day", tile_band: "actual inside the corridor",
-    metrics_explain: "Solar is scored on the last calculation before sunrise, consumption on the last one made by 00:00. Updates during the day do not affect the score. The miss is the difference between the forecast and measured totals over eligible hours. Inside the corridor: the share of hours when the actual value fell between the pessimistic and the optimistic forecast; about 80 % is good.",
     history_explain: "The lower charge limit is the percentage the battery is not discharged below, so that a reserve stays for an outage.",
     no_change: "no change",
-    metrics_title: "How accurate the forecast is",
-    th_load_err: "Consumption: miss", th_load_band: "Consumption: in corridor",
-    th_pv_err: "Solar: miss", th_pv_band: "Solar: in corridor",
     history_title: "What the add-on advised by day",
     th_floor: "Add-on advised", th_then: "Set on the inverter", th_reserve: "Outage reserve", th_raised_until: "Hold until",
     st_running: "⏳ calculating…",
@@ -1840,7 +1834,6 @@ const I18N = {
     word_updated: "updated", word_kept: "kept the current one",
     model_load: "load", model_pv: "solar",
     last_error: "Last run error:",
-    metrics_empty: "The score appears once the first day with such a forecast is over.",
     daily_curtail_noest: "{h} h, no estimate", miss_limited: "limited", miss_partial: "Incomplete data",
     ent_ok_number: "manual number", ent_skipped: "not set", ent_missing: "not found",
     ent_not_numeric: "not numeric", ent_unexpected: "unexpected value",
@@ -1960,7 +1953,6 @@ const I18N = {
     hint_curt_loss: "Solar the panels could have produced but the inverter clipped: the battery was full and there is no grid export.",
     hint_min_soc: "The lowest battery charge of the day.",
     hint_grid_down: "How many hours of the day had no grid.",
-    hint_metrics: "How far the forecast (P50) missed by day and whether the actual value fell inside the P10–P90 range.",
     hint_history: "Which floor the add-on recommended on past days and which one was set on the inverter then.",
   },
 };
@@ -2019,7 +2011,7 @@ async function loadPrefs() {
   HIDDEN = prefs.hidden || {};
   if (prefs.lang && prefs.lang !== LANG) { setLang(prefs.lang, false); return; }
   if (!prefs.lang && langRead()) savePrefs({lang: LANG});  // carry over a choice made before
-  if (Object.keys(HIDDEN).length) load();  // redraw the charts with the saved lines
+  if (Object.keys(HIDDEN).length && panelLoaded) redrawPanel();
 }
 
 function switchLang() { setLang(LANG === "ru" ? "en" : "ru"); }
@@ -2030,15 +2022,52 @@ function setLang(value, save = true) {
   if (shadeData) renderShadeMap(shadeData);
   if (yieldData) renderArrayEnergy();
   EnergyStats.render();
-  refreshPower();
   if (save) savePrefs({lang: LANG});
   applyStatic();
-  renderOverview();
   renderEntities(lastSetup.checks);
   renderOptions(lastSetup.groups);
-  loadAddonInfo();
-  load();
-  loadSetup();
+  renderAddonInfo(addonInfo);
+  if (livePower) renderPower(livePower, powerLive, powerAt);
+  redrawPanel();
+  if (historyData) drawHistory();
+}
+
+function redrawPanel(redrawDay = true) {
+  renderOverview();
+  renderStatus(lastStatus);
+  renderTilt(lastStatus.tilt);
+  renderPvSources(lastReport?.data?.pv_sources);
+  renderJournal(lastStatus.write_journal || []);
+  if (lastReport) render(lastReport);
+  if (redrawDay && lastDayData && displayedDay && lastDayData.day === chartDay)
+    renderDayCharts(lastDayData, dayRequest, false);
+}
+
+let historyData, historyRequest;
+function loadHistory() {
+  if (historyRequest) return historyRequest;
+  historyRequest = Promise.all([
+    fetch("api/history").then(r => r.ok ? r.json() : []),
+    fetch("api/metrics").then(r => r.ok ? r.json() : {days: []}),
+    fetch("api/daily").then(r => r.ok ? r.json() : {days: []}),
+  ]).then(([reports, metrics, daily]) => {
+    historyData = {reports, savings: metrics.days || []};
+    recentDays = daily.days || [];
+    if (archiveDays && recentDays.length)
+      archiveDays = archiveDays.filter(d => d.date < recentDays[0].date).concat(recentDays);
+    document.getElementById("daily-error").hidden = true;
+    drawHistory();
+  }).catch(error => {
+    console.error(error);
+    document.getElementById("daily-error").hidden = false;
+  }).finally(() => { historyRequest = null; });
+  return historyRequest;
+}
+
+function drawHistory() {
+  renderHistory(historyData.reports);
+  renderSavings(historyData.savings);
+  renderDaily(archiveDays || recentDays);
 }
 
 const pct = v => Math.round(v * 100) + "%";
@@ -2052,38 +2081,28 @@ async function load() {
   try {
     data = await Promise.all([
       fetch("api/latest").then(r => r.ok ? r.json() : null),
-      fetch("api/history").then(r => r.ok ? r.json() : []),
       fetch("api/status").then(r => r.json()),
-      fetch("api/metrics").then(r => r.ok ? r.json() : {days: [], avg7: {}}),
-      fetch("api/daily").then(r => r.ok ? r.json() : {days: []}),
       // Today for the sun tile; a failure only takes the tile back to 24 hours.
       fetch("api/day_charts?day=0").then(r => r.ok ? r.json() : null).catch(() => null),
     ]);
   } catch (e) { console.error(e); panelOnline = false; panelLoaded = true; renderOverview(); return; }
   // The add-on answered. A failure below is the page's own (an old script in
   // the browser cache, data it did not expect): say that, not "no connection".
-  const [latest, history, status, metrics, dailyData, todayData] = data;
+  const [latest, status, todayData] = data;
   panelLoaded = true;
   const hadReport = !!lastReport;
   lastReport = latest; lastStatus = status; panelOnline = true; panelError = "";
   if (hadReport !== !!latest) refreshPower();
   lastToday = todayData && todayData.day === 0 && Array.isArray(todayData.days) ? todayOf(todayData) : null;
   try {
-    renderOverview();
-    if (chartDay === 0 && todayData) renderDayCharts(todayData, ++dayRequest);
+    if (chartDay === 0) renderDayCharts(todayData, ++dayRequest, false);
     else loadDayChart();
-    renderStatus(status);
-    renderTilt(status.tilt);
-    renderPvSources(latest?.data?.pv_sources);
-    renderReview(latest?.data || {}, metrics.days || [], status.write_journal || []);
-    recentDays = dailyData.days || [];
-    if (archiveDays && recentDays.length)
-      archiveDays = archiveDays.filter(d => d.date < recentDays[0].date).concat(recentDays);
-    renderDaily(archiveDays || recentDays);
-    renderMetrics(archiveDays || recentDays);
-    if (!document.getElementById("view-history").hidden) { EnergyStats.refresh(); loadArrayEnergy(); }
-    renderHistory(history);
-    if (latest) render(latest);
+    redrawPanel(false);
+    if (!document.getElementById("view-history").hidden) {
+      loadHistory();
+      EnergyStats.refresh();
+      loadArrayEnergy();
+    }
   } catch (e) {
     console.error(e);
     // Where it failed, for the next report: "renderLearning (:1505:40)".
@@ -2094,6 +2113,7 @@ async function load() {
 }
 
 function renderStatus(s) {
+  renderLoadControl(s.flexible || []);
   const el = document.getElementById("status");
   const parts = [];
   if (s.running) parts.push(t("st_running"));
@@ -2135,32 +2155,6 @@ function dayCell(iso, year=false) {
 }
 const tile = (cls, value, label) => "<div class='tile " + cls + "'><b>" + esc(value) + "</b>" + esc(label) + "</div>";
 
-function renderMetrics(days) {
-  const {rows, average: avg, periods=[]} = PanelState.accuracy(days);
-  const tiles = [];
-  const band = v => v == null ? "" : " · " + t("tile_band") + " " + v + "%";
-  if (avg.load) tiles.push(tile("t-home", "±" + avg.load.errorKwh + " " + t("unit_kwh"), t("tile_load_err") + band(avg.load.coveragePct)));
-  if (avg.pv) tiles.push(tile("t-sun", "±" + avg.pv.errorKwh + " " + t("unit_kwh"), t("tile_pv_err") + band(avg.pv.coveragePct)));
-  const box = document.getElementById("metrics-avg");
-  box.innerHTML = tiles.length
-    ? "<div class='tile'><b>" + esc(t("tile_days", {n: avg.days})) + "</b></div>" + tiles.join("")
-    : "<span class='muted'>" + esc(t("metrics_empty")) + "</span>";
-  for (const g of periods) {
-    box.insertAdjacentHTML('beforeend',tile("t-sun", "±" + displayNumber(g.errorKwh,2) + " " + t("unit_kwh"),
-      "PV · " + g.first + " — " + g.last + " · " + g.kwp + copyFor(" кВтп"," kWp")));
-  }
-  const cell = s => s?.total_error_kwh != null ? "±" + s.total_error_kwh + " " + t("unit_kwh") : "—";
-  const cov = s => {
-    if (s?.coverage_pct == null) return "—";
-    return "<span class='diff " + (s.coverage_pct >= 70 ? "up" : "down") + "' style='font-size:inherit;margin:0'>" + s.coverage_pct +
-      "%</span> <span class='muted'>(" + s.hours + " " + t("hours_short") + ")</span>";
-  };
-  document.getElementById("metrics").innerHTML = rows.slice().reverse().map(d =>
-    "<tr><td>" + dayCell(d.date) + "</td><td>" + cell(d.load_score) + "</td><td>" + cov(d.load_score) +
-    "</td><td>" + cell(d.pv_score) + "</td><td>" + cov(d.pv_score) + "</td></tr>"
-  ).join("");
-}
-
 let recentDays = [], archiveDays = null;
 async function toggleArchive() {
   const button = document.getElementById("daily-range");
@@ -2176,7 +2170,6 @@ async function toggleArchive() {
       archiveDays = data.days;
     }
     renderDaily(archiveDays || recentDays);
-    renderMetrics(archiveDays || recentDays);
     document.querySelector(".daily-scroll").scrollTop = 0;
   } catch {
     error.hidden = false;
@@ -2490,6 +2483,10 @@ function autoTag(source) {
 function normalizedLoad(load) {
   const item = {name: load.name || "", power_kw: Number(load.power_kw), hours: Number(load.hours)};
   if (load.window && load.window.trim()) item.window = load.window.trim();
+  if (load.mode && load.mode !== "recommend") item.mode = load.mode;
+  if (load.entity?.trim()) item.entity = load.entity.trim();
+  for (const key of ["min_soc","battery_kwh","delay_s","cooldown_s"])
+    if (load[key] != null && load[key] !== "") item[key] = Number(load[key]);
   return item;
 }
 
@@ -2497,11 +2494,27 @@ function flexibleLoadRow(load) {
   const field = (key, label, type, extra = "") => "<label><span data-i18n='" + label + "'>" + esc(t(label)) +
     "</span><input class='loadinput' data-field='" + key + "' type='" + type + "' value='" +
     esc(load[key] ?? "") + "' " + extra + " oninput='onOptionInput()'></label>";
+  const tr = copyFor;
+  const modes = [["recommend",tr("Рекомендация","Advice")],["observe",tr("Наблюдение","Observe")],
+    ["surplus",tr("Авто · по мощности","Auto · live power")],["schedule",tr("Авто · по плану","Auto · plan")]];
+  const control = (key,label,type,placeholder,attrs="") => `<label>${esc(label)}
+    <input class="loadinput" data-field="${key}" type="${type}" value="${esc(load[key] ?? "")}"
+      placeholder="${placeholder}" ${attrs} oninput="onOptionInput()"></label>`;
+  const settings = `<div class="load-controls"><label>${tr("Режим","Mode")}
+    <select class="loadinput" data-field="mode" onchange="onOptionInput()">
+    ${modes.map(([key,label])=>`<option value="${key}" ${load.mode===key?"selected":""}>${label}</option>`).join("")}</select></label>` +
+    control("entity",tr("Сущность HA","HA entity"),"text","switch.* / climate.*") +
+    control("min_soc",tr("Мин. заряд, %","Min. SOC, %"),"number",60,"min=0 max=100 step=any") +
+    control("battery_kwh",tr("АКБ в сутки, кВт·ч","Daily battery, kWh"),"number",1,"min=0 max=100 step=any") +
+    control("delay_s",tr("До пуска, с","Start delay, s"),"number",180,"min=30 max=1800") +
+    control("cooldown_s",tr("Пауза, с","Cooldown, s"),"number",900,"min=60 max=7200") +
+    '<span class="auto-note">'+tr("После сохранения аддон сможет включать и выключать этот прибор, даже если запись в инвертор отключена.",
+      "Saving allows the add-on to start and stop this appliance even when inverter writes are off.")+'</span></div>';
   return "<div class='flexload-row'>" + field("name", "load_name", "text") +
     field("power_kw", "load_power", "number", "min='0.1' max='30' step='any'") +
     field("hours", "load_hours", "number", "min='0.5' max='12' step='any'") +
     field("window", "load_window", "text", "placeholder='09:00-17:00'") +
-    "<button type='button' class='secondary' onclick='removeFlexibleLoad(this)' data-i18n='load_remove'>" + esc(t("load_remove")) + "</button></div>";
+    "<button type='button' class='secondary' onclick='removeFlexibleLoad(this)' data-i18n='load_remove'>" + esc(t("load_remove")) + "</button>" + settings + "</div>";
 }
 
 function readFlexibleLoads(container) {
@@ -3373,42 +3386,38 @@ function updateTiltPreviews() {
 
 async function saveOptions() { return saveSettings(); }
 
-async function backfillNow() {
-  const b = document.getElementById("backfill");
-  b.disabled = true; b.textContent = t("btn_backfilling");
-  try { await fetch("api/backfill", {method: "POST"}); } catch (e) {}
-  let tries = 0;
-  const timer = setInterval(async () => {
-    const s = await fetch("api/status").then(r => r.json());
-    tries++;
-    if (!s.running || tries > 200) {
-      clearInterval(timer);
-      b.disabled = false; b.textContent = t("btn_backfill");
-      load();
+async function runJob(endpoint, buttonId, label, busy, limit) {
+  const button = document.getElementById(buttonId);
+  button.disabled = true;
+  button.textContent = t(busy);
+  try {
+    await fetch("api/" + endpoint, {method: "POST"});
+    for (let i = 0; i <= limit; i++) {
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      const status = await fetch("api/status").then(r => r.json());
+      if (!status.running) break;
     }
-  }, 3000);
+  } catch (error) {
+    console.error(error);
+  } finally {
+    button.disabled = false;
+    button.textContent = t(label);
+    if (historyRequest) await historyRequest;
+    await load();
+  }
 }
 
-async function retrainNow() {
-  const b = document.getElementById("retrain");
-  b.disabled = true; b.textContent = t("btn_retraining");
-  try { await fetch("api/retrain", {method: "POST"}); } catch (e) {}
-  let tries = 0;
-  const timer = setInterval(async () => {
-    const s = await fetch("api/status").then(r => r.json());
-    tries++;
-    if (!s.running || tries > 100) {
-      clearInterval(timer);
-      b.disabled = false; b.textContent = t("btn_retrain");
-      load();
-    }
-  }, 3000);
+function backfillNow() {
+  return runJob("backfill", "backfill", "btn_backfill", "btn_backfilling", 200);
+}
+
+function retrainNow() {
+  return runJob("retrain", "retrain", "btn_retrain", "btn_retraining", 100);
 }
 
 function render(r) {
   document.getElementById("content").style.display = "block";
-  lastReport = r;
-  renderOverview();
+
   // Older reports have no short summary: show their full text as before.
   document.getElementById("noticetext").textContent = r.summary || r.notification;
   document.getElementById("noticefull").hidden = !(r.summary || r.notification);
@@ -3627,20 +3636,8 @@ function renderHistory(items) {
   }).join("");
 }
 
-async function recalc() {
-  const b = document.getElementById("refresh");
-  b.disabled = true; b.textContent = t("btn_recalcing");
-  try { await fetch("api/run", {method: "POST"}); } catch (e) {}
-  let tries = 0;
-  const timer = setInterval(async () => {
-    const s = await fetch("api/status").then(r => r.json());
-    tries++;
-    if (!s.running || tries > 60) {
-      clearInterval(timer);
-      b.disabled = false; b.textContent = t("btn_recalc");
-      load();
-    }
-  }, 3000);
+function recalc() {
+  return runJob("run", "refresh", "btn_recalc", "btn_recalcing", 60);
 }
 
 // When the summary tiles apply: the plan's first hour and its 24 h window,
@@ -3900,6 +3897,7 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
 
 // The day of an api/day_charts answer with the moment its figures were read.
 const todayOf = data => data.days[0] ? Object.assign({now_utc: data.now_utc}, data.days[0]) : null;
+let lastDayData;
 let dayRequest = 0;  // only the latest request may draw: fast clicks end on the last day asked
 function loadDayChart() {
   const id = ++dayRequest;
@@ -3913,9 +3911,10 @@ function dayArrows() {
   prev.setAttribute("aria-label", t("day_prev")); next.setAttribute("aria-label", t("day_next"));
 }
 
-function renderDayCharts(data, id) {
+function renderDayCharts(data, id, updateOverview = true) {
   const reply = PanelState.dayReply(data, id, dayRequest);
   if (reply === "stale") return;
+  lastDayData = data;
   const card = document.getElementById("daycard");
   if (reply === "error") {
     // Before the first chart there is nothing to keep; after it, keep the
@@ -3931,7 +3930,7 @@ function renderDayCharts(data, id) {
   chartDay = data.day ?? chartDay;  // the server may have clamped the offset
   chartDayRange = [data.min_day ?? 0, data.max_day ?? 1];
   const day = PanelState.chartForecast(todayOf(data));
-  if (chartDay === 0) { lastToday = todayOf(data); renderOverview(); }  // one answer for the tile and the chart
+  if (updateOverview && chartDay === 0) { lastToday = todayOf(data); renderOverview(); }  // one answer for the tile and the chart
   dayArrows();
   displayedDay = day;
   updateCurrentReadings(day, livePower);
@@ -4036,16 +4035,21 @@ function applyHints() {
   window.addEventListener("scroll", hide, {passive: true});
 }
 
+let addonInfo = {};
 async function loadAddonInfo() {
   try {
-    const info = await fetch("api/addon").then(r => r.ok ? r.json() : {});
-    document.getElementById("addoncard").hidden = !info.slug;
-    if (!info.slug) return;
-    document.getElementById("sidebar-link").checked = !!info.ingress_panel;
-    document.getElementById("sidebar-link").disabled = !info.ingress;
-    document.getElementById("addon-instance").textContent =
-      t("addon_instance", {name: info.name || "", slug: info.slug, version: info.version || ""});
+    addonInfo = await fetch("api/addon").then(r => r.ok ? r.json() : {});
+    renderAddonInfo(addonInfo);
   } catch (e) { console.error(e); }
+}
+
+function renderAddonInfo(info) {
+  document.getElementById("addoncard").hidden = !info.slug;
+  if (!info.slug) return;
+  document.getElementById("sidebar-link").checked = !!info.ingress_panel;
+  document.getElementById("sidebar-link").disabled = !info.ingress;
+  document.getElementById("addon-instance").textContent =
+    t("addon_instance", {name: info.name || "", slug: info.slug, version: info.version || ""});
 }
 
 async function setSidebarLink(box) {

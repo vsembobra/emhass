@@ -61,7 +61,6 @@ def test_single_report_matches_baseline(fake_site, monkeypatch):  # noqa: F811
     for key in ("capacity_kwh", "min_soc_pct", "max_discharge_kw", "discharge_efficiency"):
         assert limits[key] == pytest.approx(replay["options"][key])
     report["data"].pop("weather_comparison")  # added in 0.43.0
-    report["data"].pop("forecast_horizons")
     report["data"].pop("pv_sources")
     checks = report["data"]["entity_checks"]
     [counter] = [c for c in checks if c["key"] == "entity_pv_counter"]

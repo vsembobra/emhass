@@ -4,6 +4,7 @@ The compressed file is authoritative once atomically published. Legacy input is
 still readable; training rows and quality flags are never aged out here.
 """
 
+import copy
 import gzip
 import io
 import json
@@ -11,6 +12,8 @@ import os
 import tempfile
 import threading
 import zlib
+from collections import OrderedDict
+from functools import wraps
 from pathlib import Path
 
 import weather_models
@@ -31,6 +34,76 @@ def compressed(path: Path) -> Path:
 
 def exists(path: Path) -> bool:
     return compressed(path).is_file() or path.is_file()
+
+
+def _stamp(path):
+    st = path.stat()
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _file_version(path):
+    for candidate in (compressed(path), path):
+        try:
+            return candidate, _stamp(candidate)
+        except FileNotFoundError:
+            continue
+    return None
+
+
+def _cached_reader(version, limit):
+    """Keep only the latest stable snapshot per key. Serialize concurrent misses."""
+    def decorate(read):
+        cache = OrderedDict()
+        lock = threading.Lock()
+
+        @wraps(read)
+        def cached(*key):
+            with lock:
+                current = version(*key)
+                if current is not None and key in cache and cache[key][0] == current:
+                    cache.move_to_end(key)
+                    return cache[key][1]
+                cache.pop(key, None)
+                value = read(*key)
+                if current is not None and value is not None and version(*key) == current:
+                    cache[key] = current, value
+                    if len(cache) > limit:
+                        cache.popitem(last=False)
+                return value
+
+        return cached
+
+    return decorate
+
+
+def cached_file(limit=1):
+    """For read-only results from one logical JSON/JSONL path."""
+    return _cached_reader(_file_version, limit)
+
+
+def _model_version(loader, directory):
+    try:
+        return _stamp(directory / "bundle.json"), tuple(
+            (p.name, _stamp(p)) for p in sorted(directory.glob("*_q*.txt"))
+        )
+    except FileNotFoundError:
+        return None
+
+
+@_cached_reader(_model_version, limit=12)
+def _weights(loader, directory):
+    return loader(directory)
+
+
+def load_model(loader, directory):
+    # Tilt updates replace geometry on the bundle. Only share immutable
+    # inference weights, never a working bundle or a model used for training.
+    return copy.copy(_weights(loader, directory))
+
+
+@cached_file()
+def line_count(path):
+    return len(read_text(path).splitlines())
 
 
 def read_bytes(path: Path) -> bytes:

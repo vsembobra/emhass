@@ -68,6 +68,7 @@ from emhass.pv_quantiles import (
     PvQuantileBundle,
     clear_sky_power_kw,
     plane_power_kw,
+    solar_cache,
 )
 from emhass.reserve import (
     LoadObservation,
@@ -207,7 +208,7 @@ def inverter_set_fingerprint(ent: dict) -> str | None:
 
     Sorted, so reordering the extra inverters keeps the set (and its history).
     """
-    if len(ent["inverters"]) <= 1:
+    if len(ent["inverters"]) <= 1 and not ent.get("ct_backup") and ent.get("backup_layout") != "whole":
         return ent.get("pv_source")
     sensors = {field: sorted(map(list, pairs)) for field, pairs in ent["sum_sensors"].items()}
     identity = [sensors, sorted(ent["export_counters"])]
@@ -228,6 +229,19 @@ def bundle_inverter_set(directory: Path) -> str | None:
         return json.loads((Path(directory) / MODEL_SET_FILE).read_text(encoding="utf-8"))["inverter_set"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def load_basis(opts):
+    """Keep forecasts trained for different consumption targets separate."""
+    layout = (opts or {}).get("backup_layout", "auto")
+    return layout if layout in ("partial", "flexible") else "auto"
+
+
+def bundle_load_basis(directory):
+    try:
+        return json.loads((Path(directory) / MODEL_SET_FILE).read_text()).get("load_basis", "auto")
+    except (OSError, ValueError, AttributeError):
+        return "auto"
 
 
 def _role_pairs(ent: dict, field: str) -> list[tuple[str, float]]:
@@ -304,7 +318,19 @@ def resolve_entities(opts: dict) -> dict:
                 "tou_grid_charge": _zone_entities(charge_tpl, zones) if charge_tpl.strip() else [],
             }
         )
+    # Load already includes non-backup consumers. Never add CTs to it.
+    layout = opts.get("backup_layout", "auto")
+    phases = settings_lists.ct_pairs(opts.get("ct_power_pairs"))
+    total = sum_sensors["load_kw"]
+    derived = bool(phases and layout != "whole" and sum_sensors["critical_load_kw"] == total)
+    if layout == "whole":
+        sum_sensors["critical_load_kw"] = total
+    elif derived:
+        sum_sensors["critical_load_kw"] = total + [
+            part for ext, internal in phases for part in ((ext, -0.001), (internal, 0.001))
+        ]
     return {
+        "backup_layout": layout, "ct_pairs": phases, "ct_backup": derived,
         "banks": settings_lists.battery_banks(opts),
         "topology": opts.get("inverter_topology", "single"),
         "pv_source": opts.get("_pv_source"),
@@ -312,7 +338,7 @@ def resolve_entities(opts: dict) -> dict:
         "sum_sensors": sum_sensors,
         "export_counters": export_counters,
         "mean_sensors": {
-            field: (opts[key], scale)
+            field: (total[0] if field == "critical_load_kw" and layout == "whole" else (opts[key], scale))
             for field, (key, scale) in MEAN_SENSOR_FIELDS.items()
         },
         "soc": opts["entity_battery_soc"],
@@ -378,7 +404,7 @@ def ha_get(path: str, timeout: float = 180, *, fresh: bool = False):
         return json.load(response)
 
 
-def ha_service(domain: str, service: str, payload: dict) -> None:
+def ha_service(domain: str, service: str, payload: dict, *, timeout=60) -> None:
     if domain != "persistent_notification":
         drop_states()  # a write: what follows must read the device live
     request = urllib.request.Request(
@@ -386,7 +412,7 @@ def ha_service(domain: str, service: str, payload: dict) -> None:
         data=json.dumps(payload).encode(),
         headers={"Authorization": f"Bearer {_token()}", "Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(request, timeout=60):
+    with urllib.request.urlopen(request, timeout=timeout):
         pass
 
 
@@ -766,10 +792,12 @@ def build_audit_rows(history, hours, latitude, longitude, ent, max_charge_kw=Non
         for field, samples in means.items():
             row[field] = hourly_mean(samples, hour)
         row.update(constants)
+        ups_parts = []
         for field, parts in summed.items():
-            row[field] = sum_parts(
-                [v if kind == "const" else hourly_mean(v, hour) for kind, v in parts]
-            )
+            values = [v if kind == "const" else hourly_mean(v, hour) for kind, v in parts]
+            row[field] = sum_parts(values)
+            if field == "critical_load_kw":
+                ups_parts = values
         soc_inside = [v for at, v in soc if hour <= at < hour + timedelta(hours=1)]
         soc_hour = [v for v in soc_inside if v is not None]
         carried_soc = None if soc_inside else _carried(soc, hour)
@@ -817,12 +845,33 @@ def build_audit_rows(history, hours, latitude, longitude, ent, max_charge_kw=Non
             row["raw_grid_status"] = "outside_history"
             row["grid_quality"] = "low_grid_voltage" if low_voltage else "voltage_not_flagged"
 
+        _check_ct_backup(row, ent, ups_parts)
         apply_quality_filters(row, max_charge_kw)
         row["split"] = "live"
         if fingerprint is not None:
             row["inverter_set"] = fingerprint
         rows.append(row)
     return rows
+
+
+def valid_ct_parts(values, count):
+    # Last two signed contributions per phase are -external and +internal.
+    parts = values[-2 * count:]
+    return (len(parts) == 2 * count and None not in parts
+            and all(a + b <= .05 for a, b in zip(parts[::2], parts[1::2], strict=True)))
+
+
+def _check_ct_backup(row, ent, parts):
+    if not ent.get("ct_backup"):
+        return
+    total, ups = row.get("load_kw"), row.get("critical_load_kw")
+    if (total is None or ups is None or total < 0 or ups < -0.05 or ups > total + 0.05
+            or not valid_ct_parts(parts, len(ent["ct_pairs"]))):
+        # Missing/reversed CT must never imply zero reserve.
+        row["critical_load_kw"] = total
+        row["backup_uncertain"] = True
+    else:
+        row["critical_load_kw"] = min(total, max(0.0, ups))
 
 
 def apply_quality_filters(row: dict, max_charge_kw=None) -> None:
@@ -918,7 +967,16 @@ def _rows_for_hours(site, ent, hours: list) -> list[dict]:
 
 
 def _read_audit() -> pd.DataFrame:
-    audit = data_store.read_frame(DATA / "hourly_audit.jsonl")
+    return read_audit(DATA)
+
+
+def read_audit(root: Path) -> pd.DataFrame:
+    return _prepared_audit(root / "hourly_audit.jsonl").copy()
+
+
+@data_store.cached_file()
+def _prepared_audit(path: Path) -> pd.DataFrame:
+    audit = data_store.read_frame(path)
     # Writers disagree on spelling ("…Z" vs "+00:00"); mixed parses both.
     audit["start_utc"] = pd.to_datetime(audit["start_utc"], utc=True, format="mixed")
     return clear_false_curtailment(audit.set_index("start_utc").sort_index())
@@ -1177,6 +1235,7 @@ def statistics_rows(
     rows = []
     for current, elevation in zip(hours, elevations, strict=True):
         row = {"start_utc": current.isoformat().replace("+00:00", ".000Z")}
+        ups_parts = []
         for field in ent["mean_sensors"]:
             parts = []
             for entity, scale in _role_pairs(ent, field):
@@ -1187,6 +1246,8 @@ def statistics_rows(
                 value = stat(entity, "mean")
                 parts.append(None if value is None else value * scale)
             row[field] = sum_parts(parts)
+            if field == "critical_load_kw":
+                ups_parts = parts
         soc_mean = site_soc(ent, lambda sensor: stat(sensor, "mean"))
         # Independent hourly peaks need not coincide. Do not infer a full charge.
         soc_max = soc_mean if ent.get("banks") else stat(ent["soc"], "max")
@@ -1219,6 +1280,7 @@ def statistics_rows(
         ]
         if not any(master_has):
             continue  # no statistics for this hour at all
+        _check_ct_backup(row, ent, ups_parts)
         apply_quality_filters(row, max_charge_kw)
         row["split"] = "statistics"
         if fingerprint is not None:
@@ -1691,7 +1753,7 @@ def forecast_load(
         # the model never saw, and it pulled the forecast for the same hours
         # of the next day down. Rows kept from another inverter set (a partial
         # sum) are no targets either.
-        grid.loc[~learning.load_target_mask(audit), "load_kw"] = np.nan
+        grid["load_kw"] = learning.actual_series(audit, "load")
     # Complete UTC hourly grid: audit holes (and hours between the last audit
     # row and issue) become NaN rows, so shift(24) means 24 hours. Without it
     # the model rejects the grid and the run silently takes the fallback.
@@ -1793,7 +1855,8 @@ def _hindsight(report, audit, starts, opts):
     horizon at the day's end, spends the battery differently and showed
     1-3 kWh of "forecast error" even with a perfect forecast.
     """
-    load = pd.to_numeric(audit["load_kw"], errors="coerce").reindex(starts)
+    field = "critical_load_kw" if load_basis(opts) == "flexible" else "load_kw"
+    load = pd.to_numeric(audit[field], errors="coerce").reindex(starts)
     pv = pd.to_numeric(audit["pv_measured_kw"], errors="coerce").reindex(starts)
     soc = pd.to_numeric(audit["soc_mean"], errors="coerce").reindex(starts[:1])
     replay = report.get("replay")
@@ -1844,7 +1907,7 @@ def update_metrics(audit: pd.DataFrame, tz: ZoneInfo, opts: dict | None = None) 
         starts = pd.DatetimeIndex(pd.to_datetime(hourly["starts_utc"], utc=True))
         if len(starts) != HORIZON_HOURS or starts[-1] > audit_end or starts[0] < audit.index[0]:
             continue  # horizon not fully observed yet
-        actual_load = audit["load_kw"].where(learning.load_target_mask(audit)).reindex(starts)
+        actual_load = learning.actual_series(audit, "load").reindex(starts)
         actual_pv = learning.actual_series(audit, "pv").reindex(starts)
         entry = {
             "score_version": 2,
@@ -2815,7 +2878,7 @@ def weather_hour(weather: pd.DataFrame | None, hour) -> dict | None:
 
 def _day_ahead_hour(issue) -> dict | None:
     try:
-        return learning.day_ahead(learning.read_forecast_log(DATA / "forecast_log.jsonl"), issue)
+        return learning.day_ahead(learning.forecast_snapshot(DATA / "forecast_log.jsonl"), issue)
     except Exception:
         return None
 
@@ -3397,7 +3460,7 @@ def _fallback_load_prediction(audit: pd.DataFrame, starts: pd.DatetimeIndex, tz)
     no history at all. Bands are deliberately wide (±40/50 %) so downstream
     planning stays conservative until LightGBM takes over.
     """
-    hist = audit["load_kw"].where(learning.load_target_mask(audit)).dropna()
+    hist = learning.actual_series(audit, "load").dropna()
     if len(hist):
         local = hist.index.tz_convert(tz)
         groups = [local.day_of_week, local.hour]
@@ -3840,7 +3903,7 @@ def _validate_wiring(opts: dict, changes: dict, lang: str) -> None:
         if isinstance(error, settings_lists.WiringError) and error.key in changes:
             raise OptionErrors({error.key: str(error)}) from error
         keys = [k for k in changes if _INVERTER_EDIT.match(k)]
-        related = ("battery_layout", "entity_battery_soc", "capacity_kwh", "extra_inverters",
+        related = ("entity_load_power", "entity_critical_load_power", "backup_layout", "ct_power_pairs", "battery_layout", "entity_battery_soc", "capacity_kwh", "extra_inverters",
                    "extra_pv_arrays", "panel_name", "panel_mppt", "panel_start", "pv_history", "panel_inverter", "inverter_topology",
                    "entity_pv_counter", "entity_export_counter", "entity_pv_power")
         keys.extend(k for k in related if k in changes)
@@ -3852,7 +3915,7 @@ def _validate_wiring(opts: dict, changes: dict, lang: str) -> None:
 def validate_options(changes: dict, lang: str = "ru") -> dict[str, str]:
     """Errors the panel shows next to each field while typing; nothing is saved."""
     filtered, cleared, _, errors = _check_changes(changes, lang)
-    wiring = {"entity_pv_counter", "entity_export_counter", "entity_pv_power",
+    wiring = {"entity_load_power", "entity_critical_load_power", "backup_layout", "ct_power_pairs", "entity_pv_counter", "entity_export_counter", "entity_pv_power",
               "extra_pv_arrays", "panel_name", "panel_mppt", "panel_start", "pv_history", "panel_inverter", "extra_inverters", "inverter_topology", "battery_layout", "entity_battery_soc"}
     if not errors and (filtered.keys() | set(cleared)) & wiring:
         opts = {**options(), **filtered}
@@ -4315,7 +4378,6 @@ class Forecast:
     pv_p50_before_snow: list[float]
     comparison: dict | None
     candidates: dict
-    horizons: dict
     pv_p50_before_nowcast: list[float]
     pv_day: dict | None
     pv_day2: dict | None
@@ -4444,12 +4506,40 @@ def _ecmwf_curve(directory, inputs, opts, inverter_set):
         return None
     if bundle_inverter_set(directory) != inverter_set:
         return None
-    bundle = PvQuantileBundle.load(directory)
+    bundle = data_store.load_model(PvQuantileBundle.load, directory)
     if geometry_changed(bundle.geometry, opts) or not pv_periods.compatible(directory, opts):
         return None
     refresh_tilts(bundle, opts)
     power = bundle.predict(inputs).pv_p50_kw.where(inputs.poa_forecast_kw.notna())
     return [round(float(v), 4) if np.isfinite(v) and v >= 0 else None for v in power]
+
+
+def _saved_comparison(model, site):
+    """The last downloaded comparison weather for this place, of any hour, or None."""
+    try:
+        saved = data_store.read_json(DATA / f"comparison_{model}.json")
+        if saved["key"][1:] != [site["latitude"], site["longitude"]]:
+            return None
+        return _weather_frame(saved["payload"])
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def _simple_curve(auto, frame, directory, geometry, site, opts, inverter_set, starts):
+    """Plain mean of the Auto and ECMWF models. Logged for comparison, never planned on.
+
+    Without a fresh ECMWF frame the saved one serves. An hour with no ECMWF
+    value stays empty: Auto alone is not the average.
+    """
+    if frame is None:
+        weather = _saved_comparison("ecmwf", site)
+        if weather is None:
+            return None
+        frame = pv_weather_frame(geometry, weather, starts)
+    ecmwf = _ecmwf_curve(directory, frame, opts, inverter_set)
+    if ecmwf is None:
+        return None
+    return [None if b is None else round((a + b) / 2, 4) for a, b in zip(auto, ecmwf, strict=True)]
 
 
 def _weather_trace(weather, starts):
@@ -4506,6 +4596,7 @@ def _compare_weather(site, opts, starts, bundle, auto, log, audit, issue, tz, fr
     return comparison, candidates, mixed.tolist()
 
 
+@solar_cache()
 def _forecast(
     opts: dict, ent: dict, site: dict, tz, audit: pd.DataFrame, issue: datetime, starts_plan
 ) -> tuple[pd.DataFrame, Forecast]:
@@ -4525,13 +4616,17 @@ def _forecast(
     # Snow on the panels (see snow.py): the state follows the weather and the
     # measured PV, and covered hours leave the PV targets before anything
     # below learns from them. Never let it break the plan.
+    log = learning.forecast_snapshot(DATA / "forecast_log.jsonl")
     snow_state, snow_error = None, None
     try:
+        # A full battery or a saturated charger can imitate snow on the panels.
+        snow_audit = audit.copy()
+        snow_audit.loc[pv_sink_limited_mask(audit, opts.get("max_charge_kw")), "possible_pv_curtailment"] = True
         snow_state = snow.update(
             snow.load_state(DATA / snow.STATE_FILE),
             weather,
-            audit,
-            learning.read_forecast_log(DATA / "forecast_log.jsonl"),
+            snow_audit,
+            log,
             issue,
             [(a.tilt_at if a.tilt_schedule else a.tilt_deg, a.kwp) for a in _pv_planes({**opts, **site})],
         )
@@ -4541,15 +4636,18 @@ def _forecast(
             _write_audit(snow.mark_audit(_read_audit(), snow_state, issue)[0])
     except Exception as exc:
         snow_state, snow_error = None, _failure(exc)
+    audit.attrs["backup_layout"] = opts.get("backup_layout", "auto")
     load_method = "model"
     load_fallback_reason = None
     # A model of another inverter set learned part of today's sums (after an
     # inverter is added, about half the load): the fallback is safer.
     inverter_set = inverter_set_fingerprint(ent)
     try:
-        load_bundle = LoadQuantileBundle.load(models_dir / "load_quantiles_v1")
+        load_bundle = data_store.load_model(LoadQuantileBundle.load, models_dir / "load_quantiles_v1")
         if bundle_inverter_set(models_dir / "load_quantiles_v1") != inverter_set:
             raise ValueError(OTHER_SET_REASON)
+        if bundle_load_basis(models_dir / "load_quantiles_v1") != load_basis(opts):
+            raise ValueError("Изменился состав прогнозируемой нагрузки")
         load_prediction = forecast_load(load_bundle, audit, starts_plan, issue, weather)
     except (OSError, ValueError, KeyError) as exc:
         models_learning = True
@@ -4560,7 +4658,7 @@ def _forecast(
     pv_bundle = None
     pv_fallback_reason = None
     try:
-        pv_bundle = PvQuantileBundle.load(models_dir / PV_MODEL)
+        pv_bundle = data_store.load_model(PvQuantileBundle.load, models_dir / PV_MODEL)
     except (OSError, ValueError):
         models_learning = True
     if pv_bundle is not None and bundle_inverter_set(models_dir / PV_MODEL) != inverter_set:
@@ -4585,9 +4683,8 @@ def _forecast(
         pv_p90 = [0.0] * PLAN_HOURS
     elif pv_bundle is not None:
         refresh_tilts(pv_bundle, opts)
-        pv_prediction = pv_bundle.predict(
-            pv_weather_frame(pv_bundle.geometry, weather, starts_plan)
-        )
+        inputs = pv_weather_frame(pv_bundle.geometry, weather, starts_plan)
+        pv_prediction = pv_bundle.predict(inputs)
         pv_p10 = [float(pv_prediction["pv_p10_kw"].iloc[i]) for i in range(PLAN_HOURS)]
         pv_p50 = [float(pv_prediction["pv_p50_kw"].iloc[i]) for i in range(PLAN_HOURS)]
         pv_p90 = [float(pv_prediction["pv_p90_kw"].iloc[i]) for i in range(PLAN_HOURS)]
@@ -4617,7 +4714,6 @@ def _forecast(
     raw_load = tuple(
         load_prediction[f"load_{q}_kw"].to_numpy(dtype=float).tolist() for q in ("p10", "p50", "p90")
     )
-    log = learning.read_forecast_log(DATA / "forecast_log.jsonl")
     scope = pv_scope(site, opts, inverter_set, pv_method)
     pv_log = [e for e in log if e.get("pv_scope") == scope]
     changed_site = bool(log and log[-1].get("pv_scope") != scope)
@@ -4646,11 +4742,6 @@ def _forecast(
                 pv_p10, pv_p50, pv_p90 = mixed
             except Exception as exc:
                 print(f"Weather comparison skipped: {exc}", flush=True)
-    try:
-        horizons = review.horizons(log, audit, issue, tz, pv_scope=scope)
-    except (TypeError, KeyError, ValueError) as exc:
-        print(f"Forecast metrics skipped: {exc}", flush=True)
-        horizons = {}
     raw_pv = (list(pv_p10), list(pv_p50), list(pv_p90))
     calibrations: dict = {}
     drift: dict = {}
@@ -4686,7 +4777,7 @@ def _forecast(
 
     try:
         calibrations, drift = learning.self_correct(
-            learning.read_forecast_log(DATA / "forecast_log.jsonl"),
+            log,
             audit,
             tz,
             issue,
@@ -4823,7 +4914,8 @@ def _forecast(
     if weather is not None:
         try:
             geometry = pv_bundle.geometry if pv_bundle else site_pv_geometry({**opts, **site})
-            inputs = pv_weather_frame(geometry, weather, starts_plan)
+            if pv_bundle is None:
+                inputs = pv_weather_frame(geometry, weather, starts_plan)
             shadow = dict(candidates, issue_utc=issue.isoformat(), starts_utc=[t.isoformat() for t in starts_plan],
                           pv={"p50": raw_pv[1]}, solcast=solcast_block)
             for name, col in (("physical_kw", "poa_forecast_kw"), ("cloud_pct", "cloud_cover_pct")):
@@ -4835,7 +4927,8 @@ def _forecast(
             mixed, corrected = pv_lab.predict(shadow, scores, recent, ceiling)
             # Keep the original curve even after promotion so rollback is scored fairly.
             shadow.update(baseline_kw=list(pv_p50), shadow_mix=mixed, shadow_nowcast=corrected)
-            blocked = weather_stale or pv_method != "model" or snow_loss_pct > 0
+            snow_active = bool((snow_left < 1.0).any())
+            blocked = weather_stale or pv_method != "model" or snow_active
             key = trace["mppt_scope"]
             curve = None
             if key and not blocked:
@@ -4861,7 +4954,7 @@ def _forecast(
                 weather_dir = models_dir / PV_MODEL / "weather"
                 if (weather_dir / "bundle.json").exists():
                     try:
-                        alternative = PvQuantileBundle.load(weather_dir).predict(inputs).pv_p50_kw
+                        alternative = data_store.load_model(PvQuantileBundle.load, weather_dir).predict(inputs).pv_p50_kw
                         if np.isfinite(alternative).all():
                             trace["weather_version"] = learning.bundle_version(weather_dir)
                             candidates["weather_kw"] = shadow["weather_kw"] = alternative.round(4).tolist()
@@ -4893,10 +4986,31 @@ def _forecast(
                         candidates.update(v3_kw=pure, ecmwf_kw=shadow["ecmwf_kw"])
                 except Exception as exc:
                     print(f"Ensemble V3 unavailable: {exc}", flush=True)
-            summary = pv_lab.summary(shadow, selected, weather_stale)
             if not blocked:
-                candidates.update(pv_p90_before_calibration=np.round(pv_p90, 4).tolist(),
+                candidates.update(pv_p10_before_calibration=list(pv_p10),
+                                  pv_p90_before_calibration=list(pv_p90),
                                   pv_ceiling_kw=np.round(ceiling, 4).tolist())
+            elif weather_stale and pv_method == "model" and not snow_active:
+                trace["nowcast"] = pv_nowcast is not None
+                selected, trace["retained"] = ensemble_v3.retain_fresh(
+                    pv_log, shadow, selected, pv_p10, pv_p90
+                )
+            summary = pv_lab.summary(shadow, selected, weather_stale)
+            # Comparison only. The plan never reads this curve.
+            if model == "auto" and pv_method == "model" and not snow_active:
+                try:
+                    simple = _simple_curve(trace["provider_p50"], frames.get("ecmwf"), models_dir / ECMWF_MODEL,
+                                           geometry, site, opts, inverter_set, starts_plan)
+                    if simple is not None:
+                        candidates["simple_kw"] = simple
+                    # Each row pairs both forecasts, so runs of earlier panel settings still count.
+                    summary["simple"] = pv_lab.score_simple(log, actual, issue)
+                    if simple is not None and None not in simple[:24]:
+                        summary["simple"]["kwh"] = round(sum(simple[:24]), 2)
+                except Exception as exc:
+                    print(f"Simple average skipped: {exc}", flush=True)
+            if not blocked:
+                pv_p10, summary["lower"] = ensemble_v3.calibrate_lower(pv_log, shadow, actual, pv_p10)
                 pv_p90, summary["upper"] = ensemble_v3.calibrate_upper(
                     pv_log, shadow, actual, pv_p90, ceiling
                 )
@@ -4974,7 +5088,6 @@ def _forecast(
         pv_p50_before_snow=pv_p50_before_snow,
         comparison=comparison,
         candidates=candidates,
-        horizons=horizons,
         pv_p50_before_nowcast=pv_p50_before_nowcast,
         pv_day=pv_day,
         pv_day2=pv_day2,
@@ -5038,7 +5151,7 @@ def _outage_reserve(
     if tuner.due(DATA):
         try:
             tuning = tuner.tune(
-                audit, learning.read_forecast_log(DATA / "forecast_log.jsonl"), opts, tz, issue, soh
+                audit, learning.forecast_snapshot(DATA / "forecast_log.jsonl"), opts, tz, issue, soh
             )
             tuner.save(DATA, tuning)
         except Exception as error:  # tuning is advisory; the plan runs on the default mode
@@ -5154,7 +5267,7 @@ def _outage_reserve(
     )
 
 
-def _log_forecast(issue: datetime, starts_plan, forecast: Forecast, reserve: OutageReserve, night_start=None) -> None:
+def _log_forecast(issue: datetime, starts_plan, forecast: Forecast, reserve: OutageReserve) -> None:
     """Append this run's raw forecasts and what the plan used to the forecast
     log (self-correction, the tuner and the day-ahead sensors read it)."""
     try:
@@ -5171,7 +5284,6 @@ def _log_forecast(issue: datetime, starts_plan, forecast: Forecast, reserve: Out
                 versions=forecast.model_versions,
                 extras={
                     **forecast.candidates,
-                    "night_start_utc": night_start,
                     "outage_regime": bool(reserve.regime["active"]),
                     "load_fallback_reason": forecast.load_fallback_reason,
                     # Without weather the planner assumes zero PV. It isn't a forecast.
@@ -5949,7 +6061,6 @@ def _build_report(facts: RunFacts, lines: list[str], summary: list[str]) -> dict
             "weather_model": forecast.model,
             **({"weather_comparison": forecast.comparison} if forecast.comparison else {}),
             **({"pv_sources": forecast.candidates["source_summary"]} if "source_summary" in forecast.candidates else {}),
-            "forecast_horizons": forecast.horizons,
             "weather_stale": forecast.weather_stale,
             "models_learning": forecast.models_learning,
             "load_method": forecast.load_method,
@@ -6211,6 +6322,7 @@ def run(
     # the retrain reads them, or the nowcast, the stage checks and the Solcast
     # blend would have no measured PV for hours the model was trained on.
     audit = assume_no_export(audit, ent, opts.get("max_charge_kw"))
+    audit.attrs["backup_layout"] = opts.get("backup_layout", "auto")
     new_transitions = update_outage_log(ent)
 
     issue = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
@@ -6226,12 +6338,8 @@ def run(
     inverter = _inverter_view(opts, ent, audit, issue, starts, tz, caps, reserve)
     bms = _bms_calibration(opts, audit, issue, starts, tz, reserve, inverter)
     optimizer_plan, optimizer_error = _optimize(opts, starts_plan, forecast, reserve, inverter, bms)
-    night_start = None
-    if optimizer_plan and optimizer_plan.get("tariff_enabled") and not optimizer_plan.get("floor_relaxed"):
-        runs = optimize.cheap_runs(starts_plan, tz, optimize._cheap_windows(opts))
-        night_start = next((starts_plan[i].isoformat() for i, _ in runs if 0 < i < 24), None)
     if not preview:
-        _log_forecast(issue, starts_plan, forecast, reserve, night_start)
+        _log_forecast(issue, starts_plan, forecast, reserve)
     flexible, autonomy_hours, outage_now = _outlook(
         opts, starts, tz, forecast, reserve, inverter, optimizer_plan
     )

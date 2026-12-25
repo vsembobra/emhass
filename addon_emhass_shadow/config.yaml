@@ -62,11 +62,19 @@ schema:
   solcast_api_key: password?
   solcast_rooftop_id: str?
   solcast_daily_calls: int(1,50)?
+  backup_layout: list(auto|whole|partial|flexible)?
+  ct_power_pairs: str?
   deferrable_loads:
     - name: str
       power_kw: float(0.1,30)
       hours: float(0.5,12)
       window: str?
+      mode: list(recommend|observe|surplus|schedule)?
+      entity: str?
+      min_soc: float(0,100)?
+      battery_kwh: float(0,100)?
+      delay_s: int(30,1800)?
+      cooldown_s: int(60,7200)?
   battery_layout: list(shared|separate)?
   inverter_topology: list(single|parallel|independent)?
   extra_inverters:
@@ -327,9 +335,15 @@ translations:
       publish_sensors:
         name: Публиковать сенсоры
         description: "Создавать в Home Assistant сенсоры sensor.emhass_shadow_*: рекомендуемый пол SOC, автономия батареи в часах и время старта каждой переносимой нагрузки — для ваших автоматизаций. Это не запись в инвертор. Выключено = только уведомление."
+      backup_layout:
+        name: Резервирование дома
+        description: "auto использует доступные измерения. whole резервирует весь дом, partial только ветку UPS. flexible исключает все приборы вне UPS также из базового прогноза."
+      ct_power_pairs:
+        name: Фазы CT
+        description: "Датчики активной мощности в Вт, внешний и внутренний через пробел для каждой фазы. Пары разделяются запятыми."
       deferrable_loads:
         name: Переносимые нагрузки
-        description: "Приборы, которые можно включать в любое время в своём окне: бойлер, стиральная машина, насос. Для каждого: name — название, power_kw — мощность, hours — сколько часов в сутки работать, window — допустимое окно ЧЧ:ММ-ЧЧ:ММ (пусто = весь день). Аддон подберёт время, когда они будут работать на солнце, которое иначе ушло бы в усечение."
+        description: "Задайте мощность, часы работы и окно. recommend и observe не включают прибор. surplus и schedule управляют switch или climate независимо от записи в инвертор."
       battery_layout:
         name: Подключение АКБ
         description: "shared — общая ёмкость. separate — задайте capacity_kwh и датчик SOC каждого инвертора. Нагрузка и план общие."
@@ -548,9 +562,15 @@ translations:
       publish_sensors:
         name: Publish sensors
         description: "Create sensor.emhass_shadow_* in Home Assistant: recommended SOC floor, battery autonomy in hours and the start time of every flexible load, for your automations. This is not an inverter write. Off = notification only."
+      backup_layout:
+        name: House backup
+        description: "auto uses available measurements. whole backs up the entire house. partial backs up the UPS circuit. flexible also excludes all non-UPS loads from the baseline forecast."
+      ct_power_pairs:
+        name: CT phases
+        description: "Active power in W. Enter the external and internal sensors separated by a space for each phase. Separate pairs with commas."
       deferrable_loads:
         name: Flexible loads
-        description: "Appliances that may run at any time inside their window: water heater, washer, pump. For each: name, power_kw, hours per day, window HH:MM-HH:MM (empty = all day). The add-on picks the time they run on sun that would otherwise be curtailed."
+        description: "Set power, daily hours and an optional window. recommend and observe never start devices. surplus and schedule control switch or climate independently of inverter writes."
       battery_layout:
         name: Battery wiring
         description: "Shared capacity or separate batteries with capacity_kwh and an SOC sensor per inverter. One load and one plan."

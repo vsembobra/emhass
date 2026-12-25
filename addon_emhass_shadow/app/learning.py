@@ -98,12 +98,18 @@ def read_forecast_log(path: Path) -> list[dict]:
     return entries
 
 
+@data_store.cached_file()
+def forecast_snapshot(path: Path) -> list[dict]:
+    """Read-only recent forecasts. Writers always read their own mutable log."""
+    return read_forecast_log(path)
+
+
 class ForecastHistory:
     """Bounded working set for charts and sequential history requests."""
 
     def __init__(self, root: Path):
         self.archive = root / "forecast_archive"
-        self.recent = read_forecast_log(root / "forecast_log.jsonl")
+        self.recent = forecast_snapshot(root / "forecast_log.jsonl")
         self.paths = {p.name[:10]: p.with_suffix("") for p in self.archive.glob("????-??-??.jsonl.gz")}
         self.cache = {}
 
@@ -220,12 +226,22 @@ def whole_house_on_backup(audit: pd.DataFrame) -> bool:
     the unprotected loads go dark during an outage and those hours must stay
     out of the load model — a per-hour ratio cannot tell the two apart.
     """
+    layout = audit.attrs.get("backup_layout", "auto")
+    if layout != "auto":
+        return layout == "whole"
     needed = ("load_kw", "critical_load_kw", "raw_grid_status")
     if any(column not in audit for column in needed):
         return False
     load = pd.to_numeric(audit["load_kw"], errors="coerce")
     critical = pd.to_numeric(audit["critical_load_kw"], errors="coerce")
     normal = (audit["raw_grid_status"] == "up") & (load > 0.1) & critical.notna()
+    # A median alone misses an occasional boiler. Require repeated differences
+    # above both normal CT offset and a tenth of the site load.
+    if "load_filter" in audit:
+        normal &= audit["load_filter"] != "inverter_set"
+    gap = load[normal] - critical[normal]
+    if ((gap > .2) & (gap > load[normal] * .1)).sum() >= 3:
+        return False
     if int(normal.sum()) < WHOLE_HOUSE_MIN_ROWS:
         return False
     return float((critical[normal] / load[normal]).median()) >= WHOLE_HOUSE_RATIO
@@ -271,7 +287,13 @@ def actual_series(audit: pd.DataFrame, target: str) -> pd.Series:
     if target == "load":
         if "load_kw" not in audit or "load_filter" not in audit:
             return pd.Series(dtype=float)
-        return pd.to_numeric(audit["load_kw"], errors="coerce").where(load_target_mask(audit))
+        field = "critical_load_kw" if audit.attrs.get("backup_layout") == "flexible" else "load_kw"
+        if field not in audit:
+            return pd.Series(index=audit.index, dtype=float)
+        load = pd.to_numeric(audit[field], errors="coerce").where(load_target_mask(audit))
+        if field == "critical_load_kw" and "backup_uncertain" in audit:
+            load = load.mask(audit["backup_uncertain"].eq(True))
+        return load.where(load >= 0) if field == "critical_load_kw" else load
     if any(c not in audit for c in ("pv_measured_kw", "pv_filter", "solar_elevation_deg")):
         return pd.Series(dtype=float)
     daylight = pd.to_numeric(audit["solar_elevation_deg"], errors="coerce") > 10
@@ -295,12 +317,14 @@ def forecast_pairs(
     ``version`` only forecasts of that model version count (entries logged
     before versions were recorded belong to an unknown model and are skipped).
     """
+    columns = ["issue", "start", "lead", "p10", "p50", "p90", "actual"]
     actual = actual_series(audit, target).dropna()
     if actual.empty:
-        return pd.DataFrame(columns=["issue", "start", "lead", "p10", "p50", "p90", "actual"])
+        return pd.DataFrame(columns=columns)
     actual.index = pd.DatetimeIndex(actual.index).tz_convert(UTC)
     since = pd.Timestamp(since).tz_convert(UTC)
-    frames = []
+    # Build a single table, retaining log order and every overlapping issue.
+    rows = []
     for entry in log:
         block = entry.get(target) or {}
         if block.get("method") != "model":
@@ -308,28 +332,25 @@ def forecast_pairs(
         if version is not None and block.get("version") != version:
             continue
         issue = pd.Timestamp(entry["issue_utc"]).tz_convert(UTC)
-        starts = pd.DatetimeIndex(pd.to_datetime(entry["starts_utc"], utc=True))
-        frame = pd.DataFrame(
-            {
-                "issue": issue,
-                "start": starts,
-                "lead": ((starts - issue) / pd.Timedelta(hours=1)).astype(int) + 1,
-                "p10": block["p10"],
-                "p50": block["p50"],
-                "p90": block["p90"],
-            }
+        rows.extend(
+            (issue, start, lo, mid, hi)
+            for start, lo, mid, hi in zip(
+                entry["starts_utc"], block["p10"], block["p50"], block["p90"], strict=True
+            )
         )
-        frame = frame[(frame["start"] >= since) & frame["start"].isin(actual.index)]
-        if frame.empty:
-            continue
-        frame["actual"] = actual.reindex(pd.DatetimeIndex(frame["start"])).to_numpy()
-        frames.append(frame)
-    if not frames:
-        return pd.DataFrame(columns=["issue", "start", "lead", "p10", "p50", "p90", "actual"])
-    pairs = pd.concat(frames, ignore_index=True)
+    if not rows:
+        return pd.DataFrame(columns=columns)
+    pairs = pd.DataFrame(rows, columns=["issue", "start", "p10", "p50", "p90"])
+    pairs["start"] = pd.to_datetime(pairs["start"], utc=True, format="mixed")
+    starts = pairs["start"]
+    pairs = pairs[(starts >= since) & starts.isin(actual.index)].copy()
+    if pairs.empty:
+        return pd.DataFrame(columns=columns)
+    pairs["lead"] = ((pairs["start"] - pairs["issue"]) / pd.Timedelta(hours=1)).astype(int) + 1
+    pairs["actual"] = actual.reindex(pd.DatetimeIndex(pairs["start"])).to_numpy()
     if target == "pv":
         pairs = pairs[(pairs["p50"] > NIGHT_KW) | (pairs["p90"] > NIGHT_KW)]
-    return pairs.reset_index(drop=True)
+    return pairs[columns].reset_index(drop=True)
 
 
 # -- calibration --------------------------------------------------------------

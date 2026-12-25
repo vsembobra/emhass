@@ -6,9 +6,8 @@ curtail each hour; a flexible load started there runs on sun that would
 otherwise be thrown away. Next best are surplus hours (the sun covers the
 load, at the price of charging the battery a bit less).
 
-The add-on only recommends and, when sensor publishing is on, exposes the
-recommendation as a sensor; switching the load is left to the owner's
-automation (Home Assistant, Node-RED, ...).
+These recommendations never issue device commands. Explicit automatic
+modes use the separate live checks in load_control.
 """
 
 from __future__ import annotations

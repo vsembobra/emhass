@@ -30,6 +30,8 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from importlib import import_module
@@ -176,6 +178,44 @@ class PvArrays:
         return all(a.estimated_from_data for a in self.arrays)
 
 
+_solar_data = ContextVar("solar_data", default=None)
+
+
+@contextmanager
+def solar_cache():
+    """Share location-only inputs across arrays and models for one forecast."""
+    token = _solar_data.set({})
+    try:
+        yield
+    finally:
+        _solar_data.reset(token)
+
+
+def _sun(geometry, times, *, clear=False, features=False):
+    lat, lon = geometry.latitude, geometry.longitude
+    cache = _solar_data.get()
+    if cache is None:
+        data = {}
+    else:
+        key = lat, lon, times.dtype, times.asi8.tobytes()
+        data = cache.setdefault(key, {})
+    if features:
+        # Training features use pvlib's default altitude, unlike Location.
+        if "features" not in data:
+            data["features"] = pvlib.solarposition.get_solarposition(times, lat, lon)
+        return data["features"]
+    if "position" not in data:
+        data["location"] = pvlib.location.Location(lat, lon)
+        data["position"] = data["location"].get_solarposition(times)
+    if not clear:
+        return data["position"]
+    if "clear" not in data:
+        data["clear"] = data["location"].get_clearsky(
+            times, model="ineichen", solar_position=data["position"]
+        )
+    return data["position"], data["clear"]
+
+
 def clear_sky_power_kw(geometry: PvGeometry | PvArrays, times: pd.DatetimeIndex) -> pd.Series:
     """Clear-sky array power (kW) via Ineichen + Hay-Davies + PVWatts at 25 °C."""
     if times.tz is None:
@@ -183,9 +223,7 @@ def clear_sky_power_kw(geometry: PvGeometry | PvArrays, times: pd.DatetimeIndex)
     if isinstance(geometry, PvArrays):
         total = sum(clear_sky_power_kw(a, times) for a in geometry.arrays)
         return pd.Series(total, index=times, name="clearsky_kw")
-    location = pvlib.location.Location(geometry.latitude, geometry.longitude)
-    position = location.get_solarposition(times)
-    clearsky = location.get_clearsky(times, model="ineichen")
+    position, clearsky = _sun(geometry, times, clear=True)
     poa = pvlib.irradiance.get_total_irradiance(
         geometry.tilt_at(times),
         geometry.azimuth_deg,
@@ -212,8 +250,7 @@ def plane_power_kw(
     if isinstance(geometry, PvArrays):
         total = sum(plane_power_kw(a, times, ghi_wm2, dni_wm2, dhi_wm2) for a in geometry.arrays)
         return pd.Series(total, index=times, name="poa_kw")
-    location = pvlib.location.Location(geometry.latitude, geometry.longitude)
-    position = location.get_solarposition(times)
+    position = _sun(geometry, times)
     poa = pvlib.irradiance.get_total_irradiance(
         geometry.tilt_at(times),
         geometry.azimuth_deg,
@@ -315,9 +352,7 @@ class PvQuantileBundle:
         features["cloud_cover_pct"] = pd.to_numeric(frame["cloud_cover_pct"], errors="coerce")
         features["temp_air_c"] = pd.to_numeric(frame["temp_air_c"], errors="coerce")
         features["hour_of_day"] = frame.index.hour
-        sun = pvlib.solarposition.get_solarposition(
-            frame.index, self.geometry.latitude, self.geometry.longitude
-        )
+        sun = _sun(self.geometry, frame.index, features=True)
         features["sun_elevation_deg"] = sun["apparent_elevation"].to_numpy()
         features["sun_azimuth_deg"] = sun["azimuth"].to_numpy()
         # The persisted feature list also drives inference on old weather archives.

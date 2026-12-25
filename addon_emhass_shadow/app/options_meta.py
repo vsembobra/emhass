@@ -80,6 +80,8 @@ DEFAULTS = {
     "autotune": False,
     "priority_mode": "balanced",
     "publish_sensors": False,
+    "backup_layout": "auto",
+    "ct_power_pairs": "",
     "deferrable_loads": [],
     "battery_layout": "shared",
     "inverter_topology": "single",
@@ -124,11 +126,24 @@ VISIBLE = (
 # label/hint are Russian, label_en/hint_en their English mirror; the panel
 # picks per its language switch.
 OPTION_META = {
+    "backup_layout": {
+        "type": "select", "choices": ["auto", "whole", "partial", "flexible"],
+        "choice_labels": {"auto": "Авто", "whole": "Весь дом на UPS", "partial": "Частичный резерв", "flexible": "Вне UPS только управляемые приборы"},
+        "choice_labels_en": {"auto": "Auto", "whole": "Whole house on UPS", "partial": "Partial backup", "flexible": "Only flexible loads outside UPS"},
+        "label": "Резервирование дома", "label_en": "House backup",
+        "hint": "Авто использует отдельный датчик UPS, если он есть. Последний режим исключает ВСЮ нагрузку вне UPS из прогноза и ночного плана. Не выбирайте его при наличии там постоянной нагрузки.",
+        "hint_en": "Auto uses a separate UPS sensor when available. The last mode excludes ALL non-backup loads from forecasts and night charging. Do not use it with permanent loads on that branch.",
+    },
+    "ct_power_pairs": {
+        "type": "str", "label": "Фазы CT (необязательно)", "label_en": "CT phases (optional)",
+        "hint": "Активная мощность в Вт. По каждой фазе внешний и внутренний датчики через пробел, пары через запятую. Например sensor.ext1 sensor.int1, sensor.ext2 sensor.int2. Без отдельного UPS укажите общую нагрузку в обоих полях.",
+        "hint_en": "Active power in W. External then internal per phase, e.g. sensor.ext1 sensor.int1, sensor.ext2 sensor.int2. Without a dedicated UPS sensor use the total load sensor in both fields.",
+    },
     "deferrable_loads": {
         "type": "loads",
         "label": "Приборы с гибким временем работы", "label_en": "Appliances with flexible run times",
-        "hint": "Для каждого прибора задайте мощность, длительность и допустимое время работы. Аддон рекомендует время включения от солнца; сами приборы не переключает. Пустое окно — любое время суток.",
-        "hint_en": "Set each appliance's power, duration and allowed time window. The add-on recommends when to use solar; it does not switch appliances. An empty window allows any time of day.",
+        "hint": "Укажите фактическую мощность и максимум часов в сутки. Пустое окно — весь день. Рекомендация и наблюдение не запускают приборы. Оба режима «Авто» управляют switch или climate (heat/off) независимо от записи в инвертор. По плану — только в рекомендованном солнечном окне. При отключении автоматики ранее запущенный прибор будет остановлен.",
+        "hint_en": "Enter rated power and maximum hours per day. Blank window allows all day. Advice and Observe never start appliances. Both Auto modes control switch or climate (heat/off) independently of inverter writes. Plan requires a recommended sunny slot. Disabling automation stops a device it started.",
     },
     "battery_layout": {
         "type": "select", "choices": ["shared", "separate"],
@@ -677,7 +692,7 @@ OPTION_GROUPS = [
         "reserve_cold_start_hours", "reserve_pv_aware", "outage_memory_days", "autonomy_after_hours",
     ]},
     {"title": "Переносимые нагрузки", "title_en": "Flexible loads", "keys": [
-        "deferrable_loads",
+        "backup_layout", "ct_power_pairs", "deferrable_loads",
     ]},
     {"title": "Обучение и история", "title_en": "Learning and history", "keys": [
         "autotune",
@@ -791,6 +806,8 @@ def coerce_option(key: str, value, lang: str = "ru"):
             raise ValueError(f"{label}: «{text}» — нужен формат ЧЧ:ММ")
         return text
     text = str(value).strip()
+    if key == "ct_power_pairs":
+        settings_lists.ct_pairs(text, lang)
     if kind == "secret":
         return text  # never echoed in an error
     check = _TEXT_CHECKS.get(key)

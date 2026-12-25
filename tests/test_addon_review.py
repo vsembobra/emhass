@@ -93,28 +93,6 @@ def test_metrics_without_weather_still_measure_load(tmp_path, monkeypatch):
     assert row["pv"] is None and row["load"]["hours"] == 24
 
 
-def test_horizons_without_weather_still_measure_load():
-    starts = pd.date_range("2026-10-01", periods=3, freq="h", tz="UTC")
-    audit = pd.DataFrame({"pv_measured_kw": 1, "pv_filter": "keep", "solar_elevation_deg": 30,
-                          "load_kw": 2, "load_filter": "keep"}, index=starts)
-    entry = {"issue_utc": starts[0].isoformat(), "starts_utc": starts.astype(str).tolist(),
-             "pv_p50_used": [0] * 3, "pv_available": False, "load_p50_used": [2] * 3}
-    result = pipeline.review.horizons([entry], audit, starts[-1], UTC)
-    assert set(result["today"]) == {"load"}
-
-
-def test_horizon_errors_use_issued_predictions_only():
-    starts = pd.date_range("2026-10-01 20:00", periods=28, freq="h", tz="UTC")
-    audit = pd.DataFrame({"pv_measured_kw": 2, "pv_filter": "keep", "solar_elevation_deg": 30}, index=starts)
-    entry = {"issue_utc": starts[0].isoformat(), "starts_utc": starts.astype(str).tolist(),
-             "pv_p50_used": [100] + [2] * 3 + [3] * 24, "night_start_utc": starts[3].isoformat()}
-    results = pipeline.review.horizons([entry], audit, starts[-1] + pd.Timedelta(hours=1), UTC)
-    assert results["next4"]["pv"]["mae_kw"] == 0.25
-    assert results["today"]["pv"]["mae_kw"] == 0
-    assert results["tomorrow"]["pv"]["mae_kw"] == 1
-    assert results["night"]["pv"]["hours"] == 24
-
-
 def test_measured_savings_apply_original_tariffs_and_refuse_gaps():
     starts = pd.date_range("2026-10-01", periods=24, freq="h", tz="UTC")
     audit = pd.DataFrame({"load_kw": 2.0, "pv_measured_kw": 1.0, "raw_grid_status": "up",

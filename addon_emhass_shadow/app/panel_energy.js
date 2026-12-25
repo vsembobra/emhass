@@ -380,6 +380,10 @@ const EnergyStats = (() => {
       '<span>'+tr('Макс. за полный час','Highest hourly mean')+' <b>'+(data.peak?loadMark+fmt(data.peak.kw)+' '+t('unit_kw')+
         ' · '+day(data.peak.start)+' '+clock(data.peak.start):'—')+'</b></span>'+
       '<span>'+tr('Из сети минус отдача','Net import')+' <b>'+(complete(r,'import') && complete(r,'export')?fmt(net)+' '+unit:'—')+'</b></span>';
+    const split = data.backup_split;
+    if (split) el('summary').insertAdjacentHTML('beforeend',
+      '<span>'+tr('За полные часы','Complete hours')+' ('+Number(split.hours)+') · UPS <b>≈ '+fmt(split.backup)+' '+unit+'</b> · '+
+      tr('Вне UPS','Outside UPS')+' <b>≈ '+fmt(split.non_backup)+' '+unit+'</b></span>');
     el('help').textContent=tr('Как рассчитаны показатели','How totals are calculated');
     el('method').innerHTML=tr(
       'За сегодня используем суточные счётчики Deye. Для других периодов берём изменения накопительных счётчиков. Если показания недоступны, рассчитываем энергию по мощности отдельно для каждого направления. Пятиминутный график показывает расчёт по мощности, поэтому сумма точек может отличаться от показаний счётчика.',

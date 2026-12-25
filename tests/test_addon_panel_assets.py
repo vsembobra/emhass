@@ -55,12 +55,25 @@ def test_echarts_is_bundled_and_served_offline():
 def test_a_page_failure_is_not_reported_as_a_lost_connection():
     """Every exception while drawing used to land in the fetch's catch."""
     panel = (ADDON / "app" / "panel.html").read_text(encoding="utf-8")
-    load = panel[panel.index("async function load()") : panel.index("function renderMetrics")]
-    fetching, drawing = load.split("const [latest, history, status, metrics, dailyData, todayData] = data;")
+    load = panel[panel.index("async function load()") : panel.index("function renderStatus")]
+    fetching, drawing = load.split("const [latest, status, todayData] = data;")
     assert "panelOnline = false" in fetching and "panelOnline = false" not in drawing
     assert "panelError = String(" in drawing
     ui = (ADDON / "app" / "panel_ui.js").read_text(encoding="utf-8")
     assert "if (panelError) alerts.push(t('panel_error'" in ui
+
+
+def test_metrics_endpoint_keeps_the_last_fourteen_reports_for_savings(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(main, "DATA", tmp_path)
+    days = [{"savings": {"actual": n}} for n in range(16)]
+    (tmp_path / "metrics.jsonl").write_text("".join(json.dumps(day) + "\n" for day in days))
+    replies = []
+    handler = SimpleNamespace(path="/api/metrics", _json=lambda code, data: replies.append((code, data)))
+    main.Handler.do_GET(handler)
+    assert replies == [(200, {"days": days[-14:]})]
 
 
 def test_figures_missing_from_a_stored_block_do_not_break_the_page():
@@ -92,6 +105,8 @@ def test_live_power_endpoint_reads_configured_sensors_without_the_plan_snapshot(
     def state(request, **kwargs):
         from io import BytesIO
 
+        if request.full_url.endswith("/sensor.inverter_load_ups_power"):
+            return BytesIO(b'{"state":"450"}')
         return BytesIO(b'{"state":"1200"}')
 
     monkeypatch.setattr(urllib.request, "urlopen", state)
@@ -99,6 +114,7 @@ def test_live_power_endpoint_reads_configured_sensors_without_the_plan_snapshot(
     handler = SimpleNamespace(path="/api/power_flow", _json=lambda code, data: replies.append((code, data)))
     main.Handler.do_GET(handler)
     assert replies == [(200, {
+        "backup": 0.45, "non_backup": 0.75,
         "solar": 1.2, "home": 1.2, "grid": 1.2, "battery": 1.2, "soc": None, "grid_state": "unknown",
     })]
 
@@ -141,7 +157,7 @@ def test_live_power_subscription_and_stream_events(monkeypatch):
         assert command["type"] == "subscribe_entities"
         assert set(command["entity_ids"]) == {
             opts["entity_" + role] for role in (
-                "pv_power", "grid_power", "battery_power", "load_power", "battery_soc", "grid_status"
+                "pv_power", "grid_power", "battery_power", "load_power", "critical_load_power", "battery_soc", "grid_status"
             )
         }
     finally:
@@ -171,3 +187,10 @@ def test_sensor_search_metadata(monkeypatch):
     code, data = replies.pop()
     assert code == 200 and data["entity_ids"] == ["sensor.pv1", "switch.z"]
     assert data["details"]["sensor.pv1"] == {"name": "PV1 Восток", "unit": "W"}
+
+
+def test_history_no_longer_renders_forecast_review_tables():
+    ui = "".join((ADDON / "app" / name).read_text(encoding="utf-8") for name in ("panel.html", "panel_ui.js"))
+    for title in ("Сравнение источников солнца", "Средняя ошибка по часам", "Насколько точен прогноз"):
+        assert title not in ui
+    assert "renderSavings(" in ui and "renderJournal(" in ui

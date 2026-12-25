@@ -353,33 +353,6 @@
     return {rows,total,count:shared.length,summary:{kwp:sum(used.map(r=>r.kwp)),raw:sum(used.map(r=>r.raw)),kwh:total,specific}};
   }
 
-  function accuracy(days) {
-    const rows = (Array.isArray(days) ? days : []).filter(d => d.pv_score || d.load_score);
-    const recent = rows.slice(-7);
-    const latest = Array.isArray(days) && days.at(-1)?.pv_period || '';
-    const current = recent.filter(d=>!d.pv_change && (d.pv_period || '') === latest);
-    const sample = key => key === 'pv_score' ? current : recent;
-    const mean = (key, field) => {
-      const values = sample(key).map(d=>number(d[key]?.[field])).filter(v=>v!=null);
-      return values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length * 10) / 10 : null;
-    };
-    const of = key => sample(key).some(d=>d[key])
-      ? {errorKwh: mean(key, 'total_error_kwh'), coveragePct: mean(key, 'coverage_pct')} : null;
-    const result = {rows, average: {days: recent.length, pv: of('pv_score'), load: of('load_score')}};
-    if (latest) {
-      const groups = new Map();
-      for (const d of rows) {
-        const error = number(d.pv_score?.total_error_kwh);
-        if (d.pv_change || error == null) continue;
-        const key = d.pv_period || '';
-        if (!groups.has(key)) groups.set(key, {first:d.date, kwp:d.pv_kwp, count:0, sum:0});
-        const group = groups.get(key);
-        group.last = d.date; group.count++; group.sum += error;
-      }
-      result.periods = [...groups.values()].map(g=>({...g, errorKwh:g.sum/g.count}));
-    }
-    return result;
-  }
   // The bars of the day chart are the day's own forecast; the latest run's is
   // drawn apart (updated_kw), today only and for the hours not over yet.
   // Without a day forecast the latest run is all there is to draw.
@@ -408,6 +381,10 @@
     }
     const [top, count] = [...attempts].sort((a,b) => b[1]-a[1])[0] || [];
     return {top, count, conflicts:[...changed].filter(([,n]) => n >= 2).map(([id]) => id)};
+  }
+  function backupLoad(power) {
+    // Older servers omit backup. A missing UPS reading is explicitly null.
+    return power && 'backup' in power ? power.backup : power?.home;
   }
   function batteryGauge(report, pct, load) {
     const opts = report?.data?.battery_limits ?? report?.replay?.options ?? {};
@@ -555,7 +532,7 @@
     }).sort((a,b)=>rank(a)-rank(b));
   }
 
-  const api = {yieldComparison, entityIndex, entityMatches, requiredSensors, stationCheck, hourlyOutageMinutes, riskPeriods, shadePeriod, shadeHours, bankSummary, batteryGauge, powerPort, journalSummary, summary, plan, chartForecast, remainingSolar, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, accuracy, solarMiss};
+  const api = {yieldComparison, entityIndex, entityMatches, requiredSensors, stationCheck, hourlyOutageMinutes, riskPeriods, shadePeriod, shadeHours, bankSummary, backupLoad, batteryGauge, powerPort, journalSummary, summary, plan, chartForecast, remainingSolar, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, solarMiss};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
