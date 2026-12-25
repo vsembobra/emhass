@@ -20,7 +20,7 @@ const PANEL_I18N = {
     saved_empty:'Пока нет 24 часов с полными замерами и сетью.', saved_plan:'План', saved_actual:'По счётчику',
     saved_impact:'Поправка прогноза', saved_rest:'Остаток', saved_from:'Начало', saved_replay:'Пересчёт', saved_soc:'Заряд батареи, п.п.',
     shadow_plan_title:'Теневой план батареи',
-    energy_stats:'Статистика', tab_now:'Обзор', tab_plan:'План', chart_layers:'Слои графика', tab_forecast:'Прогноз', tab_optimization:'Оптимизация',
+    energy_stats:'Статистика', tab_now:'Обзор', tab_plan:'План', chart_layers:'Слои графика', tab_forecast:'Прогноз',
     battery_at_plan:'При расчёте ≈{v} кВт·ч', power_live:'Онлайн · {v}', power_poll:'Опрос · {v}', battery_snapshot:'Батарея · отчёт',
     power_title:'Потоки энергии', power_solar:'Панели', power_home:'Дом', power_grid:'Сеть', power_battery:'АКБ',
     power_caption:'Сейчас в кВт · За сегодня в кВт·ч', total_solar:'Выработка', total_home:'Расход',
@@ -154,7 +154,7 @@ const PANEL_I18N = {
     saved_empty:'Waiting for 24 complete hours with grid power.', saved_plan:'Plan', saved_actual:'Metered', saved_impact:'Forecast adjustment',
     saved_rest:'Remainder', saved_from:'Start', saved_replay:'Replay', saved_soc:'Battery charge, pp',
     shadow_plan_title:'Battery shadow plan',
-    energy_stats:'Statistics', tab_now:'Overview', tab_plan:'Plan', chart_layers:'Chart layers', tab_forecast:'Forecast', tab_optimization:'Optimization',
+    energy_stats:'Statistics', tab_now:'Overview', tab_plan:'Plan', chart_layers:'Chart layers', tab_forecast:'Forecast',
     battery_at_plan:'At plan time ≈{v} kWh', power_live:'Live · {v}', power_poll:'Polling · {v}', battery_snapshot:'Battery · report',
     power_title:'Power flow', power_solar:'Panels', power_home:'Home', power_grid:'Grid', power_battery:'Battery',
     power_caption:'Now in kW · Today in kWh', total_solar:'Generated', total_home:'Used',
@@ -1201,7 +1201,7 @@ function restoreChart() {
   resizeCharts();
   button.focus({preventScroll:true});
 }
-const tabs = ['now','forecast','optimization','history','settings'];
+const tabs = ['now','forecast','optimization','history','learning','settings'];
 function selectTab(name, focus=false) {
   for (const key of tabs) {
     const selected = key === name;
@@ -1213,6 +1213,7 @@ function selectTab(name, focus=false) {
   if (window.matchMedia('(max-width:640px)').matches) window.scrollTo(0,0);
   refreshPower();
   if (name === 'forecast') { positionHours(); loadShadeMap(); }
+  if (name === 'learning') renderLearning(lastReport || {});
   if (name === 'history') { loadHistory(); EnergyStats.load(); loadArrayEnergy(); }
   if (name === 'now' && lastReport) renderEnergy(lastToday, livePower);
   resizeCharts();
@@ -1826,6 +1827,11 @@ function renderZoneTrack(zones) {
   if (focused) track.children[selected].focus({preventScroll:true});
 }
 
+function labelTableCells(table) {
+  const titles = [...table.tHead.rows[0].cells].map(cell=>cell.textContent);
+  for (const cell of table.querySelectorAll('td')) cell.dataset.label = titles[cell.cellIndex];
+}
+
 function renderPvSources(data) {
   const root = document.getElementById('pv-sources');
   root.hidden = !data;
@@ -2171,10 +2177,7 @@ function renderArrayEnergy() {
       (m.status==='matched'?'var(--good)':m.status==='live'?'var(--muted)':'var(--warn)')+'">'+labels[m.status]+'</td></tr>').join('')+
     '</tbody></table></div><p class="sub">'+tr('Δ = счётчик − сумма MPPT. Коррекция пропорциональна выработке каждого массива, только за полные сутки с расхождением до 3%.',
     'Δ = meter − MPPT sum. Only complete days within 3% are adjusted in proportion to each array’s yield.')+'</p></details>';
-  for (const table of yieldEl('results').querySelectorAll('table')) {
-    const titles = [...table.tHead.rows[0].cells].map(cell=>cell.textContent);
-    for (const cell of table.querySelectorAll('td')) cell.dataset.label = titles[cell.cellIndex];
-  }
+  for (const table of yieldEl('results').querySelectorAll('table')) labelTableCells(table);
   yieldEl('absolute').setAttribute('aria-pressed',String(!yieldSpecific));
   yieldEl('specific').setAttribute('aria-pressed',String(yieldSpecific));
   const axis = single ? last.labels : days.map(d=>(d.pv_change?'◆ ':'')+date(d.date)+(d.partial?' *':estimated(d)?' ≈':'')+(limited.has(d.date)?' †':''));

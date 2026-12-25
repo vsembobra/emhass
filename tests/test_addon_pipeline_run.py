@@ -138,6 +138,7 @@ def test_run_produces_report_and_logs(fake_site):
     assert pipeline.data_store.exists(data / "forecast_log.jsonl")
     assert (data / "drift_state.json").exists()
     assert "self_learning" in report["data"]
+    assert report["data"]["pv_method"] in {"fallback", "model"}
     assert report["notification"].startswith("Теневой план")
     assert not (data / "share" / "shadow_reports").exists()
     # Shadow mode writes nothing but the notification (plus self-clearing

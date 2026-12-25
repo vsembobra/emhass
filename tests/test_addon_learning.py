@@ -91,6 +91,7 @@ def test_identity_below_min_pairs():
     log, audit = _history(days=1)
     calibrations, _ = learning.self_correct(log, audit, TZ, NOW)
     assert not calibrations["load"].active
+    assert calibrations["load"].to_dict()["min_pairs"] == learning.MIN_PAIRS
     p10, p50, p90 = calibrations["load"].apply([0.8], [1.0], [1.2], pd.DatetimeIndex([NOW]), TZ)
     assert (p10[0], p50[0], p90[0]) == (0.8, 1.0, 1.2)
 

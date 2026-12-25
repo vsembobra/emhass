@@ -490,7 +490,67 @@
     content:attr(data-loading); position:absolute; left:50%; top:38%; transform:translateX(-50%);
     padding:7px 14px; border-radius:18px; background:var(--border); color:var(--text); box-shadow:0 3px 16px #0004;
   }
-  #stats-chart { height:470px; }
+  #stats-overview { container:energy-overview / inline-size; }
+  #stats-overview h3 { color:var(--text); font-size:16px; font-weight:600; letter-spacing:normal; text-transform:none; margin:0; }
+  #stats-shares { border-bottom:1px solid var(--border); padding:6px 0 14px; margin-bottom:14px; }
+  .share-pair { display:grid; grid-template-columns:1fr 1fr; }
+  .share-group { display:grid; grid-template-columns:min(38%,202px) 1fr; align-items:center; gap:2cqw; padding:0 3cqw 0 1cqw; }
+  .share-group + .share-group { border-left:1px solid var(--border); padding:0 1cqw 0 3cqw; }
+  .share-ring { position:relative; aspect-ratio:1; display:flex; flex-direction:column; align-items:center; justify-content:center; color:var(--tone); container-type:inline-size;
+    background:radial-gradient(circle,color-mix(in srgb,var(--tone) 6%,transparent),transparent 65%); }
+  .share-arcs { position:absolute; inset:0; width:100%; transform:rotate(-90deg); }
+  .share-arcs [data-route] { filter:drop-shadow(0 0 2px color-mix(in srgb,currentColor 28%,transparent)); cursor:pointer; }
+  .share-arcs .lit { stroke-width:13; filter:drop-shadow(0 0 3px currentColor); }
+  .share-arcs .dim { opacity:.32; }
+  @media (prefers-reduced-motion:no-preference) {
+    #stats-shares [data-route] { transition:stroke-width .2s,opacity .2s,filter .2s; }
+  }
+  .share-ring svg:not(.share-arcs) { filter:drop-shadow(0 0 6px currentColor); }
+  .share-ring b { font-size:min(16cqw,32px); color:var(--text); line-height:1.3; letter-spacing:-.6px; }
+  #stats .share-ring small { font-size:min(7.6cqw,13px); }
+  #stats .share-line { position:relative; display:grid; grid-template-columns:1fr auto 4em; gap:8px; align-items:center;
+    width:100%; background:transparent; border-radius:0; color:var(--text); font:inherit; font-size:14px; text-align:left; padding:12px 0 9px; }
+  #stats button.share-line.lit { color:var(--tone); background:transparent; }
+  .share-line::after { content:""; position:absolute; bottom:0; width:100%; height:3px; border-radius:3px;
+    background:linear-gradient(90deg,var(--tone) var(--share),var(--border) var(--share)); }
+  .share-line.lit::after { box-shadow:0 0 7px color-mix(in srgb,var(--tone) 28%,transparent); }
+  .share-line:first-of-type { margin-top:4px; }
+  .share-line small { font-weight:400; }
+  .share-line span::before, #stats-legend span::before { content:""; display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:8px; background:var(--tone); }
+  .share-line strong { text-align:right; color:var(--tone); font-weight:600; }
+  .share-note { font-size:12px; text-align:center; color:var(--muted); margin-top:10px; }
+  #stats-legend, #stats-legend div { display:flex; align-items:center; gap:18px; font-size:13px; }
+  #stats-legend { gap:5px 32px; flex-wrap:wrap; margin:10px 0 3px; }
+  #stats-legend b { color:var(--muted); font-size:17px; }
+  #stats-legend span::before { border-radius:2px; }
+  #stats-chart { height:470px; margin-top:8px; }
+  #stats-chart[data-mode=combined] { height:280px; }
+  @container (min-width:941px) {
+    .share-pair:has(.share-line:nth-of-type(4)) .share-breakdown { align-self:start; }
+  }
+  @container (max-width:940px) {
+    .share-pair { grid-template-columns:1fr; }
+    .share-group, .share-group + .share-group { padding:0; gap:5cqw; }
+    .share-group + .share-group { margin-top:14px; padding-top:14px; border-left:none; border-top:1px solid var(--border); }
+    #stats-legend div { display:grid; grid-template-columns:14px 1fr 1fr 1.3fr; width:100%; gap:6px; }
+  }
+  @container energy-overview (max-width:415px) {
+    .share-ring { margin-bottom:20px; }
+    #stats .share-ring small { position:absolute; top:100%; font-size:11px; }
+  }
+  @container (max-width:460px) {
+    #stats-overview h3 { font-size:14px; }
+    .share-group, .share-group + .share-group { gap:3cqw; }
+    #stats .share-line { font-size:13px; grid-template-columns:1fr auto; gap:0; line-height:1.35; padding:4px 0; }
+    .share-line:first-of-type { margin-top:3px; }
+    .share-line::after { height:2px; }
+    .share-line b { grid-row:2; color:var(--muted); font-weight:400; margin-left:15px; }
+    .share-line strong { grid-column:2; grid-row:1/3; }
+    .share-line span::before, #stats-legend span::before { margin-right:6px; }
+    #stats .share-line small { font-size:11px; }
+    .share-ring svg:not(.share-arcs) { width:17px; height:17px; }
+    #stats-legend div { font-size:clamp(10px,3.6cqw,13px); }
+  }
   #stats-markers { color:var(--muted); font-size:12px; padding-left:4px; }
   #stats-markers::before { content:""; display:inline-block; width:7px; height:7px; margin-right:6px; border-radius:50%; background:#bf89ff; }
   #stats-summary { padding:12px 0; border-top:1px solid var(--border); margin-top:12px; justify-content:space-between; }
@@ -616,6 +676,78 @@
   .info { background:none; color: var(--muted); font-weight: 400; font-size: 15px; text-decoration: none; padding: 0 2px; }
   .info:hover { color: var(--tint); }
   #tip { white-space: pre-line; }
+  #view-learning { font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+  .learn-head, .learn-head h3, .learn-badge, #learn-schedule, .learn-dates { display:flex; align-items:center; }
+  .learn-head { gap:8px; flex-wrap:wrap; justify-content:space-between; margin-bottom:14px; }
+  .learn-head h2 { font-size:21px; }
+  .learn-head h3 { gap:9px; margin:0; font-size:17px; font-weight:600; letter-spacing:normal; text-transform:none; color:var(--text); }
+  .learn-head svg { width:23px; height:23px; stroke:var(--tone); fill:none; stroke-linejoin:round; stroke-linecap:round; stroke-width:1.7; }
+  .learn-badge { gap:7px; font-size:12px; color:var(--muted); font-weight:550; }
+  .learn-badge::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; box-shadow:0 0 7px color-mix(in srgb,currentColor 42%,transparent); }
+  .learn-badge.active { color:#27e4ac; }
+  .learn-badge.issue { color:var(--grid-in); }
+  .learn-badge.collecting { color:#ffd03e; }
+  #learn-schedule, .learn-dates { gap:24px; justify-content:space-between; }
+  .learn-dates { flex:1; }
+  #learn-schedule > div:last-child { border-left:1px solid var(--border); padding-left:24px; min-width:21%; }
+  #learn-schedule span, .learn-metrics span { display:block; font-size:13px; color:var(--muted); }
+  #learn-schedule b, .learn-metrics b { font-size:19px; font-weight:600; }
+  .learn-track { position:relative; flex:1; height:4px; border-radius:4px; background:var(--border); }
+  .learn-track::before { content:""; display:block; height:100%; width:var(--elapsed); border-radius:4px; background:linear-gradient(90deg,#05aeff,#27e4ac); }
+  .learn-track i { position:absolute; top:50%; left:var(--elapsed); transform:translate(-50%,-50%); width:10px; height:10px; background:#27e4ac; border-radius:50%; box-shadow:0 0 10px #27e4ac80; }
+  #learn-issues .notice { margin:10px 0 0; }
+  #learn-grid { display:grid; grid-template-columns:minmax(0,1.18fr) minmax(0,1fr); gap:14px; margin-bottom:14px; }
+  #learn-solar { --tone:#ffd03e; grid-row:span 2; }
+  #learn-load { --tone:#27e4ac; }
+  #learn-battery { --tone:#42c5ff; }
+  #learn-tuning { --tone:#bf89ff; grid-column:1/-1; }
+  .learn-metrics { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:10px 0; }
+  .learn-metrics > div { display:grid; grid-template-rows:1fr auto; border-left:3px solid var(--tone); padding-left:10px; }
+  .learn-row { display:grid; grid-template-columns:minmax(130px,32%) 1fr; gap:12px; padding:9px 0; border-top:1px solid var(--border); font-size:14px; }
+  .learn-row:last-child { padding-bottom:0; }
+  .learn-row > b { font-weight:550; color:#ccd5e1; }
+  #learn-tuning .learn-row { grid-template-columns:minmax(160px,21%) 1fr; }
+  .learn-row .sub { margin-top:2px; }
+  .learn-result { color:var(--muted); font-size:13px; margin-top:10px; }
+  .learn-coverage { display:grid; gap:7px; padding:10px 0; border-block:1px solid var(--border); margin:15px 0 8px; }
+  .learn-coverage > b { font-weight:550; font-size:14px; }
+  .learn-coverage .learn-progress { margin:0; grid-template-columns:52px 1fr 42px; gap:10px; align-items:center; }
+  .learn-coverage .learn-progress b { text-align:right; }
+  .learn-coverage .learn-progress progress { grid-column:2; grid-row:1; }
+  .learn-coverage .learn-progress:first-of-type { --tone:#94a4bc; }
+  .learn-progress { display:grid; grid-template-columns:1fr auto; gap:5px; color:var(--muted); font-size:13px; margin-top:6px; }
+  .learn-progress b { color:var(--text); }
+  .learn-progress progress { grid-column:1/-1; width:100%; height:6px; appearance:none; background:var(--border); border:none; border-radius:6px; overflow:hidden; }
+  .learn-progress progress::-webkit-progress-bar { background:var(--border); }
+  .learn-progress progress::-webkit-progress-value { background:var(--tone); border-radius:6px; }
+  .learn-progress progress::-moz-progress-bar { background:var(--tone); border-radius:6px; }
+  @media (max-width:900px) {
+    #learn-grid { grid-template-columns:minmax(0,1fr); }
+    #learn-solar { grid-row:auto; }
+  }
+  @media (max-width:760px) {
+    #view-learning .card, .plan-advice { padding:13px; }
+    .learn-head h2 { font-size:19px; }
+    .learn-head h3 { font-size:16px; }
+    #learn-schedule { display:block; }
+    .learn-dates { display:grid; align-items:end; grid-template-columns:1fr 1fr; gap:10px; }
+    .learn-track { grid-row:2; grid-column:1/-1; margin:0 4px; }
+    .learn-dates > div:last-child { text-align:right; }
+    #learn-schedule > div:last-child { display:flex; align-items:center; justify-content:space-between; padding:8px 0 0; border:none; }
+    #learn-schedule b { font-size:15px; }
+    #learn-schedule span { font-size:12px; }
+    .learn-metrics b { font-size:17px; }
+    .learn-row, #learn-tuning .learn-row { grid-template-columns:minmax(96px,31%) 1fr; gap:9px; font-size:13px; }
+    .plan-advice table, .plan-advice tbody { display:block; min-width:0; }
+    .plan-advice thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+    .plan-advice tr { display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:10px 0; border-top:1px solid var(--border); }
+    .plan-advice td { padding:0; min-width:0; border:0; white-space:normal; overflow-wrap:anywhere; }
+    .plan-advice td::before { content:attr(data-label); display:block; color:var(--muted); font-size:12px; }
+    .plan-advice td:first-child, #gc td:last-child { grid-column:1/-1; }
+    .plan-advice td:first-child { font-weight:600; }
+    .plan-advice td:first-child::before { display:none; }
+    #flex td:nth-child(2) { grid-column:1/-1; }
+  }
   .maintenance, .chart-range { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
   .chart-range button { padding: 5px 10px; font-size: 12px; }
   .chart-range button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); }
@@ -653,7 +785,7 @@
   .setting-help div { margin-top: 5px; }
   .savebar { position: sticky; bottom: 12px; z-index: 8; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; padding: 12px 16px; background: #27313c; border: 1px solid var(--warn); border-radius: 10px; box-shadow: 0 4px 24px #0006; }
   .savebar span { margin-right: auto; }
-  .tabs svg, .tab-short, #toggle-layers { display:none; }
+  .tabs svg, #toggle-layers { display:none; }
   @media (orientation:landscape) and (pointer:coarse) {
     body { padding-left:max(12px,env(safe-area-inset-left)); padding-right:max(12px,env(safe-area-inset-right)); }
   }
@@ -681,15 +813,14 @@
     #langbtn { width:44px; padding:0; }
     button { min-height:44px; touch-action:manipulation; }
     .tabs {
-      position:fixed; inset:auto 0 0; z-index:9; display:grid; grid-template-columns:repeat(5,minmax(0,1fr));
+      position:fixed; inset:auto 0 0; z-index:9; display:grid; grid-template-columns:.87fr 1fr .78fr 1fr 1.13fr 1.22fr;
       height:var(--nav-height); gap:0; margin:0; padding-bottom:env(safe-area-inset-bottom);
       background:var(--card); border:0; border-top:1px solid var(--border);
     }
-    .tabs button { border-radius:0; display:grid; justify-items:center; align-content:center; gap:4px; padding:0; font-size:clamp(11px,3vw,13px); font-weight:500; border:0; outline-offset:-3px; }
+    .tabs button { min-width:0; letter-spacing:-.15px; border-radius:0; display:grid; justify-items:center; align-content:center; gap:4px; padding:0; font-size:clamp(11px,3vw,13px); font-weight:500; border:0; outline-offset:-3px; }
     .tabs button[aria-selected=true] { color:var(--accent); background:#20303b; box-shadow:inset 0 2px var(--accent); }
     .tabs button[aria-selected=false]:hover { background:transparent; color:var(--muted); }
     .tabs svg { display:block; width:22px; height:22px; stroke:currentColor; fill:none; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.75; }
-    .tabs .tab-short { display:inline; } .tabs .tab-long { display:none; }
     .health { gap:2px 10px; font-size:12px; margin-bottom:10px; }
     .health strong { order:-1; }
     .health span:first-of-type { margin:0; }
@@ -1046,8 +1177,9 @@
 <nav class="tabs" role="tablist" aria-label="Navigation">
   <button role="tab" id="tab-now" aria-controls="view-now" aria-selected="true" onclick="selectTab('now')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg><span data-i18n="tab_now"></span></button>
   <button role="tab" id="tab-forecast" aria-controls="view-forecast" aria-selected="false" tabindex="-1" onclick="selectTab('forecast')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v16h18M6 14l5-6 4 4 6-8"/></svg><span data-i18n="tab_forecast"></span></button>
-  <button role="tab" id="tab-optimization" aria-controls="view-optimization" aria-selected="false" tabindex="-1" onclick="selectTab('optimization')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5H4v16h16V5h-2M9 3h6v4H9zM8 12l3 3 5-5"/></svg><span class="tab-long" data-i18n="tab_optimization"></span><span class="tab-short" data-i18n="tab_plan"></span></button>
+  <button role="tab" id="tab-optimization" aria-controls="view-optimization" aria-selected="false" tabindex="-1" onclick="selectTab('optimization')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5H4v16h16V5h-2M9 3h6v4H9zM8 12l3 3 5-5"/></svg><span data-i18n="tab_plan"></span></button>
   <button role="tab" id="tab-history" aria-controls="view-history" aria-selected="false" tabindex="-1" onclick="selectTab('history')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2"/></svg><span data-i18n="tab_history"></span></button>
+  <button role="tab" id="tab-learning" aria-controls="view-learning" aria-selected="false" tabindex="-1" onclick="selectTab('learning')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 9 10-5 10 5-10 5zM6 11v6q6 5 12 0v-6M22 9v7"/></svg><span data-i18n="tab_learning"></span></button>
   <button role="tab" id="tab-settings" aria-controls="view-settings" aria-selected="false" tabindex="-1" onclick="selectTab('settings')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h10m4 0h4M3 12h3m4 0h11M3 18h11m4 0h3M17 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M10 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg><span data-i18n="tab_settings"></span></button>
 </nav>
 <div id="health" class="health" aria-live="polite"></div>
@@ -1341,6 +1473,21 @@
     </details>
   </div>
 
+  <div class="card full plan-advice" id="flexwrap" style="display:none">
+    <h3 data-i18n="flex_title" data-hint="hint_flex">Переносимые нагрузки — когда включать</h3>
+    <table>
+      <thead><tr><th data-i18n="th_load">Нагрузка</th><th data-i18n="th_window">Окно</th><th data-i18n="th_on_sun">На солнце</th><th data-i18n="th_from_curtailment" data-hint="hint_from_curt">Из усечения</th></tr></thead>
+      <tbody id="flex"></tbody>
+    </table>
+  </div>
+  <div class="card full plan-advice" id="gcwrap" style="display:none">
+    <h3 data-i18n="gc_title" data-hint="hint_gc">Заряд из сети по зонам</h3>
+    <table>
+      <thead><tr><th data-i18n="th_zone">Зона</th><th data-i18n="th_now">Сейчас</th><th data-i18n="th_needed">Нужно</th><th data-i18n="th_why">Почему</th></tr></thead>
+      <tbody id="gc"></tbody>
+    </table>
+  </div>
+
   <details class="card full" id="journal-card">
     <summary data-i18n="journal_title">Журнал команд инвертора</summary>
     <p class="sub" id="journal-info"></p>
@@ -1380,6 +1527,11 @@
     <div id="stats-body" hidden>
       <div id="stats-totals"></div>
       <div class="stats-line" id="stats-views"></div>
+      <div id="stats-overview">
+        <div id="stats-shares"></div>
+        <div class="daily-head"><h3 id="stats-heading"></h3><div class="stats-line" id="stats-mode"></div></div>
+        <div id="stats-legend"></div>
+      </div>
       <div id="stats-chart" class="echart"></div>
       <div id="stats-markers" hidden></div>
       <div id="stats-detail" hidden></div>
@@ -1387,29 +1539,6 @@
       <details><summary id="stats-help"></summary><div id="stats-method"></div></details>
     </div>
   </section>
-  <div class="card full" id="learncard" style="display:none">
-    <h3 data-i18n="learn_title" data-hint="hint_learn">Самообучение и автонастройка</h3>
-    <div class="sub" id="learnnote" style="margin-bottom:6px"></div>
-    <table>
-      <thead><tr><th data-i18n="th_what">Что</th><th data-i18n="th_learned">Выучено по данным</th><th data-i18n="th_state">Состояние</th></tr></thead>
-      <tbody id="learn"></tbody>
-    </table>
-    <div id="flexwrap" style="display:none">
-      <h3 style="margin-top:16px" data-i18n="flex_title" data-hint="hint_flex">Переносимые нагрузки — когда включать</h3>
-      <table>
-        <thead><tr><th data-i18n="th_load">Нагрузка</th><th data-i18n="th_window">Окно</th><th data-i18n="th_on_sun">На солнце</th><th data-i18n="th_from_curtailment" data-hint="hint_from_curt">Из усечения</th></tr></thead>
-        <tbody id="flex"></tbody>
-      </table>
-    </div>
-    <div id="gcwrap" style="display:none">
-      <h3 style="margin-top:16px" data-i18n="gc_title" data-hint="hint_gc">Заряд из сети по зонам</h3>
-      <table>
-        <thead><tr><th data-i18n="th_zone">Зона</th><th data-i18n="th_now">Сейчас</th><th data-i18n="th_needed">Нужно</th><th data-i18n="th_why">Почему</th></tr></thead>
-        <tbody id="gc"></tbody>
-      </table>
-    </div>
-  </div>
-
   <div class="card full">
     <div class="daily-head">
       <h3 data-i18n="daily_title" data-hint="hint_daily"></h3>
@@ -1466,6 +1595,22 @@
     </table>
   </div>
 
+</section>
+<section id="view-learning" role="tabpanel" aria-labelledby="tab-learning" hidden>
+  <section class="card full learning-overview">
+    <div class="learn-head">
+      <h2 data-i18n="learn_title" data-hint="hint_learn"></h2>
+      <div id="learn-state"></div>
+    </div>
+    <div id="learn-schedule"></div>
+    <div id="learn-issues"></div>
+  </section>
+  <div id="learn-grid">
+    <section class="card" id="learn-solar"></section>
+    <section class="card" id="learn-load"></section>
+    <section class="card" id="learn-battery"></section>
+    <section class="card" id="learn-tuning"></section>
+  </div>
   <div class="card full">
     <h3 data-i18n="maintenance_title">Обслуживание и диагностика</h3>
     <div id="status"></div>
@@ -1594,8 +1739,7 @@ const I18N = {
     opt_title: "Оптимальный план (MILP-оптимизатор)",
     zones_title: "Зоны TOU инвертора",
     th_zone: "Зона", th_start: "Старт", th_cur_soc: "Текущий SOC",
-    learn_title: "Самообучение и автонастройка",
-    th_what: "Что", th_learned: "Выучено по данным", th_state: "Состояние",
+    tab_learning: "Обучение", learn_title: "Состояние моделей",
     flex_title: "Переносимые нагрузки — когда включать",
     th_load: "Нагрузка", th_window: "Окно", th_on_sun: "На солнце", th_from_curtailment: "Из усечения",
     gc_title: "Заряд из сети по зонам",
@@ -1625,14 +1769,11 @@ const I18N = {
     history_title: "Что аддон советовал по дням",
     th_floor: "Аддон советовал", th_then: "Стояло на инверторе", th_reserve: "Запас на отключение", th_raised_until: "Держать до",
     st_running: "⏳ идёт расчёт…",
-    st_next_run: "следующий расчёт: {v}", st_audit_rows: "строк аудита: {v}",
+    st_next_run: "следующий расчёт: {v}",
     st_history_loaded: "история загружена: {got} ({at})",
     st_stats_unavailable: " · статистика недоступна",
     st_got_recorder: "{n} ч подробной истории", st_got_stats: " + {n} ч долгосрочной статистики",
-    st_retrain_off: "переобучение: выключено в настройках",
-    st_retrained: "переобучено: {v}", st_next_retrain: "следующее переобучение: {v}",
-    st_retrain_next: "переобучение: при следующем расчёте",
-    st_models: "модели: {v}", st_retrain_failed: "⚠️ переобучение не удалось: {v}",
+    st_retrain_failed: "⚠️ переобучение не удалось: {v}",
     word_updated: "обновлена", word_kept: "оставлена текущая",
     model_load: "нагрузка", model_pv: "солнце",
     last_error: "Ошибка последнего расчёта:",
@@ -1664,48 +1805,36 @@ const I18N = {
     day_outage_legend: "красный фон — отключение сети",
     hh_cheap: "дешёвый тариф", hh_outage: "сети не было",
     hh_floor: "пол", hh_grid: "сеть", hh_grid_plan: "сеть план",
-    learn_priority: "Приоритет: {v}",
     prio_resilience: "надёжность", prio_balanced: "баланс", prio_economy: "экономия",
-    learn_outages_live: "отключения: серия идёт, запас сверх резерва {v}",
-    learn_outages_quiet: "отключения: тишина, резерв не держим",
-    learn_autonomy: " · автономия сейчас ~{v} ч",
-    learn_autotune_applied: "применено — {v}", learn_autotune_on: "включена",
-    learn_autotune_off: "выключена (только совет)", learn_autotune: "автонастройка: {v}",
-    calib_window: " · калибровка BMS: заряд до 100% в {v}",
-    calib_next: " · калибровка BMS: полный заряд {d} дн. назад, следующая через {left} дн.",
-    learn_row_load: "Прогноз нагрузки",
-    learn_shift_load: "сдвиг {v} кВт·ч/сутки", learn_corridor: ", коридор ×{lo}/×{hi}",
-    learn_collecting: "копит данные ({n} пар)", learn_coverage: "охват P10–P90 {a} → {b}",
+    learn_outages_live: "Серия отключений, запас сверх резерва {v}",
+    learn_outages_quiet: "Нет серии отключений, дополнительный запас не требуется",
+    calib_window: "калибровка BMS: заряд до 100% в {v}",
+    calib_next: "калибровка BMS: полный заряд {d} дн. назад, следующая через {left} дн.",
     learn_drift: "Дрейф моделей", learn_drift_state: "переобучение раньше срока",
-    learn_stage_snow: "Проверка: снег на панелях",
-    learn_stage_nowcast: "Проверка: солнце сейчас",
-    learn_check_collecting: "копит данные ({h} ч)", learn_check_change: "ошибка {v} за {d} сут",
-    learn_check_on: "включена", learn_check_off: "выключена: ухудшала прогноз",
-    learn_solcast: "Solcast в прогнозе", learn_solcast_collecting: "копит данные: {d} из {n} сут",
-    learn_solcast_on: "прогноз смешан с Solcast (доля {w}): точнее на {g}",
+    learn_stage_snow: "Учёт снега",
+    learn_stage_nowcast: "Поправка по факту",
+    learn_check_collecting: "Сбор данных · {h} ч", learn_check_change: "Изменение ошибки {v} за {d} сут",
+    learn_check_on: "Учитывается в прогнозе", learn_check_off: "Отключено из-за роста ошибки",
+    learn_solcast_on: "Доля в базовом прогнозе {w} · снижение ошибки на проверке {g}",
     learn_solcast_early: "Пока идёт обучение, Solcast может только снизить прогноз. Доля до {w}.",
-    learn_solcast_off: "смесь пока не точнее нашего прогноза, в план идёт наш",
-    learn_solcast_unavailable: "Solcast сейчас не отвечает — прогноз наш",
-    learn_ens: "Разброс ансамбля", learn_ens_collecting: "копит данные: {d} из {n} сут",
-    learn_ens_on: "полоса шире, где варианты погоды расходятся: точнее на {g}",
-    learn_ens_off: "пока не помогает, полоса без изменений",
-    learn_ens_strength: "сила {k}", learn_ens_daily: "проверяется на свежих днях",
+    learn_solcast_off: "Смешивание отключено по итогам проверки",
+    learn_solcast_unavailable: "Нет свежей оценки Solcast для смешивания",
+    learn_ens: "Разброс ансамбля",
+    learn_ens_on: "Расширение диапазона снизило ошибку на {g}",
+    learn_ens_off: "Проверка пока не показала улучшения",
+    learn_ens_strength: "Коэффициент {k}",
     learn_ens_unavailable: "нет данных ансамбля Open-Meteo",
     learn_nowcast: "Солнце сейчас", learn_nowcast_val: "×{r} к прогнозу: {a} из {f} кВт·ч",
     learn_nowcast_state: "замер {time}, действует 4 ч с затуханием",
     learn_snow: "Снег на панелях", learn_snow_covered: "прогноз солнца обнулён",
     learn_snow_reduced: "прогноз солнца на 24 ч снижен на {p}%",
     learn_snow_future: "ожидается с {time}, прогноз солнца после него снижен",
-    learn_snow_state: "до подтверждения выработкой", learn_snow_model: "по погоде и наклону панелей; раньше — если выработка подтвердит",
-    learn_battery: "Батарея", learn_battery_ok: "{kwh} кВт·ч, КПД цикла {eff}",
-    learn_battery_cycles: "по {n} циклам", learn_battery_since: " с {date} (смена батареи)",
-    learn_battery_change: "смена батареи {date} — копит циклы новой",
+    learn_snow_state: "до подтверждения выработкой", learn_snow_model: "Оценка по погоде и наклону панелей, уточняется по выработке",
+    learn_battery_since: " с {date} (смена батареи)",
     learn_battery_few: "мало глубоких циклов",
     learn_panels: "Панели", learn_panels_geom: "{kwp} кВтп, наклон {tilt}°, азимут {az}°",
     learn_panels_unreliable: "ненадёжно: {reason}", learn_panels_mae: "ошибка {v} кВт",
     learn_panels_settings: "берутся из настроек", learn_panels_several: "несколько полей или инверторов — по сумме не оценить",
-    learn_batt_power: "Мощность АКБ", learn_batt_power_val: "заряд до {c} кВт, разряд до {d} кВт",
-    learn_observed: "наблюдалось",
     learn_tuning: "Подбор запаса на истории ({n} сут)",
     learn_tuning_cell: "запас {m}: {unserved} / {curtailed} кВт·ч / {cost}",
     learn_tuning_legend: "недоданная критическая / усечение / стоимость",
@@ -1796,8 +1925,7 @@ const I18N = {
     opt_title: "Optimal plan (MILP optimizer)",
     zones_title: "Inverter TOU zones",
     th_zone: "Zone", th_start: "Start", th_cur_soc: "Current SOC",
-    learn_title: "Self-learning and autotune",
-    th_what: "What", th_learned: "Learned from data", th_state: "State",
+    tab_learning: "Learning", learn_title: "Model status",
     flex_title: "Flexible loads — when to run",
     th_load: "Load", th_window: "Window", th_on_sun: "On solar", th_from_curtailment: "From clipping",
     gc_title: "Grid charging by zone",
@@ -1827,14 +1955,11 @@ const I18N = {
     history_title: "What the add-on advised by day",
     th_floor: "Add-on advised", th_then: "Set on the inverter", th_reserve: "Outage reserve", th_raised_until: "Hold until",
     st_running: "⏳ calculating…",
-    st_next_run: "next run: {v}", st_audit_rows: "audit rows: {v}",
+    st_next_run: "next run: {v}",
     st_history_loaded: "history loaded: {got} ({at})",
     st_stats_unavailable: " · statistics unavailable",
     st_got_recorder: "{n} h of detailed history", st_got_stats: " + {n} h of long-term statistics",
-    st_retrain_off: "retraining: disabled in settings",
-    st_retrained: "retrained: {v}", st_next_retrain: "next retrain: {v}",
-    st_retrain_next: "retraining: on the next run",
-    st_models: "models: {v}", st_retrain_failed: "⚠️ retraining failed: {v}",
+    st_retrain_failed: "⚠️ retraining failed: {v}",
     word_updated: "updated", word_kept: "kept the current one",
     model_load: "load", model_pv: "solar",
     last_error: "Last run error:",
@@ -1866,32 +1991,24 @@ const I18N = {
     day_outage_legend: "red background — grid outage",
     hh_cheap: "cheap tariff", hh_outage: "grid outage",
     hh_floor: "floor", hh_grid: "grid", hh_grid_plan: "grid plan",
-    learn_priority: "Priority: {v}",
     prio_resilience: "resilience", prio_balanced: "balanced", prio_economy: "economy",
     learn_outages_live: "outages: series in progress, margin above the reserve {v}",
     learn_outages_quiet: "outages: quiet, no reserve held",
-    learn_autonomy: " · autonomy now ~{v} h",
-    learn_autotune_applied: "applied — {v}", learn_autotune_on: "on",
-    learn_autotune_off: "off (advice only)", learn_autotune: "autotune: {v}",
-    calib_window: " · BMS calibration: charge to 100% at {v}",
-    calib_next: " · BMS calibration: last full charge {d} d. ago, next in {left} d.",
-    learn_row_load: "Load forecast",
-    learn_shift_load: "shift {v} kWh/day", learn_corridor: ", corridor ×{lo}/×{hi}",
-    learn_collecting: "collecting data ({n} pairs)", learn_coverage: "P10–P90 coverage {a} → {b}",
+    calib_window: "BMS calibration: charge to 100% at {v}",
+    calib_next: "BMS calibration: last full charge {d} d. ago, next in {left} d.",
     learn_drift: "Model drift", learn_drift_state: "retraining ahead of schedule",
     learn_stage_snow: "Check: snow on the panels",
     learn_stage_nowcast: "Check: solar nowcast",
     learn_check_collecting: "collecting data ({h} h)", learn_check_change: "error {v} over {d} days",
     learn_check_on: "on", learn_check_off: "off: it worsened the forecast",
-    learn_solcast: "Solcast in the forecast", learn_solcast_collecting: "collecting data: {d} of {n} days",
-    learn_solcast_on: "the forecast is blended with Solcast (share {w}): {g} more accurate",
+    learn_solcast_on: "Base forecast weight {w} · validation error reduced by {g}",
     learn_solcast_early: "While learning, Solcast can only lower the forecast. Weight up to {w}.",
-    learn_solcast_off: "the blend is not more accurate than our forecast yet; the plan uses ours",
-    learn_solcast_unavailable: "Solcast is not answering now — the forecast is ours",
-    learn_ens: "Ensemble spread", learn_ens_collecting: "collecting data: {d} of {n} days",
+    learn_solcast_off: "Blending disabled after validation",
+    learn_solcast_unavailable: "No current Solcast data for blending",
+    learn_ens: "Ensemble spread",
     learn_ens_on: "wider band where the weather variants disagree: {g} more accurate",
     learn_ens_off: "not helping yet, band unchanged",
-    learn_ens_strength: "strength {k}", learn_ens_daily: "rechecked on recent days",
+    learn_ens_strength: "strength {k}",
     learn_ens_unavailable: "no Open-Meteo ensemble data",
     learn_nowcast: "Sun right now", learn_nowcast_val: "×{r} of the forecast: {a} of {f} kWh",
     learn_nowcast_state: "measured {time}, fades out over 4 h",
@@ -1899,15 +2016,11 @@ const I18N = {
     learn_snow_reduced: "24 h solar forecast cut by {p}%",
     learn_snow_future: "expected from {time}, solar forecast cut after it",
     learn_snow_state: "until production confirms clear panels", learn_snow_model: "by the weather and the panel tilt; sooner if production confirms",
-    learn_battery: "Battery", learn_battery_ok: "{kwh} kWh, cycle efficiency {eff}",
-    learn_battery_cycles: "from {n} cycles", learn_battery_since: " since {date} (battery change)",
-    learn_battery_change: "battery changed {date} — collecting cycles of the new one",
+    learn_battery_since: " since {date} (battery change)",
     learn_battery_few: "too few deep cycles",
     learn_panels: "Panels", learn_panels_geom: "{kwp} kWp, tilt {tilt}°, azimuth {az}°",
     learn_panels_unreliable: "unreliable: {reason}", learn_panels_mae: "error {v} kW",
     learn_panels_settings: "taken from the settings", learn_panels_several: "several arrays or inverters — the sum cannot be fitted",
-    learn_batt_power: "Battery power", learn_batt_power_val: "charge up to {c} kW, discharge up to {d} kW",
-    learn_observed: "observed",
     learn_tuning: "Margin tuning on history ({n} d)",
     learn_tuning_cell: "margin {m}: {unserved} / {curtailed} kWh / {cost}",
     learn_tuning_legend: "unserved critical / clipping / cost",
@@ -2167,7 +2280,6 @@ function renderStatus(s) {
   const parts = [];
   if (s.running) parts.push(t("st_running"));
   if (s.next_run) parts.push(t("st_next_run", {v: new Date(s.next_run).toLocaleString(locale())}));
-  if (s.audit_rows) parts.push(t("st_audit_rows", {v: s.audit_rows}));
   if (s.last_backfill) {
     const b = s.last_backfill;
     const got = t("st_got_recorder", {n: (b.recorder_rows ?? b.added_rows ?? 0)}) +
@@ -2175,22 +2287,7 @@ function renderStatus(s) {
     parts.push(t("st_history_loaded", {got, at: new Date(b.at).toLocaleString(locale())}) +
       (b.statistics_error ? t("st_stats_unavailable") : ""));
   }
-  if (s.retrain) {
-    const r = s.retrain;
-    if (r.enabled === false) parts.push(t("st_retrain_off"));
-    if (r.last_retrain_utc) parts.push(t("st_retrained", {v: new Date(r.last_retrain_utc).toLocaleString(locale())}));
-    if (r.enabled !== false) {
-      if (r.next_retrain_utc) parts.push(t("st_next_retrain", {v: new Date(r.next_retrain_utc).toLocaleDateString(locale())}));
-      else parts.push(t("st_retrain_next"));
-    }
-    const m = r.models || {};
-    const told = ["load", "pv"].filter(k => m[k] && ["promoted", "ok", "kept"].includes(m[k].status)).map(k =>
-      t(k === "load" ? "model_load" : "model_pv") + " " +
-      t(m[k].status === "kept" ? "word_kept" : "word_updated"));
-    if (told.length) parts.push(t("st_models", {v: told.join(", ")}));
-    const bad = ["load", "pv"].filter(k => m[k] && m[k].status === "failed");
-    if (bad.length) parts.push(t("st_retrain_failed", {v: bad.map(k => t(k === "load" ? "model_load" : "model_pv")).join(", ")}));
-  }
+  if (!document.getElementById("view-learning").hidden) renderLearning(lastReport || {});
   el.innerHTML = '<p class="muted" style="margin-bottom:14px">' + parts.join(" · ") + "</p>";
   if (s.last_error) el.innerHTML += '<div class="notice error">' + esc(t("last_error")) + "\n" + esc(s.last_error) + "</div>";
 }
@@ -3490,7 +3587,7 @@ function render(r) {
     : t("loadband", {p10: r.load_forecast_kwh_24h.p10, p90: r.load_forecast_kwh_24h.p90});
   renderFloorProfile(a.floor_profile || [], r.outage_risk);
   renderOptimizer(a.optimizer, a.floor_profile || [], r);
-  renderLearning(r);
+  renderPlanAdvice(a);
 }
 
 function esc(v) {
@@ -3514,18 +3611,137 @@ function fx(v, digits) { return typeof v === "number" && Number.isFinite(v) ? v.
 
 function share(v) { return v == null ? "—" : Math.round(v * 100) + "%"; }
 
-function renderLearning(r) {
-  const d = r.data || {}, a = r.advisory || {};
-  const rows = [];
-  const sl = d.self_learning || {};
-  const c = sl.load;
-  if (c) {
-    const shift = t("learn_shift_load", {v: fx((c.hourly || []).reduce((x, y) => x + y, 0), 1)});
-    rows.push([t("learn_row_load"), c.active
-      ? shift + t("learn_corridor", {lo: fx(c.scale_lo, 2), hi: fx(c.scale_hi, 2)})
-      : t("learn_collecting", {n: c.pairs}),
-      c.active ? t("learn_coverage", {a: share(c.coverage_raw), b: share(c.coverage_calibrated)}) : "—"]);
+function learningBadge(state, label) {
+  const names = {
+    active:copyFor('Активна','Active'), collecting:copyFor('Сбор данных','Collecting data'),
+    off:copyFor('Отключена','Off'), issue:copyFor('Требует внимания','Needs attention'),
+    unknown:copyFor('Нет данных','No data')
+  };
+  return '<span class="learn-badge '+state+'">'+(label || names[state])+'</span>';
+}
+
+function renderTrainingSchedule(status,report) {
+  const tr = copyFor, train = status.retrain || {}, models = train.models || {};
+  const failed = ['load','pv'].filter(k=>models[k]?.status==='failed');
+  const at = v => Number.isFinite(Date.parse(v)) ? new Date(v).toLocaleString(locale(),{
+    timeZone:report.site?.time_zone || undefined,day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'
+  }) : '—';
+  const last = train.last_retrain_utc, next = train.next_retrain_utc;
+  const schedule = train.enabled === false ? tr('Отключено','Disabled') :
+    next ? at(next) : train.enabled ? tr('При следующем расчёте','Next calculation') : '—';
+  const stamp = (label,v)=>'<div><span>'+label+'</span><b>'+v+'</b></div>';
+  const span = Date.parse(next)-Date.parse(last);
+  const elapsed = span>0 ? Math.min(100,Math.max(0,100*(Date.now()-Date.parse(last))/span)) : null;
+  const line = elapsed==null ? '' : '<div class="learn-track" aria-hidden="true" style="--elapsed:'+elapsed+'%"><i></i></div>';
+  document.getElementById('learn-state').innerHTML = failed.length ? learningBadge('issue') :
+    train.enabled===false ? learningBadge('off',tr('Автообучение выключено','Auto-training off')) :
+    train.enabled ? learningBadge('active',tr('Автообучение включено','Auto-training on')) : '';
+  document.getElementById('learn-schedule').innerHTML =
+    '<div class="learn-dates">'+stamp(tr('Последнее обучение','Last training'),at(last))+line+
+    stamp(tr('Следующее обучение','Next training'),schedule)+'</div>'+
+    stamp(tr('Часовых записей','Hourly records'),displayNumber(status.audit_rows,0));
+  const messages = [];
+  if(failed.length) messages.push(t('st_retrain_failed',{v:failed.map(k=>t(k==='pv'?'model_pv':'model_load')).join(', ')}));
+  if(report.data?.self_learning_error) messages.push(report.data.self_learning_error);
+  document.getElementById('learn-issues').innerHTML = messages.map(m=>'<div class="notice error">'+esc(m)+'</div>').join('');
+}
+
+function learningCard(key,title,state,content) {
+  const icons = {
+    solar:'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
+    load:'M2 11 12 3l10 8M5 9v12h14V9M13 10l-3 5h4l-2 4',
+    battery:'M4 6h14q2 0 2 2v8q0 2-2 2H4q-2 0-2-2V8q0-2 2-2M22 10v4M12 8l-3 5h4l-2 3',
+    tuning:'M3 6h10m4 0h4M3 12h3m4 0h11M3 18h10m4 0h4M17 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M10 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0'
+  };
+  document.getElementById('learn-'+key).innerHTML = '<div class="learn-head"><h3>'+
+    '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+icons[key]+'"/></svg>'+title+'</h3>'+
+    learningBadge(state,key==='battery' && state==='active' ? copyFor('Оценка готова','Estimated') : null)+'</div>'+(content || '<div class="sub">'+copyFor('Ждём первый отчёт станции.','Waiting for the first site report.')+'</div>');
+}
+
+function learningRows(rows) {
+  return rows.map(([title,detail,note])=>'<div class="learn-row"><b>'+title+'</b><div>'+detail+
+    (note && note!=='—' ? '<div class="sub">'+note+'</div>' : '')+'</div></div>').join('');
+}
+
+function learningProgress(label,n,total,amount) {
+  if (!Number.isFinite(n) || !(total>0)) return '';
+  return '<div class="learn-progress"><span>'+label+'</span><b>'+(amount || displayNumber(n,0)+' / '+displayNumber(total,0))+
+    '</b><progress max="'+total+'" value="'+Math.min(n,total)+'" aria-label="'+label+'"></progress></div>';
+}
+
+function solarInputs(d,sl) {
+  const tr=copyFor, summaries=d.pv_sources || {}, sc=sl.pv_solcast;
+  const rows=[];
+  // Weather comparison candidates are not evidence that a source was used.
+  const exposure=[];
+  const weight=d.weather_comparison?.weights?.ecmwf;
+  if(d.weather_model==='ecmwf' && !d.weather_stale) exposure.push(tr('Основной источник погоды','Primary weather source'));
+  else if(weight>0) exposure.push(tr('В погодной смеси ','Weather blend ')+share(weight));
+  const bands=summaries.v3 || {};
+  for(const key of ['near','ahead']) {
+    const band=bands[key], mix=band?.hybrid;
+    const period=(key==='near'?'1–4':'5–24')+' '+t('hours_unit');
+    if(mix?.active && mix.weight>0) exposure.push(period+' · '+share(mix.weight)+
+      tr(' в смеси с V3',' in V3 blend')+' ('+displayNumber(mix.active,0)+' '+t('hours_unit')+')');
+    if(band?.cold) exposure.push(period+' · 50%'+tr(' в смеси с P50',' in P50 blend')+
+      ' ('+displayNumber(band.cold,0)+' '+t('hours_unit')+')');
   }
+  const compare=Number.isFinite(summaries.sources?.ecmwf);
+  rows.push(['ECMWF',exposure.length ? exposure.join('<br>') : compare ?
+    tr('Есть прогноз для сравнения','Forecast available for comparison') : tr('Нет данных об участии','Participation unknown')]);
+  if(sc) {
+    const info=sc.available===false ? t('learn_solcast_unavailable') :
+      sc.status==='on' ? t(sc.early?'learn_solcast_early':'learn_solcast_on',{w:share(sc.weight),g:share(sc.gain)}) :
+      sc.status==='off' ? t('learn_solcast_off') : tr('Проверяем на истории','Evaluating against history');
+    rows.push(['Solcast',info,sc.status==='collecting' || sc.early ?
+      learningProgress(tr('Дней сравнения','Days compared'),sc.days,sc.min_days) : '']);
+  } else rows.push(['Solcast',tr('Нет данных о смешивании','No blend data')]);
+  if(Object.values(bands).some(b=>b?.active && b.inputs?.includes('solcast'))) {
+    rows.at(-1)[1]+='<div class="sub">'+tr('Solcast также входит в модель V3.','V3 also uses Solcast as an input.')+'</div>';
+  }
+  const en=sl.pv_ensemble;
+  if(en) rows.push([t('learn_ens'),en.available===false ? t('learn_ens_unavailable') :
+    en.status==='on' ? t('learn_ens_on',{g:share(en.gain)}) :
+    en.status==='off' ? t('learn_ens_off') : tr('Проверяем на истории','Evaluating against history'),
+    en.status==='collecting' ? learningProgress(tr('Дней сравнения','Days compared'),en.days,en.min_days) :
+    en.available!==false && en.status==='on' ? t('learn_ens_strength',{k:displayNumber(en.k,2)}) : '']);
+  return learningRows(rows);
+}
+
+function renderLearning(r) {
+  renderTrainingSchedule(lastStatus,r);
+  const tr=copyFor, d=r.data || {}, a=r.advisory || {}, sl=d.self_learning || {};
+  const models=lastStatus.retrain?.models || {};
+  const state=(key,method)=>models[key]?.status==='failed' ? 'issue' :
+    method==='model' ? 'active' : method==='fallback' ? 'collecting' : 'unknown';
+  const result=key=>{
+    const model=models[key];
+    if(!model) return '';
+    const status=model.status;
+    const text=status==='kept' ? t('word_kept') : ['promoted','ok'].includes(status) ? t('word_updated') :
+      status==='failed' ? tr('ошибка обучения','training failed') : '';
+    return text ? '<div class="learn-result">'+tr('Последнее обучение','Last training')+' · '+text+'</div>' : '';
+  };
+  const c=sl.load;
+  const metrics=(values)=>'<div class="learn-metrics">'+values.map(([label,value])=>
+    '<div><span>'+label+'</span><b>'+value+'</b></div>').join('')+'</div>';
+  let load='';
+  if(c) {
+    const correction=(c.hourly || []).reduce((sum,v)=>sum+v,0);
+    load=metrics([[tr('Прогноз и факт, пар','Forecast pairs'),displayNumber(c.pairs,0)],
+      [tr('Поправка за сутки','Daily correction'),c.active ? (correction>0?'+':'')+displayNumber(correction,2)+' '+t('unit_kwh') : '—']]);
+    if(c.active) {
+      if(Number.isFinite(c.coverage_raw) && Number.isFinite(c.coverage_calibrated)) {
+        load+='<div class="learn-coverage"><b>'+tr('Доля замеров в диапазоне P10–P90','Readings within P10–P90')+'</b>'+
+          learningProgress(tr('До','Before'),c.coverage_raw,1,share(c.coverage_raw))+
+          learningProgress(tr('После','After'),c.coverage_calibrated,1,share(c.coverage_calibrated))+'</div>';
+      }
+      load+='<div class="sub">'+tr('Множители границ ','Bound scales ')+displayNumber(c.scale_lo,2)+' / '+displayNumber(c.scale_hi,2)+'</div>';
+    } else load+=learningProgress(tr('Для калибровки','Calibration pairs'),c.pairs,c.min_pairs);
+  }
+  if(d.load_method==='fallback') load+='<div class="sub">'+tr('Пока используется резервный прогноз.','Using the fallback forecast.')+'</div>';
+  learningCard('load',tr('Потребление','Consumption'),state('load',d.load_method),load+result('load'));
+  const rows=[];
   const nc = sl.pv_nowcast;
   if (nc) rows.push([t("learn_nowcast"),
     t("learn_nowcast_val", {r: fx(nc.ratio, 2), a: fx(nc.actual_kwh, 1), f: fx(nc.forecast_kwh, 1)}),
@@ -3540,63 +3756,73 @@ function renderLearning(r) {
     t("learn_snow_state")]);
   for (const [name, c] of Object.entries(sl.pv_checks || {})) {
     if (!c) continue;
-    const pct = c.change == null ? null : (c.change > 0 ? "+" : "") + Math.round(c.change * 100) + "%";
-    rows.push([t("learn_stage_" + name), pct == null ? t("learn_check_collecting", {h: c.hours})
+    const pct = c.change == null ? null : (c.change > 0 ? "+" : "") + displayNumber(c.change * 100,1) + "%";
+    rows.push([esc(t("learn_stage_" + name)), pct == null ? t("learn_check_collecting", {h: c.hours})
       : t("learn_check_change", {v: pct, d: c.days}), c.on ? t("learn_check_on") : t("learn_check_off")]);
   }
-  const en = sl.pv_ensemble;
-  if (en) rows.push([t("learn_ens"),
-    en.status === "on" ? t("learn_ens_on", {g: share(en.gain)})
-      : en.status === "off" ? t("learn_ens_off") : t("learn_ens_collecting", {d: en.days, n: en.min_days}),
-    en.available === false ? t("learn_ens_unavailable")
-      : en.status === "on" ? t("learn_ens_strength", {k: en.k}) : t("learn_ens_daily")]);
-  const sc = sl.pv_solcast;
-  if (sc) rows.push([t("learn_solcast"),
-    sc.status === "on" ? t(sc.early ? "learn_solcast_early" : "learn_solcast_on", {w: share(sc.weight), g: share(sc.gain)})
-      : sc.status === "off" ? t("learn_solcast_off") : t("learn_solcast_collecting", {d: sc.days, n: sc.min_days}),
-    sc.available === false ? t("learn_solcast_unavailable") : t("learn_ens_daily")]);
-  if (sl.drift && sl.drift.drift) rows.push([t("learn_drift"), esc(pick(sl.drift, "reasons").join(", ")), t("learn_drift_state")]);
-  const hw = (d.hardware || {}).learned;
-  if (hw) {
-    const b = hw.battery || {};
-    const since = b.battery_change ? new Date(b.battery_change.since_utc).toLocaleDateString(locale()) : null;
-    if (b.status === "ok") rows.push([t("learn_battery"), t("learn_battery_ok", {kwh: fx(b.capacity_kwh, 1), eff: share(b.round_trip_efficiency)}),
-      t("learn_battery_cycles", {n: (b.n_segments || []).join("/")}) + (since ? t("learn_battery_since", {date: since}) : "")]);
-    else if (since) rows.push([t("learn_battery"), t("learn_battery_change", {date: since}), esc(b.status || "—")]);
-    else rows.push([t("learn_battery"), t("learn_battery_few"), esc(b.status || "—")]);
-    const g = hw.pv_geometry;
-    if (g && g.skipped) rows.push([t("learn_panels"), t("learn_panels_settings"), g.skipped==='seasonal tilt' ? copyFor('Сезонный наклон','Seasonal tilt') : t("learn_panels_several")]);
-    else if (g) rows.push([t("learn_panels"), t("learn_panels_geom", {kwp: fx(g.kwp, 1), tilt: fx(g.tilt_deg, 0), az: fx(g.azimuth_deg, 0)}),
-      g.reliable === false ? t("learn_panels_unreliable", {reason: esc(pick(g, "reason") || "")}) : t("learn_panels_mae", {v: fx(g.mae_kw, 2)})]);
-    const l = hw.limits || {};
-    if (l.max_charge_kw) rows.push([t("learn_batt_power"), t("learn_batt_power_val", {c: fx(l.max_charge_kw, 1), d: fx(l.max_discharge_kw || 0, 1)}), t("learn_observed")]);
+  const hwData=d.hardware || {}, hw=hwData.learned;
+  const g=hw?.pv_geometry;
+  if (g && g.skipped) rows.push([t("learn_panels"), t("learn_panels_settings"), g.skipped==='seasonal tilt' ? tr('Сезонный наклон','Seasonal tilt') : t("learn_panels_several")]);
+  else if(g) rows.push([t("learn_panels"),t("learn_panels_geom",{kwp:fx(g.kwp,1),tilt:fx(g.tilt_deg,0),az:fx(g.azimuth_deg,0)}),
+    g.reliable===false ? t("learn_panels_unreliable",{reason:esc(pick(g,"reason") || "")}) : t("learn_panels_mae",{v:fx(g.mae_kw,2)})]);
+  const pvMethod=d.pv_method ?? (d.models_learning===false ? 'model' : d.pv_fallback_reason ? 'fallback' : null);
+  const daily=d.pv_sources?.daily;
+  let solar=daily?.days && Number.isFinite(daily.mae_kwh) ? metrics([
+    [tr('Ошибка за сутки, MAE','Daily error, MAE'),displayNumber(daily.mae_kwh,2)+' '+t('unit_kwh')],
+    [tr('Дней с замерами','Measured days'),displayNumber(daily.days,0)]]) : '';
+  if(d.weather_stale) solar+='<div class="sub">'+tr('Нет свежих данных о погоде.','Fresh weather data unavailable.')+'</div>';
+  if(pvMethod==='fallback') solar+='<div class="sub">'+tr('Используется резервный прогноз солнца.','Using fallback solar forecast.')+'</div>';
+  if(r.data) solar+=solarInputs(d,sl);
+  learningCard('solar',tr('Прогноз солнца','Solar forecast'), d.weather_stale ? 'issue' : state('pv',pvMethod),
+    solar+learningRows(rows)+result('pv'));
+
+  const battery=hw?.battery, limits=hw?.limits;
+  const ready=battery?.status==='ok';
+  let pack='';
+  if(ready) pack=metrics([[tr('Ёмкость','Capacity'),displayNumber(battery.capacity_kwh,2)+' '+t('unit_kwh')],
+    [tr('КПД цикла','Round-trip efficiency'),share(battery.round_trip_efficiency)]]);
+  if(limits?.max_charge_kw || limits?.max_discharge_kw) {
+    pack+=metrics([[tr('Заряд до','Peak charge'),displayNumber(limits.max_charge_kw,2)+' '+t('unit_kw')],
+      [tr('Разряд до','Peak discharge'),displayNumber(limits.max_discharge_kw,2)+' '+t('unit_kw')]]);
   }
+  if(battery) {
+    const since=battery.battery_change?.since_utc;
+    const cycles=ready && battery.n_segments?.length===2 ?
+      tr('Участков заряда и разряда','Charge and discharge segments')+' · '+battery.n_segments.map(n=>displayNumber(n,0)).join(' / ') :
+      ready ? '' : battery.status==='error' ? tr('Не удалось оценить параметры АКБ.','Battery estimation failed.') : t('learn_battery_few');
+    pack+='<div class="sub">'+cycles+(since ? t('learn_battery_since',{date:new Date(since).toLocaleDateString(locale())}) : '')+'</div>';
+  }
+  const calibration=calibrationNote(d.calibration);
+  if(calibration) pack+='<div class="sub">'+esc(calibration)+'</div>';
+  if(!pack && r.data) pack='<div class="sub">'+tr('Оценок ёмкости и мощности пока нет.','No capacity or power estimates yet.')+'</div>';
+  learningCard('battery',tr('Аккумулятор','Battery'),ready?'active':battery?.status==='error'?'issue':battery?'collecting':'unknown',pack);
+
+  const tuning=[];
   const tun = d.tuning;
-  if (tun && tun.best) {
+  if (tun && tun.best != null) {
     const cells = Object.entries(tun.candidates || {}).map(([m, v]) => {
       const best = Number(m) === Number(tun.best);
       return (best ? "<b>" : "") + t("learn_tuning_cell", {m: marginLabel(m), unserved: fx(v.unserved_critical_kwh, 1),
         curtailed: fx(v.curtailed_kwh, 1), cost: fx(v.net_cost, 1)}) + (best ? "</b>" : "");
     });
-    rows.push([t("learn_tuning", {n: tun.windows}), cells.join("<br>"), t("learn_tuning_legend")]);
-  } else if (tun) rows.push([t("learn_tuning_empty"), t("learn_tuning_nodata"), esc(pick(tun, "reason") || "")]);
-  const hwData = d.hardware || {};
-  const applied = hwData.applied || [];
-  const appliedList = (LANG === "en" && (hwData.applied_en || []).length) ? hwData.applied_en : applied;
-  const auto = hwData.autotune;
-  const regime = (r.reserve || {}).regime || {};
-  const prioKey = "prio_" + (d.priority_mode || "");
-  const prioText = (I18N[LANG][prioKey] || I18N.ru[prioKey]) ? t(prioKey) : (d.priority_mode || "—");
-  document.getElementById("learnnote").textContent =
-    t("learn_priority", {v: prioText}) +
-    " · " + (regime.active ? t("learn_outages_live", {v: marginLabel(d.reserve_margin_hours || 0)}) : t("learn_outages_quiet")) +
-    (a.autonomy_hours != null ? t("learn_autonomy", {v: fx(a.autonomy_hours, 1)}) : "") +
-    " · " + t("learn_autotune", {v: auto ? (appliedList.length ? t("learn_autotune_applied", {v: appliedList.join(", ")}) : t("learn_autotune_on")) : t("learn_autotune_off")}) +
-    calibrationNote(d.calibration);
-  document.getElementById("learn").innerHTML = rows.map(([w, v, s]) =>
-    "<tr><td>" + w + "</td><td>" + v + "</td><td>" + s + "</td></tr>").join("");
-  document.getElementById("learncard").style.display = rows.length || a.autonomy_hours != null ? "block" : "none";
+    tuning.push([t("learn_tuning", {n: tun.windows}), cells.join("<br>"), t("learn_tuning_legend")]);
+  } else if (tun) tuning.push([t("learn_tuning_empty"), t("learn_tuning_nodata"), esc(pick(tun, "reason") || "")]);
 
+  const applied=(LANG==='en' && hwData.applied_en?.length ? hwData.applied_en : hwData.applied) || [];
+  const regime=r.reserve?.regime;
+  const priority='prio_'+d.priority_mode;
+  const info=[];
+  if(d.priority_mode) info.push([tr('Приоритет','Priority'),I18N[LANG][priority] ? t(priority) : esc(d.priority_mode)]);
+  if(regime) info.push([tr('Резерв','Reserve'),regime.active ? t('learn_outages_live',{v:marginLabel(d.reserve_margin_hours || 0)}) : t('learn_outages_quiet')]);
+  if(a.autonomy_hours!=null) info.push([tr('Автономность','Autonomy'),'≈ '+displayNumber(a.autonomy_hours,1)+' '+t('hours_unit')]);
+  if(sl.drift?.drift) info.push([t('learn_drift'),esc((pick(sl.drift,'reasons') || []).join(', ')),t('learn_drift_state')]);
+  if(hwData.autotune!=null) info.unshift([tr('Применено','Applied'),applied.length ? esc(applied.join(', ')) :
+    hwData.autotune ? tr('Пока без изменений','No changes yet') : tr('Только рекомендации','Advice only')]);
+  learningCard('tuning',tr('Автонастройка','Auto-tuning'),hwData.autotune==null?'unknown':hwData.autotune?'active':'off',
+    learningRows(info)+learningRows(tuning));
+}
+
+function renderPlanAdvice(a) {
   const flex = a.deferrable || [];
   document.getElementById("flexwrap").style.display = flex.length ? "block" : "none";
   document.getElementById("flex").innerHTML = flex.map(f => "<tr><td>" + esc(f.name) + "</td><td>" +
@@ -3608,6 +3834,7 @@ function renderLearning(r) {
   document.getElementById("gcwrap").style.display = gc.length ? "block" : "none";
   document.getElementById("gc").innerHTML = gc.map(g => "<tr><td>" + t("zone_n", {n: g.n}) + "</td><td>" +
     esc(g.current ?? "—") + "</td><td>" + esc(g.target_state ?? t(g.desired ? "gc_on" : "gc_off")) + "</td><td>" + esc(pick(g, "reason")) + "</td></tr>").join("");
+  for (const table of document.querySelectorAll('.plan-advice table')) labelTableCells(table);
 }
 
 function renderOptimizer(opt, profile, r) {

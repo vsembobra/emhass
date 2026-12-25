@@ -6082,6 +6082,7 @@ def _build_report(facts: RunFacts, lines: list[str], summary: list[str]) -> dict
             "weather_stale": forecast.weather_stale,
             "models_learning": forecast.models_learning,
             "load_method": forecast.load_method,
+            "pv_method": forecast.pv_method,
             "load_fallback_reason": forecast.load_fallback_reason,
             **({"pv_fallback_reason": forecast.pv_fallback_reason} if forecast.pv_fallback_reason else {}),
             "optimizer_error": facts.optimizer_error,

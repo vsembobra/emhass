@@ -420,6 +420,7 @@ class Calibration:
         data["scale_lo"] = round(self.scale_lo, 3)
         data["scale_hi"] = round(self.scale_hi, 3)
         data["active"] = self.active
+        data["min_pairs"] = MIN_PAIRS
         return data
 
 

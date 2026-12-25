@@ -161,3 +161,43 @@ test('period switches keep the last chart mounted and ignore obsolete responses'
   assert.match(status.textContent,/Не удалось/);
   assert.match(element('stats-period').innerHTML,/aria-pressed="true" data-key="week"/);
 });
+
+test('combined columns separate all three inputs and outputs without changing readings',()=>{
+  for(const key of ['solar','discharge','import','home','charge','export']) {
+    const rows=[{[key]:2},{[key]:0},{[key]:null}];
+    assert.deepEqual(Array.from(stats.series(rows,key,true)),
+      [['home','charge','export'].includes(key)?-2:2,0,null]);
+    assert.equal(rows[0][key],2);
+  }
+  assert.notEqual(stats.ocean.charge,stats.ocean.discharge);
+});
+
+test('the rings use the routed shares, excluding grid charging and retaining discrepancies',()=>{
+  const totals={seconds:3600,grid_s:3600,home_s:3600,solar_s:3600,battery_s:3600,
+    import:2,solar:6,home:5,charge:3,discharge:1,export:.003};
+  const routes={import:{home:1,battery:1},solar:{home:3,export:.003,battery:2,gap:.997},battery:{home:1}};
+  const html=stats.sharesHTML(totals,routes);
+  assert.deepEqual([...html.matchAll(/<strong>(.*?)<\/strong>/g)].map(m=>m[1]),
+    ['60%','20%','20%','50%','33.3%','&lt;0.1%','16.6%']);
+  assert.match(html,/Разница/);
+  assert.match(html,/<b>80%<\/b><small>Солнце и АКБ/);
+  assert.match(html,/<b>83\.3%<\/b><small>Дом и АКБ/);
+  assert.match(html,/0\.003/);
+  assert.equal((html.match(/<button [^>]*data-route="direct"/g)||[]).length,2);
+  assert.equal((html.match(/<circle data-route="direct"/g)||[]).length,2);
+  assert.doesNotMatch(html,/NaN|Infinity|undefined/);
+  for(const result of [stats.sharesHTML(totals,null),stats.sharesHTML({...totals,grid_s:0},routes),
+    stats.sharesHTML({...totals,estimated:['solar']},routes)]) assert.doesNotMatch(result,/share-ring/);
+});
+
+test('no solar production leaves an empty track and no fabricated percentages',()=>{
+  const totals={seconds:3600,grid_s:3600,home_s:3600,solar_s:3600,battery_s:3600,
+    import:0,solar:0,home:2,charge:0,discharge:1,export:0};
+  const html=stats.sharesHTML(totals,{import:{home:0},solar:{home:0,battery:0,export:0},battery:{home:1},gap:{home:1}});
+  assert.match(html,/Не было выработки/);
+  assert.match(html,/<button [^>]*data-route="direct"[^>]* disabled/);
+  assert.equal((html.match(/stroke="url\(#share-/g)||[]).length,2);
+  assert.equal((html.match(/<strong>50%/g)||[]).length,2);
+  assert.match(html,/<b>50%<\/b><small>Солнце и АКБ/);
+  assert.doesNotMatch(html,/NaN|Infinity|undefined/);
+});

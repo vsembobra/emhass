@@ -178,3 +178,63 @@ test('resume and network recovery immediately reload the panel without backgroun
   assert.equal(calls.filter(url=>url==='api/status').length,4);
   assert.equal(timers.size,1);
 });
+
+function learningPage(data={}, retrain={}) {
+  const elements = {};
+  const context = {
+    document:{getElementById:id=>elements[id] ??= {}}, LANG:'ru',
+    lastStatus:{retrain,audit_rows:0}, copyFor:ru=>ru, displayNumber:n=>n==null?'—':String(n),
+  };
+  runInNewContext(section('const I18N =', 'const UNITS_EN') +
+    section('function t(key, vars)', 'function applyStatic()') +
+    section('function esc(v)', 'function renderPlanAdvice('),context);
+  context.renderLearning({data});
+  return name=>elements['learn-'+name].innerHTML;
+}
+
+test('learning owns maintenance while planned loads and grid charging belong to Plan',()=>{
+  const history=section('<section id="view-history"','<section id="view-learning"');
+  const plan=section('<section id="view-optimization"','<section id="view-history"');
+  const learning=section('<section id="view-learning"','<section id="view-settings"');
+  assert.match(history,/id="stats"/);
+  assert.doesNotMatch(history,/id="(learn[^"]*|flexwrap|gcwrap|retrain|backfill|diagnostics)"/);
+  for(const id of ['flexwrap','gcwrap']) assert.ok(plan.includes('id="'+id+'"'));
+  for(const id of ['learn-solar','learn-load','learn-tuning','learn-battery','retrain','backfill','diagnostics'])
+    assert.ok(learning.includes('id="'+id+'"'));
+});
+
+test('older reports do not imply training, and disabling retraining leaves a working forecast active',()=>{
+  const empty=learningPage();
+  for(const key of ['schedule','solar','load','battery','tuning']) {
+    assert.doesNotMatch(empty(key),/undefined|NaN|Invalid Date|learn-badge active/);
+  }
+  const page=learningPage({load_method:'model',hardware:{autotune:false}}, {enabled:false});
+  assert.match(page('state'),/learn-badge off/);
+  assert.match(page('load'),/learn-badge active/);
+  assert.match(page('tuning'),/Только рекомендации/);
+  assert.doesNotMatch(page('schedule'),/learn-track/);
+});
+
+test('comparison candidates have no invented weights or contribution to the plan',()=>{
+  const report={pv_method:'model',pv_sources:{sources:{ecmwf:18}},
+    self_learning:{pv_solcast:{status:'on',weight:.4,gain:.1,available:false}}};
+  const page=learningPage(report);
+  assert.match(page('solar'),/для сравнения/);
+  assert.match(page('solar'),/Нет свежей оценки Solcast/);
+  assert.doesNotMatch(page('solar'),/40%|50%/);
+  report.pv_sources.v3={near:{hybrid:{weight:.2,active:2}},ahead:{cold:6}};
+  const active=learningPage(report);
+  assert.match(active('solar'),/20% в смеси с V3/);
+  assert.match(active('solar'),/50% в смеси с P50/);
+});
+
+test('calibration progress and individual training failures remain distinct and escaped',()=>{
+  const page=learningPage({load_method:'fallback',self_learning:{load:{pairs:12,min_pairs:48}},
+    self_learning_error:'<bad>',hardware:{autotune:true,applied:['<change>']}},
+    {enabled:true,models:{pv:{status:'failed'},load:{status:'kept'}}});
+  assert.match(page('solar'),/learn-badge issue/);
+  assert.match(page('load'),/learn-badge collecting/);
+  assert.match(page('load'),/<progress max="48" value="12"/);
+  assert.match(page('issues'),/&lt;bad&gt;/);
+  assert.match(page('tuning'),/&lt;change&gt;/);
+});
