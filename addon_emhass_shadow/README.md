@@ -224,8 +224,14 @@ For separate batteries use the manual inverter cards. A list of suggestions is s
 before saving. The selected inverter's settings provide suggested capacity (Battery Capacity, Ah
 × 51.2 V, or × the battery voltage for high-voltage batteries), charge limit (grid charging
 current × voltage), and discharge limit (Battery Max Discharging Current ×
-voltage), both capped at the inverter's rating. Single-phase hybrids have no
-separate UPS output: their Load output is treated as the backup load.
+voltage), both capped at the inverter's rating. Discovery prefers a dedicated UPS or
+backup load sensor. It proposes complete external/internal CT power pairs
+in watts per device, ordered by phase. On the single-phase Deye hybrid
+profile the internal channels are Grid L1/L2 Power. With no dedicated
+UPS reading, confirm that the load includes non-backup consumption before
+using CT subtraction. Without pairs, the load itself remains the fallback.
+For a group of inverters, configure site-wide CTs manually after saving.
+A single inverter’s CTs may cover only part of the site.
 
 Discovery runs separately from planning, with an overall timeout of 30 seconds. A discovery error
 keeps the current settings and allows you to retry the search. Opening the dashboard or starting a planning run

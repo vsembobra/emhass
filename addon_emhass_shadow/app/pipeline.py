@@ -4023,6 +4023,24 @@ def discovery_preview(
             if ru
             else f"The topology changes: «{label.get(old, old)}» → «{label.get(new, new)}»"
         )
+    pairs = proposed.get("ct_power_pairs")
+    if len(candidates) > 1 and any(c["found"].get("ct_power_pairs") for c in candidates):
+        warnings.append(
+            "Выбрано несколько инверторов. Общие CT нужно указать вручную после сохранения."
+            if ru else "Multiple inverters selected. Configure site-wide CTs manually after saving."
+        )
+    if any(c.get("ct_incomplete") for c in candidates):
+        warnings.append(
+            "Не удалось сопоставить CT всех фаз. Проверьте датчики активной мощности в ваттах."
+            if ru else "Could not pair CTs on every phase. Check the active power sensors in watts."
+        )
+    if current.get("ct_power_pairs") and not pairs:
+        warnings.append("Прежние пары CT будут удалены." if ru else "Existing CT pairs will be cleared.")
+    if pairs and proposed["entity_load_power"] == proposed["entity_critical_load_power"]:
+        warnings.append(
+            "Нет отдельного датчика UPS. Для расчёта по CT проверьте, что общая нагрузка включает ветку вне UPS."
+            if ru else "No dedicated UPS sensor. Check that the load includes non-backup appliances before using CTs."
+        )
     removed = discovery.removed_extras(candidates, master_id, stored, lang)
     if removed:
         warnings.append(

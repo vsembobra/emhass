@@ -1,6 +1,6 @@
 """Explicit discovery previews for one inverter at a time.
 
-ha-solarman (github.com/davidrapan/ha-solarman) builds the Deye entities
+ha-solarman (github.com/davidrapan/ha-solarman) builds entities
 from fixed profiles, so a role is found by its profile item, not by entity
 id: every entity's registry unique_id is "<config entry id>_<item key>",
 the key slugified from the item's name and platform ("Battery Power"
@@ -27,6 +27,7 @@ import data_store
 import options_meta
 import pv_periods
 import pv_source
+import settings_lists
 import tilt
 
 DISCOVERY_FILE = "discovery.json"
@@ -44,9 +45,10 @@ MAX_ZONES = 12
 
 # option -> profile item keys, first found wins
 ENTITY_ITEMS = {
-    "entity_load_power": ("load_power_sensor",),
-    # Single-phase Deye hybrids have no "Load UPS Power": their load port is the backup.
-    "entity_critical_load_power": ("load_ups_power_sensor", "load_power_sensor"),
+    "entity_load_power": ("load_power_sensor", "house_load_power_sensor"),
+    "entity_critical_load_power": (
+        "load_ups_power_sensor", "backup_load_power_sensor", "load_power_sensor", "house_load_power_sensor",
+    ),
     "entity_pv_power": ("pv_power_sensor",),
     "entity_pv_counter": ("total_production_sensor", "today_production_sensor"),
     "entity_battery_power": ("battery_power_sensor",),
@@ -74,6 +76,7 @@ LOCATION_KEYS = ("latitude", "longitude", "time_zone")
 HA_LOCATION_FILE = "ha_location.json"  # Home Assistant's location, kept for the runs
 AUTO_KEYS = (
     *ENTITY_ITEMS,
+    "ct_power_pairs",
     *ZONE_ITEMS,
     "tou_zones",
     "capacity_kwh",
@@ -166,28 +169,86 @@ def _location(core: dict | None) -> dict:
     return found
 
 
+def _ct_power_pairs(entries: list[tuple[str, dict]], items: dict, states: dict) -> str:
+    """Only pair signed active power channels from this device. Never sum a partial set."""
+    channels = {}
+    phases = 0
+    for key, row in entries:
+        phase = re.fullmatch(r"(?:load(?:_ups)?|grid|output)_l([1-3])_(?:power|voltage)_sensor", key)
+        if phase:
+            phases = max(phases, int(phase[1]))
+        ct = re.fullmatch(r"(external|internal)_ct_?([1-9]?)(?:_active)?_power_sensor", key)
+        if not ct and not re.fullmatch(r"grid_l[12]_power_sensor", key):
+            continue
+        if ct:
+            phases = max(phases, int(ct[2] or 1))
+            key = f"{ct[1]}{ct[2] or 1}"
+        # Even a disabled CT indicates the phase exists. Never downgrade a
+        # three-phase installation to two because the last pair is missing.
+        if row.get("disabled_by"):
+            continue
+        if key in channels:
+            return ""
+        channels[key] = row["entity_id"]
+    if "external1" not in channels or phases > 3:
+        return ""
+
+    device = states.get(items.get("device_sensor")) or {}
+    model = _slug(device.get("state", ""))
+    attrs = device.get("attributes") or {}
+    if "3_phase" in model or "three_phase" in model:
+        phases = 3
+    elif model != "single_phase_hybrid_inverter":
+        # The single-phase profile can publish a default of 3 for this attribute.
+        count = str(attrs.get("Device Phases") or attrs.get("Phases") or "")
+        if count in ("2", "3"):
+            phases = max(phases, int(count))
+    # ha-solarman deye_hybrid exposes internal registers 0xA7/0xA8
+    # as Grid L1/L2 Power. Grid Power (0xA9) is a different measurement.
+    deye_grid_port = (
+        phases <= 2 and model == "single_phase_hybrid_inverter"
+        and "external_power_sensor" in items and "output_l1_power_sensor" in items
+        and not any(k.startswith("internal") for k in channels)
+    )
+    pairs = []
+    for n in range(1, phases + 1):
+        external = channels.get(f"external{n}")
+        internal = channels.get(f"grid_l{n}_power_sensor" if deye_grid_port else f"internal{n}")
+        for entity in (external, internal):
+            attrs = (states.get(entity) or {}).get("attributes") or {}
+            if not entity or attrs.get("unit_of_measurement") != "W" or attrs.get("device_class") not in (None, "power"):
+                return ""
+        pairs.append(f"{external} {internal}")
+    text = ", ".join(pairs)
+    try:
+        settings_lists.ct_pairs(text)
+    except ValueError:
+        return ""
+    return text
+
+
 def _discover_one(
     registry: list[dict], states: dict[str, dict], core: dict | None, now: datetime | None = None
 ) -> dict:
     """What the options can take from HA: {"found": {option: value}, "source": {option: label}}."""
-    by_entry: dict[str, dict[str, str]] = {}
+    entries = []
+    items = {}
     for entry in registry:
-        if not isinstance(entry, dict):
-            continue
-        if entry.get("platform") != "solarman" or entry.get("disabled_by"):
+        if not isinstance(entry, dict) or entry.get("platform") != "solarman" or not entry.get("entity_id"):
             continue
         key = _item_key(entry)
-        if key and entry.get("entity_id"):
-            by_entry.setdefault(str(entry.get("config_entry_id")), {})[key] = entry["entity_id"]
-    # Several ha-solarman devices (an inverter and a meter, say): the one with the battery.
-    items = max(
-        by_entry.values(), key=lambda keys: ("battery_sensor" in keys, len(keys)), default={}
-    )
+        if key:
+            entries.append((key, entry))
+            if not entry.get("disabled_by"):
+                items[key] = entry["entity_id"]
     found: dict = {}
     for option, keys in ENTITY_ITEMS.items():
         entity = next((items[k] for k in keys if k in items), None)
         if entity:
             found[option] = entity
+    pairs = _ct_power_pairs(entries, items, states)
+    if pairs:
+        found["ct_power_pairs"] = pairs
     zones = 0
     while zones < MAX_ZONES and all(
         pattern.format(n=zones + 1) in items
@@ -212,6 +273,7 @@ def _discover_one(
         "version": VERSION,
         "checked_utc": (now or datetime.now(UTC)).isoformat(),
         "solarman_entities": len(items),
+        "ct_incomplete": not pairs and any(k.startswith("external_ct") and k.endswith("_power_sensor") for k, _ in entries),
         "found": found,
         "source": source,
     }
@@ -229,7 +291,7 @@ def discover(
                 device_names[str(device["id"])] = name
     groups: dict[tuple[str, str], list[dict]] = {}
     for entry in registry:
-        if not isinstance(entry, dict) or entry.get("platform") != "solarman" or entry.get("disabled_by"):
+        if not isinstance(entry, dict) or entry.get("platform") != "solarman":
             continue
         config_id = str(entry.get("config_entry_id") or "")
         device_id = str(entry.get("device_id") or config_id)
@@ -237,9 +299,9 @@ def discover(
             groups.setdefault((config_id, device_id), []).append(entry)
     candidates = []
     for (config_id, device_id), entries in groups.items():
-        if not any(_item_key(e) == "battery_sensor" for e in entries):
-            continue
         result = _discover_one(entries, states, core, now)
+        if "entity_battery_soc" not in result["found"]:
+            continue
         replacement = candidate_options(result["found"])
         soc = result["found"].get("entity_battery_soc", "")
         label = (
@@ -272,7 +334,7 @@ def candidate_options(found: dict) -> dict:
     Keeping an old TOU/floor binding while switching SOC/load to another
     inverter would steer the wrong device. Non-device settings stay intact.
     """
-    return {**dict.fromkeys((*ENTITY_ITEMS, *ZONE_ITEMS, "floor_input_entity"), ""), **found}
+    return {**dict.fromkeys((*ENTITY_ITEMS, *ZONE_ITEMS, "floor_input_entity", "ct_power_pairs"), ""), **found}
 
 
 SOC_SHARED_PP = 3.0
@@ -411,6 +473,8 @@ def set_options(
     others = [c for c in candidates if c is not master]
     if not others:
         return {**options, "inverter_topology": "single", "extra_inverters": []}
+    # One site's CT field cannot describe separate measurement boundaries.
+    options["ct_power_pairs"] = ""
     matches = _match_extras(others, stored_extras)
     used = {MASTER_NAME} | {str(m.get("name") or "") for m in matches if m is not None}
     base = "Инвертор" if lang != "en" else "Inverter"

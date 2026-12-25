@@ -697,3 +697,115 @@ def test_clearing_a_location_field_hands_it_back_to_home_assistant():
     )
     assert not errors and not filtered
     assert sorted(cleared) == ["latitude", "time_zone"]
+
+
+def _ct_device(phases, *, device="a", deye=False):
+    sensors = {"Battery": "soc", "Load Power": "load"}
+    if deye:
+        sensors.update({"Device": "device", "External Power": "external", "Output L1 Power": "output"})
+    else:
+        sensors["Load UPS Power"] = "ups"
+    for n in range(1, phases + 1):
+        sensors[f"External CT{n} Power"] = f"out{n}"
+        sensors[f"Grid L{n} Power" if deye else f"Internal CT{n} Power"] = f"in{n}"
+    items = {(name, "sensor"): f"sensor.{device}_{role}" for name, role in sensors.items()}
+    states = {e: {"state": "0", "attributes": {"unit_of_measurement": "W"}} for e in items.values()}
+    if deye:
+        states[f"sensor.{device}_device"] = {"state": "Single-Phase Hybrid Inverter"}
+    return _registry(items, device_id=device), states
+
+
+@pytest.mark.parametrize("phases", [1, 2, 3])
+def test_discovery_ct_follows_profile_after_rename_and_keeps_ups(phases):
+    registry, states = _ct_device(phases)
+    states["sensor.a_in1"]["state"] = "-1550"
+    registry += _registry({("External CT1 Current", "sensor"): "sensor.amps"}, device_id="a")
+    result = discovery.discover(registry[::-1], states, None)
+    candidate = result["candidates"][0]
+    pairs = ", ".join(f"sensor.a_out{n} sensor.a_in{n}" for n in range(1, phases + 1))
+    assert candidate["found"]["ct_power_pairs"] == pairs
+    assert candidate["source"]["ct_power_pairs"] == discovery.SOLARMAN
+    assert candidate["labels"]["ct_power_pairs"]["label"]
+    assert candidate["options"]["entity_critical_load_power"] == "sensor.a_ups"
+
+
+@pytest.mark.parametrize("phases", [1, 2])
+def test_single_and_split_phase_deye_grid_port_is_not_the_grid_total(phases, tmp_path, monkeypatch):
+    registry, states = _ct_device(phases, deye=True)
+    registry += _registry({("Grid Power", "sensor"): "sensor.grid_total"}, device_id="a")
+    candidate = discovery.discover(registry, states, None)["candidates"][0]
+    monkeypatch.setattr(pipeline, "DATA", tmp_path)
+    (tmp_path / "options.json").write_text("{}")
+    monkeypatch.setattr(pipeline, "supervisor_options", lambda: None)
+    saved = {}
+    monkeypatch.setattr(pipeline, "_post_options", lambda opts: saved.update(opts))
+    preview = pipeline.discovery_preview([candidate], "", "single")
+    assert not saved and any("CT" in w for w in preview["warnings"])
+    pipeline.apply_discovery(candidate)
+    assert saved["ct_power_pairs"] == preview["options"]["ct_power_pairs"]
+    ent = pipeline.resolve_entities(pipeline.options())
+    assert ent["ct_backup"]
+    assert ent["ct_pairs"] == [[f"sensor.a_out{n}", f"sensor.a_in{n}"] for n in range(1, phases + 1)]
+
+
+@pytest.mark.parametrize("fault", ["missing", "disabled", "gap", "amps", "scale", "unknown", "duplicate", "third_phase"])
+def test_discovery_never_uses_partial_or_ambiguous_ct(fault):
+    registry, states = _ct_device(3)
+    if fault == "missing":
+        registry.pop()
+    elif fault == "disabled":
+        for row in registry[-2:]:
+            row["disabled_by"] = "user"
+    elif fault == "gap":
+        del registry[-4:-2]
+    elif fault == "duplicate":
+        registry.append({**registry[-1], "entity_id": "sensor.other"})
+    elif fault == "third_phase":
+        del registry[-2:]
+        registry += _registry({("Load L3 Power", "sensor"): "sensor.phase3"}, device_id="a")
+    else:
+        states["sensor.a_in3"]["attributes"]["unit_of_measurement"] = {"amps": "A", "scale": "kW", "unknown": None}[fault]
+    candidate = discovery.discover(registry, states, None)["candidates"][0]
+    assert "ct_power_pairs" not in candidate["found"]
+    assert candidate["options"]["ct_power_pairs"] == ""
+
+
+def test_discovery_does_not_guess_internal_from_any_grid_sensor_or_mix_devices():
+    first, states = _ct_device(1)
+    second, more = _ct_device(1, device="b")
+    first.pop()
+    first += _registry({("Grid L1 Power", "sensor"): "sensor.bogus"}, device_id="a")
+    states["sensor.bogus"] = states["sensor.a_in1"]
+    a, b = discovery.discover(first + second, {**states, **more}, None)["candidates"]
+    assert a["options"]["ct_power_pairs"] == ""
+    assert b["options"]["ct_power_pairs"] == "sensor.b_out1 sensor.b_in1"
+    assert discovery.set_options([a, b], b["id"], "parallel")["ct_power_pairs"] == ""
+
+
+def test_discovery_solis_uses_direct_load_measurements_and_clears_previous_ct(tmp_path, monkeypatch):
+    items = {("Battery", "sensor"): "sensor.soc", ("House Load Power", "sensor"): "sensor.house",
+             ("Backup Load Power", "sensor"): "sensor.ups", ("Meter Active Power", "sensor"): "sensor.meter"}
+    candidate = discovery.discover(_registry(items), {}, None)["candidates"][0]
+    monkeypatch.setattr(pipeline, "DATA", tmp_path)
+    (tmp_path / "options.json").write_text('{"ct_power_pairs":"sensor.old1 sensor.old2"}')
+    saved = {}
+    monkeypatch.setattr(pipeline, "supervisor_options", lambda: None)
+    monkeypatch.setattr(pipeline, "_post_options", lambda opts: saved.update(opts))
+    assert any("CT" in w for w in pipeline.discovery_preview([candidate], "", "single")["warnings"])
+    pipeline.apply_discovery(candidate)
+    assert not saved.get("ct_power_pairs")
+    assert (saved["entity_load_power"], saved["entity_critical_load_power"]) == ("sensor.house", "sensor.ups")
+
+
+def test_discovery_checks_device_phase_count_and_legacy_names(monkeypatch):
+    registry, states = _ct_device(1)
+    for row in registry:
+        row["unique_id"] = "legacy"
+    registry += _registry({("Device", "sensor"): "sensor.device"}, device_id="a")
+    assert discovery.discover(registry, states, None)["found"]["ct_power_pairs"] == "sensor.a_out1 sensor.a_in1"
+    states["sensor.device"] = {"attributes": {"Phases": 3}}
+    candidate = discovery.discover(registry, states, None)["candidates"][0]
+    monkeypatch.setattr(pipeline, "options", lambda: dict(options_meta.DEFAULTS))
+    preview = pipeline.discovery_preview([candidate], "", "single", "en")
+    assert preview["options"]["ct_power_pairs"] == ""
+    assert any("every phase" in w for w in preview["warnings"])
