@@ -5965,6 +5965,13 @@ def _build_report(facts: RunFacts, lines: list[str], summary: list[str]) -> dict
             "self_learning_error": forecast.self_learning_error,
             "battery_soh": round(reserve.soh, 4),
             "battery_soh_source": reserve.soh_source,
+            # The overview also needs these when there is no optimizer replay.
+            "battery_limits": {
+                "capacity_kwh": float(facts.opts["capacity_kwh"]) * reserve.soh,
+                "min_soc_pct": optimize.soc_bounds(facts.opts)[0] * 100,
+                "max_discharge_kw": float(facts.opts["max_discharge_kw"]),
+                "discharge_efficiency": reserve.settings.discharge_efficiency,
+            },
             "entity_checks": facts.entity_checks,
             "plan_horizon_hours": PLAN_HOURS,
             "whole_house_backup": learning.whole_house_on_backup(facts.audit),

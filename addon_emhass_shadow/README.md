@@ -1052,7 +1052,9 @@ Select **Solar Reserve** in the Home Assistant sidebar.
   The panel subscribes to Home Assistant sensor updates and falls back to
   polling. The planner keeps its own snapshot. The reserve and runtime
   estimates use the critical load at calculation time and assume no solar
-  generation during an outage.
+  generation during an outage. The battery gauge estimates runtime at the current
+  house load down to minimum SOC, accounting for discharge efficiency. It appears
+  beside the power flow on screens at least 1024 pixels wide and below it on narrower screens.
 - All tabs show grid status, the currently configured mode, the time of
   the last report, and warnings. Grid status older than 30 minutes is
   considered unknown. A plan is marked stale after the replanning
@@ -1075,8 +1077,12 @@ Select **Solar Reserve** in the Home Assistant sidebar.
   with the plan. The command journal shows what was actually sent.
 - **History → Energy** shows charts and a balance for a local day, calendar
   week, month or inclusive date range. Open it from **Statistics** on the
-  live flow card. Both views offer **Download CSV**. Red bars above zero
-  show imports and green bars below zero show exports.
+  live flow card. Blue bars above zero
+  show imports and lilac bars below zero show exports. Dots highlight small exports.
+  In **Balance**, select a ribbon or device to inspect estimated routes
+  based on hourly readings. The center shows battery charge and discharge.
+  Their difference appears on the side. Routing does not change the meter
+  totals.
   For Deye via Solarman, today's overview and day totals use daily energy
   counters on the configured inverter. Other periods use hourly changes
   in lifetime counters from Home Assistant statistics. Missing readings

@@ -7,6 +7,7 @@ const EnergyStats = (() => {
     import:read('grid-in'), export:read('grid-out'), home:read('consumption'), solar:read('sun'),
     charge:read('night'), discharge:read('night')
   });
+  const ocean = {import:'#05aeff',export:'#bf89ff',home:'#27e4ac',solar:'#ffd03e'};
   let colors;
   const direction = k => ({import:'↗ ',export:'↙ '})[k] || '';
   const tr = copyFor;
@@ -24,6 +25,7 @@ const EnergyStats = (() => {
   const precision = v => v>0 && v<0.1 ? 4 : 2;
   const value = (row,k) => (row[k] == null ? '' : !complete(row,k) ? '* ' : estimated(row,k) ? '≈ ' : '')+fmt(row[k],precision(row[k]));
   let data=null, period='week', anchor='', end='', view='charts', request=null, updated=0;
+  let displayed;
 
   function labels(rows) {
     if (!rows[0]?.start.includes('T')) {
@@ -43,25 +45,13 @@ const EnergyStats = (() => {
     return rows.map(r=>r[k]==null ? null : k==='export' && r[k] ? -r[k] : r[k]);
   }
 
-  function csv(rows) {
-    const number = v => v==null ? '' : v.toFixed(precision(v)).replace('.',tr(',','.'));
-    return [[tr('Начало','Start'),...fields.map(k=>name(k)+' ('+t('unit_kwh')+')'),
-      ...['seconds','grid_s','home_s','solar_s','battery_s','estimated'],
-      ...fields.map(k=>k+'_meter_s'),...fields.map(k=>k+'_coverage_s')],
-    ...rows.map(r=>[r.start,...fields.map(k=>number(r[k])),r.seconds,r.grid_s,r.home_s,r.solar_s,r.battery_s,
-      (r.estimated||[]).join(','),...fields.map(k=>r.meter_s?.[k]||0),...fields.map(k=>coverage(r,k))])].map(r=>r.join(';')).join('\r\n');
+  // Keep the actual bar heights. A dot makes sub-pixel exports discoverable.
+  function exportMarkers(rows) {
+    const scale=rows.reduce((max,r)=>Math.max(max,r.import||0,r.export||0),0);
+    return rows.flatMap((r,i)=>r.export>0 && r.export<scale*.025 ? [{coord:[i,-r.export]}] : []);
   }
 
-  function download() {
-    const url=URL.createObjectURL(new Blob(['\ufeff'+csv(data.rows)],{type:'text/csv;charset=utf-8'}));
-    const link=document.createElement('a');
-    link.href=url;
-    link.download='solar-'+data.first+'_'+data.last+'.csv';
-    link.click();
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
-  }
-
-  function controls() {
+  function controls(refreshViews=false) {
     el('title').textContent=tr('Энергия','Energy');
     const buttons = (id,items,selected,action) => {
       el(id).innerHTML=Object.entries(items).map(([k,text])=>
@@ -79,7 +69,7 @@ const EnergyStats = (() => {
       period=k;
       load(true);
     });
-    buttons('views',{charts:tr('Графики','Charts'),balance:tr('Баланс','Balance')},
+    if(!data || refreshViews) buttons('views',{charts:tr('Графики','Charts'),balance:tr('Баланс','Balance')},
       view,k=>{ view=k; render(); });
     if(!data) { el('period').querySelector('[data-key=custom]').disabled=true; return; }
     const input = (id,val,label)=>'<input type="date" id="stats-'+id+'" aria-label="'+label+
@@ -123,18 +113,29 @@ const EnergyStats = (() => {
     const chart=chartOf('stats-chart'), axis=labels(rows), hourly=data.first===data.last;
     const titles=[tr('Дом и солнце','Home and solar'),tr('Обмен с сетью','Grid exchange')];
     const narrow=()=>el('chart').clientWidth<600;
-    const gradient = color => new echarts.graphic.LinearGradient(0,0,0,1,[
-      {offset:0,color:color+'50'}, {offset:1,color:color+'02'}
+    const layout=compact=>({
+      legend:[0,1].map(i=>({top:i*235+(compact?26:1),left:compact?0:'auto',right:compact?'auto':4})),
+      grid:[0,1].map(i=>({top:i*235+(compact?62:44),height:compact?134:152}))
+    });
+    const markers=exportMarkers(rows);
+    el('markers').hidden=!markers.length;
+    el('markers').textContent=tr('Точки отмечают малую отдачу в сеть.','Dots mark small exports to the grid.');
+    const gradient = (color,bar,reverse=false) => new echarts.graphic.LinearGradient(0,reverse?1:0,0,reverse?0:1,[
+      {offset:0,color:color+(bar?'f0':'59')}, {offset:1,color:color+(bar?'61':'00')}
     ]);
+    if(chart.getWidth()!==el('chart').clientWidth) chart.resize();
     chart.setOption({
-      animation:!window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      animation:!chart.getOption()?.series?.length && !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       animationDuration:380, animationDurationUpdate:260, animationEasing:'cubicOut',
-      title:titles.map((text,i)=>({text:text+', '+t('unit_kwh'),top:i*220,left:0,textStyle:{color:EC.text,fontSize:14}})),
-      legend:[0,1].map(i=>({top:i*220+24,left:0,textStyle:{color:EC.ink},itemHeight:9,itemWidth:16,
+      title:titles.map((text,i)=>({text:text+'  {u|'+t('unit_kwh')+'}',top:i*235,left:0,
+        textStyle:{color:EC.text,fontSize:15,rich:{u:{fontWeight:'normal',color:EC.ink,fontSize:12}}}})),
+      media:[{query:{maxWidth:599},option:layout(true)},{option:layout(false)}],
+      legend:[0,1].map(i=>({
+        textStyle:{color:EC.text},itemHeight:6,itemWidth:14,itemGap:18,
         formatter:text=>text===name('import')?'↗ '+text:text===name('export')?'↙ '+text:text,
-        data:(i?fields.slice(0,2):fields.slice(2,4)).map(name)})),
-      grid:[0,1].map(i=>({left:47,right:12,top:i*220+58,height:130})),
-      axisPointer:{link:[{xAxisIndex:'all'}],type:'shadow',shadowStyle:{color:'rgba(147,207,255,.08)'}},
+        data:(i?fields.slice(0,2):fields.slice(2,4)).map(k=>({name:name(k),icon:'roundRect',itemStyle:{color:colors[k]}}))})),
+      grid:[0,1].map(()=>({left:44,right:12})),
+      axisPointer:{link:[{xAxisIndex:'all'}],type:'shadow',shadowStyle:{color:'rgba(255,255,255,.06)'}},
       tooltip:{...TOOLTIP,trigger:'axis',formatter:params=>{
         const i=params[0]?.dataIndex;
         if(!rows[i]) return '';
@@ -144,18 +145,20 @@ const EnergyStats = (() => {
       }},
       xAxis:[0,1].map(gridIndex=>({type:'category',gridIndex,data:axis,axisLabel:{color:EC.ink,hideOverlap:true,
         interval:rows===data.chart_rows ? i=>i%tickStep(rows.length,chart.getWidth())===0 : 'auto'},
-        axisLine:{onZero:gridIndex===1,lineStyle:{color:gridIndex===1?'#7c889b':EC.grid}},
+        axisLine:{onZero:gridIndex===1,lineStyle:{color:gridIndex===1?EC.ink:EC.grid}},
         axisTick:{show:false}})),
       yAxis:[0,1].map(gridIndex=>({type:'value',gridIndex,splitNumber:4,axisLabel:{color:EC.ink},
         splitLine:{lineStyle:{color:EC.grid}}})),
       series:['home','solar','import','export'].map((k,i)=>({
         type:i<2?'line':'bar',name:name(k),data:series(rows,k),xAxisIndex:i>>1,yAxisIndex:i>>1,
-        itemStyle:{color:colors[k],borderRadius:k==='export'?[0,0,4,4]:[4,4,0,0]},
-        emphasis:{scale:1.5},symbol:'circle',symbolSize:7,showSymbol:rows.length<12,
-        ...(i<2?{lineStyle:{width:2.5},areaStyle:{color:gradient(colors[k])}}:{stack:'grid',barMaxWidth:54})
+        itemStyle:{color:i<2?colors[k]:gradient(colors[k],true,k==='export'),borderRadius:k==='export'?[0,0,4,4]:[4,4,0,0]},
+        emphasis:{scale:1.5},symbol:'circle',symbolSize:6,showSymbol:rows.length<12,
+        ...(i<2?{lineStyle:{color:colors[k],width:2.5,shadowBlur:9,shadowColor:colors[k]+'90'},
+          areaStyle:{color:gradient(colors[k])}}:{stack:'grid',barWidth:'55%',barMaxWidth:49}),
+        ...(k==='export' && markers.length ? {markPoint:{silent:true,symbol:'circle',symbolSize:7,symbolOffset:[0,4],
+          label:{show:false},itemStyle:{color:colors.export,shadowColor:colors.export,shadowBlur:7},data:markers}}:{})
       }))
     },true);
-    chart.resize();
     const zr=chart.getZr();
     if(chartClick) zr.off('click',chartClick);
     let selected=null;
@@ -174,7 +177,132 @@ const EnergyStats = (() => {
     zr.on('click',chartClick);
   }
 
-  function balanceHTML(r,colors) {
+  // The middle bar shows battery throughput, with separate charge and discharge
+  // labels. Only their net difference belongs on an outer edge of the diagram.
+  function routedBalance(r, routes, daily) {
+    const unit=t('unit_kwh'), energy=v=>fmt(v,precision(v));
+    const net=r.discharge-r.charge, difference=r.import+r.solar+net-r.home-r.export;
+    const gap=Math.abs(difference)<1e-9 ? 0 : difference;
+    const amount={...r, battery:Math.max(r.charge,r.discharge), net:Math.abs(net), gap:Math.abs(gap)};
+    const names={import:name('import'),solar:tr('Солнце','Solar'),home:t('power_home'),export:name('export'),
+      battery:t('power_battery'),net:net>0?tr('Из АКБ','From battery'):tr('В АКБ','To battery'),gap:tr('Разница','Difference')};
+    const color={import:'#05aeff',solar:'#ffd03e',home:'#ffbc08',export:'#bf89ff',battery:'#00ec95',net:'#00ec95',gap:'#ff5964'};
+    const left=['import','solar'], right=['home','export'];
+    if(amount.net>1e-9) (net>0?left:right).push('net');
+    if(amount.gap>1e-9) (gap<0?left:right).push('gap');
+    const sum=keys=>keys.reduce((s,k)=>s+amount[k],0);
+    const scale=Math.min(144/Math.max(sum(left),sum(right)),118/amount.battery);
+    const bars=[], links=[], gradients=[], starts={}, ends={};
+    const label=(key,y)=>'<button type="button" data-node="'+key+'" style="top:'+y/3.2+'%">'+
+      names[key]+' <b>'+energy(amount[key])+'</b>'+(key==='net'?'<small>'+tr('нетто','net')+'</small>':'')+'</button>';
+    function bar(key,x,y) {
+      const h=Math.max(2,amount[key]*scale);
+      if(amount[key]>1e-9) bars.push('<rect data-node="'+key+'" x="'+(x-4)+'" y="'+y+'" width="8" height="'+h+
+        '" rx="3" fill="'+color[key]+'" style="color:'+color[key]+'"/>');
+    }
+    function side(keys,x,positions) {
+      // Reserve space even for zero readings and keep adjacent labels apart.
+      const heights=keys.map(k=>amount[k]*scale);
+      const slots=heights.map(h=>Math.max(56,h));
+      const space=(320-slots.reduce((a,b)=>a+b,0))/keys.length;
+      let cursor=0;
+      return '<div class="balance-side">'+keys.map((k,i)=>{
+        const y=cursor+(slots[i]+space-heights[i])/2;
+        cursor+=slots[i]+space;
+        positions[k]=y;
+        bar(k,x,y);
+        return label(k,y+heights[i]/2);
+      }).join('')+'</div>';
+    }
+    const sources=side(left,4,starts), sinks=side(right,996,ends);
+    starts.battery=ends.battery=166;
+    bar('battery',500,166);
+    function ribbon(from,to,v) {
+      if(!(v>1e-9)) return;
+      const x=from==='battery'?500:4, X=to==='battery'?500:996;
+      const y=starts[from], Y=ends[to], h=v*scale, bend=(X-x)*.48;
+      starts[from]+=h;
+      ends[to]+=h;
+      const id='balance-'+from+'-'+to;
+      gradients.push('<linearGradient id="'+id+'"><stop stop-color="'+color[from]+
+        '" stop-opacity=".57"/><stop offset="1" stop-color="'+color[to]+'" stop-opacity=".52"/></linearGradient>');
+      // Bypass the central battery on routes to the lower output ports.
+      const low=x===4 && X===996 && to!=='home';
+      const mid=Math.min(to==='export'?291:305,316-h/2);
+      const path=low ?
+        `M4 ${y} C260 ${y} 340 ${mid-h/2} 500 ${mid-h/2} S800 ${Y} 996 ${Y} v${h}
+         C800 ${Y+h} 660 ${mid+h/2} 500 ${mid+h/2} S260 ${y+h} 4 ${y+h}Z` :
+        `M${x} ${y} C${x+bend} ${y} ${X-bend} ${Y} ${X} ${Y} v${h}
+         C${X-bend} ${Y+h} ${x+bend} ${y+h} ${x} ${y+h}Z`;
+      const description=from==='net'?tr('Разряд минус заряд','Discharge minus charge'):
+        to==='net'?tr('Заряд минус разряд','Charge minus discharge'):names[from]+' → '+names[to]+' ≈';
+      const text=description+' '+energy(v)+' '+unit;
+      links.push('<path data-ends="'+from+' '+to+'" data-reading="'+text+'" fill="url(#'+id+')" '+
+        (h<1.5?'stroke="url(#'+id+')" stroke-width="1.5" vector-effect="non-scaling-stroke" ':'')+'d="'+path+'"/>');
+    }
+    for(const from of ['solar','import','battery','gap']) {
+      for(const to of ['home','battery','export','gap']) ribbon(from,to,routes[from]?.[to]);
+    }
+    if(net>0) ribbon('net','battery',net);
+    if(net<0) ribbon('battery','net',-net);
+    const center='<button type="button" class="balance-acc" data-node="battery">'+names.battery+
+      ' <b>'+energy(amount.battery)+'</b><small>'+name('charge')+' '+value(r,'charge')+' · '+name('discharge')+' '+value(r,'discharge')+'</small></button>';
+    const title=daily?tr('Потоки за сутки','Daily energy flow'):tr('Потоки за период','Energy flow for period');
+    const share=r.home>0 && routes.battery?.home>0 ? '≈ '+fmt(100*routes.battery.home/r.home,1)+
+      tr('% потребления дома покрыла АКБ. ','% of home consumption came from the battery. ') : '';
+    return '<div class="balance-panel"><div class="daily-head"><b>'+title+'</b> '+unit+
+      '<button type="button" id="balance-expand" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg></button></div>'+
+      '<div class="balance-map">'+sources+
+      '<div class="balance-river"><svg aria-hidden="true" viewBox="0 0 1000 320" preserveAspectRatio="none"><defs>'+
+      gradients.join('')+'</defs>'+links.join('')+bars.join('')+'</svg>'+center+'</div>'+sinks+'</div>'+
+      '<p class="sub" id="balance-reading" aria-live="polite">'+share+tr('Маршруты оценены по часам. Разница между входом и выходом',
+        'Routes estimated from hourly data. Input minus output')+' '+fmt(gap)+' '+unit+
+      tr('. Включает потери и расхождения замеров.','. Includes losses and measurement differences.')+'</p></div>'+
+      '<dialog class="chart-dialog" aria-label="'+title+'"></dialog>';
+  }
+
+  function bindRoutes(map) {
+    const note=el('detail').querySelector('#balance-reading'), initial=note.textContent;
+    const dialog=el('detail').querySelector('dialog'), panel=map.parentElement;
+    const expand=panel.querySelector('#balance-expand');
+    function expandIcon(open) {
+      expand.title=t(open?'chart_close':'chart_expand');
+      expand.setAttribute('aria-label',expand.title);
+      expand.querySelector('path').setAttribute('d',open?'M5 5l14 14M19 5L5 19':'M3 9V3h6M15 3h6v6M3 15v6h6M15 21h6v-6');
+    }
+    expandIcon(false);
+    expand.onclick=()=>{
+      if(dialog.open) { dialog.close(); return; }
+      dialog.append(panel);
+      expandIcon(true);
+      dialog.showModal();
+    };
+    dialog.onclose=()=>{
+      dialog.before(panel);
+      expandIcon(false);
+      expand.focus({preventScroll:true});
+    };
+    const paths=[...map.querySelectorAll('[data-ends]')];
+    let pinned=null;
+    function select(item) {
+      const key=item?.dataset.node, readings=[];
+      for(const path of paths) {
+        const active=path===item || path.dataset.ends.split(' ').includes(key);
+        path.classList.toggle('faded',!!item && !active);
+        if(active) readings.push(path.dataset.reading);
+      }
+      note.textContent=readings.join(' · ') || initial;
+    }
+    const target=e=>e.target.closest('[data-node],[data-ends]');
+    map.onpointerover=e=>{if(!pinned && e.pointerType==='mouse') select(target(e));};
+    map.onpointerleave=()=>select(pinned);
+    map.onclick=e=>{const node=target(e); pinned=node===pinned?null:node; select(pinned);};
+    map.onkeydown=e=>{if(e.key==='Escape') {pinned=null; select(null);}};
+  }
+
+  function balanceHTML(r,colors,routes,daily) {
+    if(routes && fields.every(k=>complete(r,k) && !estimated(r,k)) && fields.some(k=>r[k]>0))
+      return routedBalance(r,routes,daily);
     const left=['solar','import','discharge'], right=['home','export','charge'];
     const side=keys=>'<div>'+keys.map(k=>'<span data-port="'+k+'" style="color:'+colors[k]+'">'+name(k)+'<b>'+value(r,k)+'</b></span>').join('')+'</div>';
     const sum=keys=>keys.reduce((v,k)=>v+(r[k]||0),0);
@@ -206,7 +334,9 @@ const EnergyStats = (() => {
   }
 
   function balance(r) {
-    el('detail').innerHTML=balanceHTML(r,colors);
+    el('detail').innerHTML=balanceHTML(r,colors,data.routes,data.first===data.last);
+    const map=el('detail').querySelector('.balance-map');
+    if(map) return bindRoutes(map);
     const streams=el('detail').querySelector('.streams');
     const highlight=key=>streams.querySelectorAll('[data-port]').forEach(node=>{
       node.classList.toggle('faded',!!key && node.dataset.port!==key);
@@ -216,10 +346,10 @@ const EnergyStats = (() => {
   }
 
   function render() {
-    controls();
+    controls(!request);
     if (!data || request) return;
     const theme=getComputedStyle(document.documentElement);
-    colors=palette(key=>theme.getPropertyValue('--'+key).trim());
+    colors=view==='charts'?ocean:palette(key=>theme.getPropertyValue('--'+key).trim());
     const r=data.totals, old=data.previous, unit=t('unit_kwh');
     const running=data.last===data.today;
     const priorLast=clock(data.prior_until)==='00:00' && data.prior_until.slice(17,19)==='00' ?
@@ -242,10 +372,8 @@ const EnergyStats = (() => {
         delta==null?tr('Было ','Previously ')+value(old,k):((delta>0?'+':'')+fmt(delta,1)+'%');
       return '<div style="--tone:'+colors[k]+'"><span>'+direction(k)+name(k)+'</span><b>'+value(r,k)+'</b> <small>'+unit+'</small><br><small>'+below+'</small></div>';
     }).join('');
-    el('views').insertAdjacentHTML('beforeend','<button type="button" id="stats-download">'+
-      tr('Скачать CSV','Download CSV')+'</button><small>'+tr('Сравнение с периодом ','Compared with ')+
+    el('views').insertAdjacentHTML('beforeend','<small>'+tr('Сравнение с периодом ','Compared with ')+
       range(data.back,priorLast)+(running && data.comparable?' · '+clock(data.prior_until):'')+'</small>');
-    el('download').onclick=download;
     const net=r.import-r.export;
     const loadMark=estimated(r,'home')?'≈ ':!complete(r,'home') && r.home!=null?'* ':'';
     el('summary').innerHTML='<span>'+tr('Средняя нагрузка','Average load')+' <b>'+loadMark+fmt(data.average)+' '+t('unit_kw')+'</b></span>'+
@@ -256,10 +384,14 @@ const EnergyStats = (() => {
     el('method').innerHTML=tr(
       'За сегодня используем суточные счётчики Deye. Для других периодов берём изменения накопительных счётчиков. Если показания недоступны, рассчитываем энергию по мощности отдельно для каждого направления. Пятиминутный график показывает расчёт по мощности, поэтому сумма точек может отличаться от показаний счётчика.',
       'Today uses daily Deye counters. Other periods use changes in lifetime counters. Missing readings are calculated from power for each direction. Five-minute charts use power readings and can differ from meter totals.')+
+      (view==='balance' && data.routes ? '<br>'+tr(
+        'Ленты показывают оценку. За каждый час отдачу в сеть сначала относим к солнцу. На заряд АКБ относим избыток солнца после отдачи и нагрузки, остальное — к сети в пределах импорта. Разницу распределяем пропорционально оставшимся источникам. Нетто АКБ — разность заряда и разряда.',
+        'Ribbons are estimates. Each hour, exports are assigned to solar first. Solar left after exports and load goes to charging, then grid imports cover the remainder where available. The discrepancy is split proportionally among remaining sources. Net battery energy is the difference between charge and discharge.') : '')+
       '<br>'+tr('По счётчикам / всего с данными, ч','Metered / total coverage, h')+'<br>'+
       fields.map(k=>name(k)+' '+fmt(metered(k)/3600,2)+' / '+fmt(coverage(r,k)/3600,2)).join(' · ');
     el('body').hidden=false;
     el('chart').hidden=view!=='charts';
+    el('markers').hidden=true;
     el('detail').hidden=view==='charts';
     if(view==='charts') plot(data.chart_rows?.length ? data.chart_rows : data.rows);
     else balance(r);
@@ -269,11 +401,15 @@ const EnergyStats = (() => {
     if(!force && (request || (data && Date.now()-updated<60000))) return;
     request?.abort();
     const current=request=new AbortController();
+    const selection={period,anchor,end};
     controls();
-    el('status').textContent=force || !data ?
-      tr('Загружаем историю и сравнение…','Loading history and comparison…'):
-      tr('Обновляем последние показания…','Updating recent readings…');
-    if(force || !data) el('body').hidden=true;
+    const body=el('body');
+    if(!data) el('status').textContent=tr('Загружаем историю и сравнение…','Loading history and comparison…');
+    // Keep the last complete view in the layout.
+    // Background refreshes should not interrupt interaction.
+    body.inert=!!data && force;
+    body.setAttribute('aria-busy', 'true');
+    body.dataset.loading=tr('Обновляем…','Updating…');
     try {
       const query=new URLSearchParams({period,date:anchor,end});
       const response=await fetch('api/energy?'+query,{signal:current.signal,cache:'no-store'});
@@ -281,21 +417,34 @@ const EnergyStats = (() => {
       const result=await response.json();
       if(current!==request) return;
       data=result;
+      displayed=selection;
       updated=Date.now();
       request=null;
       render();
     } catch(error) {
       if(current.signal.aborted) return;
       request=null;
-      el('status').textContent=tr('Не удалось загрузить статистику. Проверьте даты и подключение.','Unable to load statistics. Check the dates and connection.');
-      if(!data) el('dates').innerHTML='';
+      if(data) {
+        ({period,anchor,end}=displayed);
+        controls();
+        el('status').textContent=tr('Не удалось обновить. Показаны данные за ','Update failed. Showing ')+range(data.first,data.last);
+      } else {
+        el('status').textContent=tr('Не удалось загрузить статистику. Проверьте даты и подключение.','Unable to load statistics. Check the dates and connection.');
+        el('dates').innerHTML='';
+      }
       updated=0;
+    } finally {
+      if(!current.signal.aborted) {
+        body.inert=false;
+        body.setAttribute('aria-busy','false');
+      }
     }
   }
 
   function refresh() {
+    if(el('detail').querySelector('dialog[open]')) return;
     if(period==='custom' && el('from') && (el('from').value!==anchor || el('to').value!==end)) return;
     if(!request && (!data || data.last===data.today) && !el('dates').contains(document.activeElement)) load();
   }
-  return {palette,value,balanceHTML,load,refresh,render,labels,tickStep,change,series,csv};
+  return {palette,ocean,value,balanceHTML,load,refresh,render,labels,tickStep,change,series,exportMarkers};
 })();

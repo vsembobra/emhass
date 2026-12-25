@@ -812,3 +812,20 @@ test('outage history never invents a peak or duration for incomplete reports',()
   assert.equal(period.peak,1);
   assert.equal(period.minutes,null);
 });
+
+test('desktop battery uses live SOC and load, accounts for reserve, capacity and discharge limits', () => {
+  const {batteryGauge} = require('../addon_emhass_shadow/app/panel_state.js');
+  const r = report();
+  r.advisory.current_floor_soc = .3;
+  r.replay = {options: {capacity_kwh: 10, min_soc_pct: 10, max_discharge_kw: 4, discharge_efficiency: .9}};
+  const g = batteryGauge(r, 80, 2);
+  assert.equal(g.stored, 8);
+  assert.equal(g.aboveFloor, 5);
+  assert.equal(g.minutes, 189);
+  assert.equal(batteryGauge(r, 80, 5).limited, true);
+  assert.equal(batteryGauge(r, 80, 5).minutes, null);
+  assert.equal(batteryGauge(r, 5, 1).minutes, 0);
+  assert.equal(batteryGauge(r, 80, 0).minutes, null);
+  assert.equal(batteryGauge(r, null, 2).stored, null);
+  assert.equal(batteryGauge(report(), 60, 2).minutes, null);
+});

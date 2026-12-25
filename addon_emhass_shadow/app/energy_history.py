@@ -371,6 +371,55 @@ def _sum(rows):
     return result
 
 
+def _balance_routes(hours, totals):
+    """Estimate paths for the diagram only. Meter totals remain the six margins."""
+    if not hours or any(
+        row.get("estimated") or any(
+            row.get(port + "_s", 0) < row["seconds"] - 0.001
+            or any(row.get(k) is None for k in keys)
+            for port, keys in power_flow.DIRECTIONS.items()
+        )
+        for row in [totals, *hours]
+    ):
+        return None
+    grid, solar, discharge = totals["import"], totals["solar"], totals["discharge"]
+    charge, export, home = totals["charge"], totals["export"], totals["home"]
+    # Prefer PV for exports. For charging, use PV left after the load and
+    # exports, allowing for grid charging observed in the same hour.
+    pv_export = pv_charge = 0.0
+    for row in hours:
+        pv_export += min(row["solar"], row["export"])
+        surplus = max(0, row["solar"] - row["export"] - row["home"])
+        pv_charge += min(row["solar"], row["charge"], max(surplus, row["charge"] - row["import"]))
+
+    # Today's counters can replace individual hourly sums. Constrain the
+    # estimates to those readings without inventing grid-to-grid transfers.
+    lower = max(0, export - discharge)
+    upper = min(export, solar, solar + grid - charge)
+    if lower > upper + 1e-9:
+        return None
+    pv_export = max(lower, min(upper, pv_export))
+    pv_charge = max(0, charge - grid, min(charge, solar - pv_export, pv_charge))
+    routes = {
+        "import": {"battery": charge - pv_charge},
+        "solar": {"battery": pv_charge, "export": pv_export},
+        "battery": {"export": export - pv_export},
+    }
+    remaining = {
+        key: max(0, amount - sum(routes[key].values()))
+        for key, amount in (("import", grid), ("solar", solar), ("battery", discharge))
+    }
+    available = sum(remaining.values())
+    # Keep the signed discrepancy visible, never label it as battery losses.
+    share = min(1, home / available) if available else 0
+    for key, amount in remaining.items():
+        routes[key]["home"] = amount * share
+        routes[key]["gap"] = amount * (1 - share)
+    if home > available:
+        routes["gap"] = {"home": home - available}
+    return routes
+
+
 def report(opts, period, anchor, end, now=None):
     tz = ZoneInfo(opts["time_zone"])
     now = (now or datetime.now(UTC)).astimezone(UTC)
@@ -422,6 +471,7 @@ def report(opts, period, anchor, end, now=None):
         "prior_until": prior_stop.astimezone(tz).isoformat(),
         "comparable": last != today or prior_stop - prior == stop - start,
         "totals": totals,
+        "routes": _balance_routes(hours, totals),
         "previous": _sum(before),
         "rows": rows,
         "chart_rows": chart,

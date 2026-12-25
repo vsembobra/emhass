@@ -774,6 +774,9 @@ def test_optimizer_and_self_correction_failures_are_reported(fake_site, monkeypa
     monkeypatch.setattr(pipeline.learning, "self_correct", boom)
     report = pipeline.run()
     assert report["advisory"]["optimizer"] is None
+    limits = report["data"]["battery_limits"]
+    assert limits["min_soc_pct"] == 10
+    assert limits["capacity_kwh"] == pytest.approx(pipeline.options()["capacity_kwh"] * report["reserve"]["soh"])
     assert report["data"]["optimizer_error"].startswith("ZeroDivisionError")
     assert report["data"]["self_learning_error"].startswith("ZeroDivisionError")
     assert "Оптимизатор завершился ошибкой" in report["summary"]

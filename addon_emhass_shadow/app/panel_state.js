@@ -409,6 +409,22 @@
     const [top, count] = [...attempts].sort((a,b) => b[1]-a[1])[0] || [];
     return {top, count, conflicts:[...changed].filter(([,n]) => n >= 2).map(([id]) => id)};
   }
+  function batteryGauge(report, pct, load) {
+    const opts = report?.data?.battery_limits ?? report?.replay?.options ?? {};
+    const capacity = number(opts.capacity_kwh);
+    const floor = number(report?.advisory?.current_floor_soc);
+    const min = number(opts.min_soc_pct), efficiency = number(opts.discharge_efficiency);
+    const limit = number(opts.max_discharge_kw);
+    const stored = capacity > 0 && number(pct) != null && pct >= 0 && pct <= 100 ? capacity * pct / 100 : null;
+    const aboveFloor = stored != null && floor != null && floor >= 0 && floor <= 1
+      ? Math.max(0, stored - capacity * floor) : null;
+    // Grid-connected reserve and the minimum SOC during an outage are distinct.
+    const limited = limit != null && number(load) > limit;
+    const minutes = !limited && number(load) > 0 && limit > 0 && stored != null &&
+      min != null && min >= 0 && min <= 100 && efficiency > 0 && efficiency <= 1
+      ? Math.round(Math.max(0, stored - capacity * min / 100) * efficiency / load * 60) : null;
+    return {capacity, stored, aboveFloor, floor, min, limited, minutes};
+  }
   // Wires run from each device to the inverter. Only grid and battery are bidirectional.
   function powerPort(port, value, gridState) {
     // The meter can still hold the last import or export after a grid loss.
@@ -539,7 +555,7 @@
     }).sort((a,b)=>rank(a)-rank(b));
   }
 
-  const api = {yieldComparison, entityIndex, entityMatches, requiredSensors, stationCheck, hourlyOutageMinutes, riskPeriods, shadePeriod, shadeHours, bankSummary, powerPort, journalSummary, summary, plan, chartForecast, remainingSolar, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, accuracy, solarMiss};
+  const api = {yieldComparison, entityIndex, entityMatches, requiredSensors, stationCheck, hourlyOutageMinutes, riskPeriods, shadePeriod, shadeHours, bankSummary, batteryGauge, powerPort, journalSummary, summary, plan, chartForecast, remainingSolar, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, accuracy, solarMiss};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PanelState = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

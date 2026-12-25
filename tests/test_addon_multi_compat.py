@@ -4,6 +4,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 ADDON = Path(__file__).resolve().parent.parent / "addon_emhass_shadow"
 sys.path.insert(0, str(ADDON / "src"))
 sys.path.insert(0, str(ADDON / "app"))
@@ -54,7 +56,10 @@ def test_single_report_matches_baseline(fake_site, monkeypatch):  # noqa: F811
     report.pop("inverter_writes")  # added in 0.41.0
     report["advisory"].pop("off_grid_since_utc")  # added in 0.41.0
     report["advisory"].pop("writes_paused")  # added in 0.41.0
-    report.pop("replay")  # added in 0.43.0
+    replay = report.pop("replay")  # added in 0.43.0
+    limits = report["data"].pop("battery_limits")
+    for key in ("capacity_kwh", "min_soc_pct", "max_discharge_kw", "discharge_efficiency"):
+        assert limits[key] == pytest.approx(replay["options"][key])
     report["data"].pop("weather_comparison")  # added in 0.43.0
     report["data"].pop("forecast_horizons")
     report["data"].pop("pv_sources")

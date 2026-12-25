@@ -406,6 +406,29 @@ function renderBatteryLevel(s = PanelState.summary(lastReport,lastStatus)) {
   document.getElementById('battery-fill').style.width = (pct || 0)+'%';
   document.getElementById('battery-energy').textContent = s.energyKwh == null ? t('autonomy_unknown')
     : t(measured ? 'battery_at_plan' : 'battery_spend',{v:displayNumber(s.energyKwh)});
+  renderBatteryGauge(pct, measured);
+}
+
+function renderBatteryGauge(pct, measured) {
+  const tr = copyFor, kw = t('unit_kw'), kwh = t('unit_kwh');
+  const set = (id,text) => { document.getElementById('soc-'+id).textContent = text; };
+  const load = measured ? livePower.home : null;
+  const g = PanelState.batteryGauge(lastReport, pct, load);
+  const port = PanelState.powerPort('battery', livePower?.battery);
+  const arc = document.getElementById('soc-arc');
+  arc.style.visibility = pct > 0 ? '' : 'hidden';
+  arc.setAttribute('stroke-dasharray', (pct || 0)+' 100');
+  set('title', measured ? tr('Аккумулятор','Battery') : t('battery_snapshot'));
+  set('pct', pct == null ? '—' : displayNumber(pct,0)+'%');
+  set('energy', g.stored == null ? '—' : displayNumber(g.stored,2)+' / '+displayNumber(g.capacity,2)+' '+kwh);
+  set('power', port.kw == null ? t('power_unknown') : t('power_'+port.direction)+(port.kw ? ' '+flowNumber(port.kw)+' '+kw : ''));
+  set('floor', tr('Выше резерва','Above reserve')+(g.aboveFloor == null ? '' : ' '+displayNumber(g.floor*100,0)+'%'));
+  set('above', g.aboveFloor == null ? '—' : displayNumber(g.aboveFloor,2)+' '+kwh);
+  set('min', g.min == null ? '' : tr('Минимум АКБ ','Battery minimum ')+displayNumber(g.min,0)+'%');
+  set('offgrid', tr('Без солнца и сети','No solar or grid'));
+  set('duration', g.minutes == null ? '—' : '≈ '+Math.floor(g.minutes/60)+' '+t('hours_unit')+' '+g.minutes%60+tr(' мин',' min'));
+  set('load', g.limited ? tr('Выше лимита разряда','Above discharge limit') :
+    load > 0 ? tr('При нагрузке ','At ')+flowNumber(load)+' '+kw : tr('Нет нагрузки для оценки','Load unavailable'));
 }
 
 let totalsTimer, totalsRequest;
@@ -504,11 +527,14 @@ async function pollPower() {
 }
 
 function renderPower(power, live = false) {
-  const previousGrid = livePower?.grid_state, previousSoc = livePower?.soc, previousPv = livePower?.solar;
+  const previous = livePower;
+  const previousGrid = previous?.grid_state, previousSoc = previous?.soc, previousPv = previous?.solar;
   livePower = power;
   if (power.grid_state !== previousGrid) renderOverview();
   else {
     if (previousSoc !== power.soc) renderBatteryLevel();
+    else if (previous?.home !== power.home || previous?.battery !== power.battery)
+      renderBatteryGauge(power.soc ?? PanelState.summary(lastReport,lastStatus).batteryPct, Number.isFinite(power.soc));
     if ((previousPv !== power.solar || previousSoc !== power.soc) && !document.getElementById('view-now').hidden)
       renderEnergy(lastToday, power);
   }

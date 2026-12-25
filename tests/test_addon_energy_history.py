@@ -469,6 +469,37 @@ def test_deye_closed_days_use_history_with_zero_export_and_no_raw_reads(site, de
     assert result["previous"]["import"] == 96
     assert result["rows"][0]["grid_s"] == 86400
     assert result["totals"]["meter_s"]["import"] == 48 * 3600
+    assert result["routes"]["battery"]["home"] > 0
+
+
+def test_balance_matches_charge_in_time_and_preserves_meter_totals():
+    import energy_history
+
+    def hour(grid, solar, home, charge, discharge, export):
+        return dict(
+            seconds=3600, grid_s=3600, solar_s=3600, battery_s=3600, home_s=3600,
+            **{"import": grid}, solar=solar, home=home, charge=charge, discharge=discharge,
+            export=export,
+        )
+
+    hours = [hour(4, 0, 1, 3, 0, 0), hour(0, 5, 2, 2, 0, 1), hour(0, 0, 3, 0, 3, 0)]
+    totals = energy_history._sum(hours)
+    routes = energy_history._balance_routes(hours, totals)
+    assert routes["import"]["battery"] == 3
+    assert routes["solar"]["battery"] == 2
+    assert routes["solar"]["export"] == 1
+    assert routes["battery"]["home"] == 3
+    # A live daily meter can disagree with the sum of its hourly deltas.
+    for home in (5.8, 6.2):
+        adjusted = dict(totals, home=home, charge=5.1, export=0.99)
+        routes = energy_history._balance_routes(hours, adjusted)
+        for source, key in (("solar", "solar"), ("import", "import"), ("battery", "discharge")):
+            assert sum(routes[source].values()) == pytest.approx(adjusted[key])
+        for sink, key in (("home", "home"), ("export", "export"), ("battery", "charge")):
+            assert sum(r.get(sink, 0) for r in routes.values()) == pytest.approx(adjusted[key])
+        assert all(v >= 0 for r in routes.values() for v in r.values())
+    hours[0]["grid_s"] = 0
+    assert energy_history._balance_routes(hours, totals) is None
 
 
 def test_deye_gap_falls_back_only_for_missing_direction_and_hour(site, deye, monkeypatch):
