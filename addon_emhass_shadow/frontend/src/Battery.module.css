@@ -1,0 +1,136 @@
+.ring {
+  width: 236px;
+  height: 236px;
+  margin: auto;
+  position: relative;
+  display: grid;
+  place-items: center;
+  text-align: center;
+}
+.ring::before {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  background: repeating-conic-gradient(#516072 0 1deg, transparent 1deg 4.5deg);
+  mask: radial-gradient(closest-side, transparent 93%, black 94%);
+}
+.ring svg {
+  width: 100%;
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 13;
+}
+:global(#soc-arc) {
+  stroke: #00ec95;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 6px #00ec9585);
+}
+.ring b {
+  display: block;
+  font-size: 43px;
+  letter-spacing: -1.6px;
+  line-height: 1.2;
+}
+.ring span,
+.info span {
+  color: var(--muted);
+  font-size: 13px;
+  display: block;
+}
+:global(#soc-energy) {
+  margin: 6px 0;
+}
+:global(#soc-power) {
+  color: #00ec95;
+  font-weight: 600;
+}
+.info {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.info div + div {
+  border-left: 1px solid var(--border);
+  padding-left: 12px;
+}
+.info b {
+  display: block;
+  font-size: 20px;
+  margin: 2px 0;
+}
+.info span {
+  font-size: 12px;
+}
+@media (max-width: 1023px) {
+  :global(.battery-gauge) {
+    grid-template-columns: 1fr 2fr;
+    grid-template-rows: auto auto;
+    align-items: center;
+  }
+  :global(.battery-gauge) h3 {
+    grid-column: 1/-1;
+  }
+  .ring {
+    width: min(100%, 210px);
+    height: auto;
+    aspect-ratio: 1;
+  }
+  .ring b {
+    font-size: 34px;
+  }
+  .ring span {
+    font-size: 12px;
+  }
+  .info {
+    border-top: 0;
+    padding-top: 0;
+  }
+}
+@media (max-width: 695px) {
+  :global(.battery-gauge) {
+    grid-template-columns: minmax(142px, 1fr) 1fr;
+  }
+  .ring {
+    width: min(100%, 184px);
+  }
+  .ring b {
+    font-size: clamp(26px, 7vw, 34px);
+  }
+  .ring span {
+    font-size: clamp(10px, 2.7vw, 12px);
+  }
+  :global(#soc-energy) {
+    margin: 3px 0;
+  }
+  .info {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .info div + div {
+    border-left: 0;
+    padding-left: 0;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+  .info b {
+    font-size: clamp(16px, 4.5vw, 20px);
+  }
+}
+@media (max-width: 480px) {
+  .ring {
+    margin-bottom: 20px;
+  }
+  .ring b {
+    font-size: clamp(30px, 8vw, 36px);
+  }
+  :global(#soc-power) {
+    position: absolute;
+    top: 100%;
+    inset-inline: 0;
+    font-size: 12px;
+  }
+}

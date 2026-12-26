@@ -2,9 +2,9 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {runInNewContext} = require('node:vm');
-const panel = readFileSync(require.resolve('../addon_emhass_shadow/app/panel.html'), 'utf8');
+const read = name => readFileSync(require.resolve('../addon_emhass_shadow/frontend/src/'+name), 'utf8');
 
-function section(start, end) {
+function section(start, end, panel = read('runtime.js')) {
   const from = panel.indexOf(start);
   const to = panel.indexOf(end, from);
   assert(from >= 0 && to > from);
@@ -43,6 +43,9 @@ test('overlapping requests share a single history refresh and later visits see n
     document:{getElementById:()=>({})}, recentDays:[], archiveDays:null,
     renderHistory:()=>{}, renderSavings:()=>{}, renderDaily:days=>dates.push(days[0].date),
   };
+  // Exercise the same query function with an isolated, uncached client.
+  page.QueryClient = class { fetchQuery({queryFn}){return queryFn({});} };
+  runInNewContext(read('queries.ts').replace(/^import .*$/m,'').replace('export function','function'),page);
   runInNewContext(section('let historyData, historyRequest', 'const pct = v =>'), page);
   await Promise.all([page.loadHistory(), page.loadHistory()]);
   assert.deepEqual(requests, ['api/history','api/metrics','api/daily']);
@@ -65,7 +68,7 @@ test('maintenance actions wait for completion and restore the button on a failed
       },
     };
     runInNewContext(section('async function runJob(', 'function render(r)') +
-      section('function recalc()', '// When the summary'), page);
+      section('function recalc()', 'const todayOf'), page);
     await page[action]();
     assert.deepEqual(requests, [['api/'+endpoint,'POST'],['api/status','GET'],['api/status','GET']]);
     assert.equal(button.disabled,false);
@@ -164,7 +167,7 @@ test('access errors and upstream errors preserve the report, only a real empty s
 
 test('resume and network recovery immediately reload the panel without background polling', async () => {
   const {page,events,timers,calls} = overview();
-  runInNewContext(section('function watchPanel()', 'initEntityPicker();\n\n// Extra unit')+'watchPanel();',page);
+  runInNewContext(section('function watchPanel()', 'function start()')+'watchPanel();',page);
   await page.load();
   page.document.hidden = true;
   await events.visibilitychange();
@@ -180,22 +183,22 @@ test('resume and network recovery immediately reload the panel without backgroun
 });
 
 function learningPage(data={}, retrain={}) {
-  const elements = {};
   const context = {
-    document:{getElementById:id=>elements[id] ??= {}}, LANG:'ru',
+    learning:{}, LANG:'ru',
     lastStatus:{retrain,audit_rows:0}, copyFor:ru=>ru, displayNumber:n=>n==null?'—':String(n),
   };
-  runInNewContext(section('const I18N =', 'const UNITS_EN') +
-    section('function t(key, vars)', 'function applyStatic()') +
-    section('function esc(v)', 'function renderPlanAdvice('),context);
+  runInNewContext(section('const I18N =', 'const UNITS_EN', read('messages.js')) +
+    section('function t(key, vars)', '// Extra unit', read('messages.js')) +
+    section('function esc(v)', 'export {', read('learningCards.js')),context);
   context.renderLearning({data});
-  return name=>elements['learn-'+name].innerHTML;
+  const {cards,schedule}=context.learning.value;
+  return name=>name==='schedule'?schedule:name==='state'?schedule.badge:name==='issues'?schedule.messages:cards[name];
 }
 
 test('learning owns maintenance while planned loads and grid charging belong to Plan',()=>{
-  const history=section('<section id="view-history"','<section id="view-learning"');
-  const plan=section('<section id="view-optimization"','<section id="view-history"');
-  const learning=section('<section id="view-learning"','<section id="view-settings"');
+  const history=read('History.tsx');
+  const plan=read('Plan.tsx');
+  const learning=read('Learning.tsx');
   assert.match(history,/id="stats"/);
   assert.doesNotMatch(history,/id="(learn[^"]*|flexwrap|gcwrap|retrain|backfill|diagnostics)"/);
   for(const id of ['flexwrap','gcwrap']) assert.ok(plan.includes('id="'+id+'"'));
@@ -206,35 +209,38 @@ test('learning owns maintenance while planned loads and grid charging belong to 
 test('older reports do not imply training, and disabling retraining leaves a working forecast active',()=>{
   const empty=learningPage();
   for(const key of ['schedule','solar','load','battery','tuning']) {
-    assert.doesNotMatch(empty(key),/undefined|NaN|Invalid Date|learn-badge active/);
+    assert.doesNotMatch(JSON.stringify(empty(key)),/undefined|NaN|Invalid Date|"state":"active"/);
   }
   const page=learningPage({load_method:'model',hardware:{autotune:false}}, {enabled:false});
-  assert.match(page('state'),/learn-badge off/);
-  assert.match(page('load'),/learn-badge active/);
-  assert.match(page('tuning'),/Только рекомендации/);
-  assert.doesNotMatch(page('schedule'),/learn-track/);
+  assert.equal(page('state').state,'off');
+  assert.equal(page('load').badge.state,'active');
+  assert.match(JSON.stringify(page('tuning')),/Только рекомендации/);
+  assert.equal(page('schedule').elapsed,null);
 });
 
 test('comparison candidates have no invented weights or contribution to the plan',()=>{
   const report={pv_method:'model',pv_sources:{sources:{ecmwf:18}},
     self_learning:{pv_solcast:{status:'on',weight:.4,gain:.1,available:false}}};
   const page=learningPage(report);
-  assert.match(page('solar'),/для сравнения/);
-  assert.match(page('solar'),/Нет свежей оценки Solcast/);
-  assert.doesNotMatch(page('solar'),/40%|50%/);
+  assert.match(JSON.stringify(page('solar')),/для сравнения/);
+  assert.match(JSON.stringify(page('solar')),/Нет свежей оценки Solcast/);
+  assert.doesNotMatch(JSON.stringify(page('solar')),/40%|50%/);
   report.pv_sources.v3={near:{hybrid:{weight:.2,active:2}},ahead:{cold:6}};
   const active=learningPage(report);
-  assert.match(active('solar'),/20% в смеси с V3/);
-  assert.match(active('solar'),/50% в смеси с P50/);
+  assert.match(JSON.stringify(active('solar')),/20% в смеси с V3/);
+  assert.match(JSON.stringify(active('solar')),/50% в смеси с P50/);
 });
 
-test('calibration progress and individual training failures remain distinct and escaped',()=>{
+test('calibration progress and individual training failures remain distinct and preserve plain text',()=>{
   const page=learningPage({load_method:'fallback',self_learning:{load:{pairs:12,min_pairs:48}},
     self_learning_error:'<bad>',hardware:{autotune:true,applied:['<change>']}},
     {enabled:true,models:{pv:{status:'failed'},load:{status:'kept'}}});
-  assert.match(page('solar'),/learn-badge issue/);
-  assert.match(page('load'),/learn-badge collecting/);
-  assert.match(page('load'),/<progress max="48" value="12"/);
-  assert.match(page('issues'),/&lt;bad&gt;/);
-  assert.match(page('tuning'),/&lt;change&gt;/);
+  assert.equal(page('solar').badge.state,'issue');
+  assert.equal(page('load').badge.state,'collecting');
+  const progress=page('load').content.find(item=>item.kind==='progress');
+  assert.equal(progress.total,48);
+  assert.equal(progress.value,12);
+  // Keep raw text for Preact to escape once. See the browser test for the resulting DOM.
+  assert.equal(page('issues').at(-1),'<bad>');
+  assert.equal(page('tuning').content[0].text,'<change>');
 });

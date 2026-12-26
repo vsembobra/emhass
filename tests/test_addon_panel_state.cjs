@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {bankSummary, chartForecast, summary, plan, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, solarMiss} = require('../addon_emhass_shadow/app/panel_state.js');
+const {bankSummary, chartForecast, summary, plan, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, solarMiss} = require('../addon_emhass_shadow/frontend/src/panel_state.cjs');
 const now = Date.parse('2026-11-25T12:00:00Z');
 const report = () => ({
   issue_utc: '2026-11-25T11:30:00Z', apply_mode: true, battery_now_pct: 60,
@@ -63,8 +63,8 @@ test('reserve shortfall and relaxed floors remain visible', () => {
 
 const fs = require('node:fs');
 const vm = require('node:vm');
-const panelHtml = fs.readFileSync(require('node:path').join(__dirname,'../addon_emhass_shadow/app/panel.html'),'utf8');
-const setupFunction = panelHtml.slice(panelHtml.indexOf('async function loadSetup()'),panelHtml.indexOf('initEntityPicker();'));
+const editor = fs.readFileSync(require('node:path').join(__dirname,'../addon_emhass_shadow/frontend/src/editor.js'),'utf8');
+const setupFunction = editor.slice(editor.indexOf('async function loadSetup()'),editor.indexOf('// Dynamic editor rows'));
 for (const failure of ['http', 'payload']) {
   test('settings fetch '+failure+' failure preserves the existing editors and pending edits', async () => {
     const rendered = [];
@@ -80,8 +80,10 @@ for (const failure of ['http', 'payload']) {
     assert.equal(context.lastSetup, original);
   });
 }
-const uiSource = fs.readFileSync(require('node:path').join(__dirname,'../addon_emhass_shadow/app/panel_ui.js'),'utf8');
-const saveFunction = uiSource.slice(uiSource.indexOf('async function saveSettings()'),uiSource.indexOf('function initPanelNavigation()'));
+const uiSource = fs.readFileSync(require('node:path').join(__dirname,'../addon_emhass_shadow/frontend/src/forecastCharts.js'),'utf8');
+const runtime = fs.readFileSync(require.resolve('../addon_emhass_shadow/frontend/src/runtime.js'),'utf8');
+const saveFunction = editor.slice(editor.indexOf('async function saveSettings()'),editor.indexOf('function initEntityPicker()'))+
+  runtime.slice(runtime.indexOf('function clearArrayCache()'),runtime.indexOf('export { clearArrayCache'));
 for (const entity of [true,false]) {
   test('successful reset is acknowledged for '+(entity ? 'entity' : 'scalar')+' settings', async () => {
     let dirty = true;
@@ -416,7 +418,7 @@ test('the plenty-of-charge line of the report belongs to the plan', () => {
 });
 
 test('journal shows attempts per entity and warns about repeated reversions', () => {
-  const {journalSummary} = require('../addon_emhass_shadow/app/panel_state.js');
+  const {journalSummary} = require('../addon_emhass_shadow/frontend/src/panel_state.cjs');
   const row = {entity:'number.test',attempts:1,time:new Date(now-60000).toISOString(),status:'changed'};
   const result = journalSummary([row, {...row, attempts:2}, {...row,entity:'number.other'}],now);
   assert.equal(result.top,'number.test');
@@ -426,7 +428,7 @@ test('journal shows attempts per entity and warns about repeated reversions', ()
 });
 
 test('a value another automation put back after the check counts as a reversion', () => {
-  const {journalSummary} = require('../addon_emhass_shadow/app/panel_state.js');
+  const {journalSummary} = require('../addon_emhass_shadow/frontend/src/panel_state.cjs');
   const at = m => new Date(now - m*60000).toISOString();
   const sent = (m, before, expected, extra) => ({entity:'number.z1',attempts:1,status:'verified',step:5,time:at(m),before,expected,...extra});
   // Every command held at the recheck, yet the next one found 30 % again.
@@ -441,7 +443,7 @@ test('a value another automation put back after the check counts as a reversion'
 });
 
 test('live power paths follow inverter signs, with zero distinct from missing readings', () => {
-  const {powerPort} = require('../addon_emhass_shadow/app/panel_state.js');
+  const {powerPort} = require('../addon_emhass_shadow/frontend/src/panel_state.cjs');
   for (const [port,value,direction,reverse] of [
     ['grid',1,'import',false], ['grid',-1,'export',true],
     ['battery',1,'discharge',false], ['battery',-1,'charge',true],
@@ -452,7 +454,7 @@ test('live power paths follow inverter signs, with zero distinct from missing re
 });
 
 test('only a confirmed outage suppresses the grid flow, including a stale import or export', () => {
-  const {powerPort} = require('../addon_emhass_shadow/app/panel_state.js');
+  const {powerPort} = require('../addon_emhass_shadow/frontend/src/panel_state.cjs');
   for (const value of [0, null, 1.2, -2.4]) {
     assert.deepEqual(powerPort('grid', value, 'off'), {kw:null, direction:'outage', reverse:false});
   }
@@ -497,7 +499,7 @@ test('hourly solar keeps the forecast issued for a completed hour beside actuals
   const context = {
     day, chartDay:0, lastReport:null, PanelState:{todaySun:()=>null}, document:{getElementById:()=>element},
     chartOf:()=>({setOption:option=>{series=option.series;}}), EC:{}, TOOLTIP:{},
-    displayNumber:String, t:String, copyFor:String, esc:String, figure(){}, chartFade(){},
+    displayNumber:String, t:String, copyFor:String, esc:String, forecastSummary:{}, chartFade(){},
     axisX(){}, axisY(){}, drawHourAxis(){}, surplusWindow(){}, positionHours(){},
   };
   vm.runInNewContext(render+'\nrenderSunStory(day)',context);
@@ -514,7 +516,7 @@ test('hourly solar keeps the forecast issued for a completed hour beside actuals
 });
 
 test('wiring joins each array to its inverter and uses one or multiple battery nodes', () => {
-  const draw = panelHtml.slice(panelHtml.indexOf('function drawConnections()'),panelHtml.indexOf('let wireObserver'));
+  const draw = editor.slice(editor.indexOf('function drawConnections()'),editor.indexOf('let wireObserver'));
   const node = (x,y) => ({getBoundingClientRect:()=>({left:x,right:x+50,top:y,height:40})});
   const inverters = [node(100,30),node(100,120)];
   inverters[0].previousElementSibling = {querySelectorAll:()=>[node(0,0),node(0,60)]};
@@ -535,7 +537,7 @@ test('wiring joins each array to its inverter and uses one or multiple battery n
 });
 
 test('setup distinguishes missing bindings, broken sensors and optional features', () => {
-  const {stationCheck} = require('../addon_emhass_shadow/app/panel_state.js');
+  const {stationCheck} = require('../addon_emhass_shadow/frontend/src/panel_state.cjs');
   const values = {latitude:45, longitude:30, time_zone:'Europe/Kyiv', capacity_kwh:12,
     panel_mppt:'sensor.mppt1',extra_pv_arrays:[{mppt:'sensor.mppt1'}],
     tou_zones:1,tou_soc_entity_template:'number.z{n}',tou_time_entity_template:'time.z{n}'};
@@ -561,13 +563,13 @@ test('setup distinguishes missing bindings, broken sensors and optional features
 });
 
 test('shade hours join adjacent local observations without inventing missing hours', () => {
-  const {shadeHours} = require('../addon_emhass_shadow/app/panel_state.js');
+  const {shadeHours} = require('../addon_emhass_shadow/frontend/src/panel_state.cjs');
   assert.equal(shadeHours([{hit_hours:[9,10]},{hit_hours:[9,14]}]), '09:00–11:00, 14:00–15:00');
   assert.equal(shadeHours([{hour:8}]),'08:00–09:00');
   assert.equal(shadeHours([]),'');
 });
 
-const {entityIndex, entityMatches} = require('../addon_emhass_shadow/app/panel_state.js');
+const {entityIndex, entityMatches} = require('../addon_emhass_shadow/frontend/src/panel_state.cjs');
 const lookup = {
   entity_ids:['sensor.load','sensor.east','sensor.west','sensor.production','sensor.no_unit','switch.pv1'],
   details:{
@@ -597,7 +599,7 @@ test('entity lookup supports old ID-only responses and prioritizes compatible un
 });
 
 test('shading selects a local season without carrying summer hours into winter', () => {
-  const {shadePeriod,shadeHours} = require('../addon_emhass_shadow/app/panel_state.js');
+  const {shadePeriod,shadeHours} = require('../addon_emhass_shadow/frontend/src/panel_state.cjs');
   const summer = {days:12,hours:12,cells:[{suspect:true,hit_hours:[8]}]};
   const year = [{name:'West',sensor:'sensor.west',activity:{first:'2026-05-01'},...summer,
     seasons:{6:summer,12:{days:3,hours:4,cells:[]}}},{name:'East',sensor:null,cells:[]}];
@@ -611,7 +613,7 @@ test('shading selects a local season without carrying summer hours into winter',
 });
 
 test('remaining solar uses the latest P50 until local midnight even without load data', () => {
-  const {remainingSolar} = require('../addon_emhass_shadow/app/panel_state.js');
+  const {remainingSolar} = require('../addon_emhass_shadow/frontend/src/panel_state.cjs');
   const day = {...todayDay(),now_utc:new Date(halfPast).toISOString(),actual_kwh:4.5,forecast_kwh:12};
   assert.equal(remainingSolar(day),plan(planned(),day).solar.aheadKwh);
   day.hours[14].load_forecast_kw = null;
@@ -624,7 +626,7 @@ test('remaining solar uses the latest P50 until local midnight even without load
 });
 
 test('array comparisons use shared days and the rating of each day', () => {
-  const {yieldComparison} = require('../addon_emhass_shadow/app/panel_state.js');
+  const {yieldComparison} = require('../addon_emhass_shadow/frontend/src/panel_state.cjs');
   const arrays = [{name:'A',kwp:4},{name:'B',kwp:2}];
   const day = (kwp, b) => ({arrays:[{kwp,kwh:8,raw:8},b ? {kwp:2,kwh:4,raw:4}:{inactive:true,kwh:null,raw:null}]});
   const before = day(2,false);
@@ -678,7 +680,7 @@ const pvMeta = {
   extra_pv_arrays:{value:[savedExtra]},pv_history:{value:[]}
 };
 function pvChanges(options, orders=[0], meta=pvMeta) {
-  const source = panelHtml.slice(panelHtml.indexOf('function savedMainArray('),panelHtml.indexOf('function renderArrays('));
+  const source = editor.slice(editor.indexOf('function savedMainArray('),editor.indexOf('function renderArrays('));
   return JSON.parse(JSON.stringify(vm.runInNewContext(source+'\npvPeriodChanges(meta,options,orders)',{meta,options,orders})));
 }
 test('panel move archives the saved angles and sensors, including both sides of an MPPT swap',()=>{
@@ -697,7 +699,7 @@ test('new rows, equivalent angles and manually archived periods do not create du
   assert.equal(changes[0].old.start,older.until);
 });
 test('PV dialog saves dates together, permits corrections and cancels without a write',async()=>{
-  const source = panelHtml.slice(panelHtml.indexOf('function savedMainArray('),panelHtml.indexOf('function renderArrays('));
+  const source = editor.slice(editor.indexOf('function savedMainArray('),editor.indexOf('function renderArrays('));
   for (const action of ['archive','correct','cancel','']) {
     const options = {panel_tilt_deg:'45',extra_pv_arrays:[{...savedExtra,azimuth_deg:190}]};
     const original = structuredClone(options);
@@ -732,14 +734,14 @@ test('seasonal schedules are part of the saved geometry and survive a later swit
   assert.equal(pvChanges({extra_pv_arrays:[extra]})[0].index,0);
 });
 test('seasonal preview uses local date, inclusive boundaries and previous December',()=>{
-  const code = panelHtml.slice(panelHtml.indexOf('function currentTilt('),panelHtml.indexOf('function tiltRow('));
+  const code = editor.slice(editor.indexOf('function currentTilt('),editor.indexOf('function tiltRow('));
   const resolve = (time)=>vm.runInNewContext(code+'\ncurrentTilt("03-01=32.5,11-15=65","Europe/Paris", new Date(time))',{time});
   assert.equal(resolve('2026-02-28T22:59Z'),65);
   assert.equal(resolve('2026-02-28T23:00Z'),32.5);
   assert.equal(resolve('2026-11-14T23:00Z'),65);
 });
 
-const {riskPeriods, hourlyOutageMinutes} = require('../addon_emhass_shadow/app/panel_state.js');
+const {riskPeriods, hourlyOutageMinutes} = require('../addon_emhass_shadow/frontend/src/panel_state.cjs');
 test('hourly outage bars use the observed span and include hours outside risk periods',()=>{
   const profile = Array(24).fill(0);
   profile[7]=.02; profile[18]=.15; profile[19]=.2; profile[20]=.1;
@@ -796,7 +798,7 @@ test('outage history never invents a peak or duration for incomplete reports',()
 });
 
 test('desktop battery uses live SOC and load, accounts for reserve, capacity and discharge limits', () => {
-  const {batteryGauge} = require('../addon_emhass_shadow/app/panel_state.js');
+  const {batteryGauge} = require('../addon_emhass_shadow/frontend/src/panel_state.cjs');
   const r = report();
   r.advisory.current_floor_soc = .3;
   r.replay = {options: {capacity_kwh: 10, min_soc_pct: 10, max_discharge_kw: 4, discharge_efficiency: .9}};
@@ -814,7 +816,7 @@ test('desktop battery uses live SOC and load, accounts for reserve, capacity and
 
 
 test('autonomy uses the UPS reading, including zero, and distinguishes a missing reading from older panels', () => {
-  const {backupLoad} = require('../addon_emhass_shadow/app/panel_state.js');
+  const {backupLoad} = require('../addon_emhass_shadow/frontend/src/panel_state.cjs');
   assert.equal(backupLoad({home:6.5, backup:0.5}), 0.5);
   assert.equal(backupLoad({home:6, backup:0}), 0);
   assert.equal(backupLoad({home:6, backup:null}), null);

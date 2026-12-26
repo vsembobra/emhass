@@ -1,0 +1,25 @@
+{
+  "name": "solar-reserve-panel",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build --mode charts && vite build",
+    "dev": "vite build --watch",
+    "compare": "node compare.mjs",
+    "smoke": "PANEL_SMOKE=1 PANEL_DAY=../../output/panel-fixtures/day.json PANEL_OPTIONS=../../output/panel-fixtures/options.json node compare.mjs - ../../output/panel-fixtures/report.json ../../output/panel-fixtures/energy.json ../../output/panel-smoke 1 new",
+    "test": "cd ../.. && node --test tests/test_addon_panel*.cjs tests/ui/*.test.cjs"
+  },
+  "dependencies": {
+    "preact": "^10.29.0",
+    "@preact/signals": "^2.0.0",
+    "@tanstack/preact-query": "^5.0.0",
+    "echarts": "5.5.1"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.3",
+    "vite": "^7.3.0",
+    "@types/node": "^24.0.0",
+    "prettier": "^3.5.0",
+    "playwright": "^1.53.0"
+  }
+}

@@ -2,9 +2,9 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const code = fs.readFileSync(require.resolve('../../addon_emhass_shadow/app/panel_energy.js'), 'utf8');
+const code = fs.readFileSync(require.resolve('../../addon_emhass_shadow/frontend/src/panel_energy.js'), 'utf8');
 const context = {copyFor:ru=>ru, locale:()=> 'ru-RU', t:k=>k, displayNumber:(v,d)=>String(Number(v.toFixed(d))), esc:String};
-vm.runInNewContext(code+';this.stats=EnergyStats;',context);
+vm.runInNewContext(code.slice(code.indexOf('const EnergyStats'),code.indexOf('export { EnergyStats'))+';this.stats=EnergyStats;',context);
 const stats=context.stats;
 
 test('a signed export bar preserves the original readings and gaps',()=>{
@@ -120,30 +120,32 @@ test('period switches keep the last chart mounted and ignore obsolete responses'
     querySelector:()=>({}), insertAdjacentHTML(where,html){this.innerHTML+=html;},
   };
   const scope={...context, AbortController, URLSearchParams,
+    buttons(el,items,selected,action){ el.controls={items,selected,action}; },
+    mountDates(){},energyTotals:{},energySummary:{},comparison:{},
     document:{getElementById:element,documentElement:{}},
     getComputedStyle:()=>({getPropertyValue:()=> '#ffffff'}),
     fetch:()=>new Promise(resolve=>pending.push(resolve)),
   };
   // No canvas is needed to test the controls and the request lifecycle.
-  vm.runInNewContext(code+';this.stats=EnergyStats;',scope);
+  vm.runInNewContext(code.slice(code.indexOf('const EnergyStats'),code.indexOf('export { EnergyStats'))+';this.stats=EnergyStats;',scope);
   const row={start:'2026-12-01',seconds:3600,estimated:[]};
   const reply=first=>({ok:true,json:async()=>({today:'2026-12-24',first,last:'2026-12-24',
     back:'2026-11-01',until:'2026-12-24T12:00:00Z',prior_until:'2026-11-24T12:00:00Z',
     totals:row,previous:row,rows:[row],zone:'UTC'})});
   const status=element('stats-status'), body=element('stats-body'), views=element('stats-views');
   const begin=scope.stats.load();
-  views.onclick({target:{dataset:{key:'balance'}}});
+  views.controls.action('balance');
   pending.shift()(reply('2026-12-21'));
   await begin;
-  const previousStatus=status.textContent, previousControls=views.innerHTML;
+  const previousStatus=status.textContent, previousControls=views.controls;
   assert.equal(body.hidden,false);
-  assert.equal(previousControls.match(/<button /g).length,2);
-  assert.match(previousControls,/Сравнение с периодом/);
-  const choose=key=>element('stats-period').onclick({target:{dataset:{key}}});
+  assert.equal(Object.keys(previousControls.items).length,2);
+  assert.match(scope.comparison.value,/Сравнение с периодом/);
+  const choose=key=>element('stats-period').controls.action(key);
   choose('month');
   assert.equal(body.hidden,false);
   assert.equal(body.inert,true);
-  assert.equal(views.innerHTML,previousControls);
+  assert.equal(views.controls,previousControls);
   assert.equal(status.textContent,previousStatus);
   choose('week');
   pending.shift()(reply('2026-12-01'));
@@ -159,7 +161,7 @@ test('period switches keep the last chart mounted and ignore obsolete responses'
   assert.equal(body.hidden,false);
   assert.equal(body.inert,false);
   assert.match(status.textContent,/Не удалось/);
-  assert.match(element('stats-period').innerHTML,/aria-pressed="true" data-key="week"/);
+  assert.equal(element('stats-period').controls.selected,'week');
 });
 
 test('combined columns separate all three inputs and outputs without changing readings',()=>{

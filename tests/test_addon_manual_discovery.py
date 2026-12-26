@@ -290,7 +290,9 @@ def test_panel_stays_accessible_during_search_and_save_is_explicit(monkeypatch, 
     base = f"http://127.0.0.1:{server.server_address[1]}"
     try:
         with urllib.request.urlopen(base + "/", timeout=2) as response:
-            assert b"searchEntities()" in response.read()
+            assert b'src="panel.js"' in response.read()
+        with urllib.request.urlopen(base + "/panel.js", timeout=2) as response:
+            assert b"api/discovery" in response.read()
         with urllib.request.urlopen(
             urllib.request.Request(base + "/api/discovery", data=b"{}"), timeout=2
         ) as response:

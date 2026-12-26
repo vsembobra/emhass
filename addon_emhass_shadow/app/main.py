@@ -586,13 +586,13 @@ class Handler(BaseHTTPRequestHandler):
                 200,
                 (APP / "vendor" / "echarts.min.js").read_bytes(),
                 "application/javascript; charset=utf-8",
-                cache_s=86400,  # 1 MB, changes only with the add-on version
+                cache_s=86400,  # changes only with the add-on version
             )
-        elif path.endswith(("/panel_state.js", "/panel_ui.js", "/panel_energy.js")):
+        elif path.endswith(("/panel.js", "/panel.css")):
             self._send(
                 200,
                 (APP / path.rsplit("/", 1)[-1]).read_bytes(),
-                "application/javascript; charset=utf-8",
+                "text/css; charset=utf-8" if path.endswith(".css") else "application/javascript; charset=utf-8",
                 headers={"Cache-Control": "no-cache"},
             )
         elif path.endswith("/api/latest") or path == "/api/latest":

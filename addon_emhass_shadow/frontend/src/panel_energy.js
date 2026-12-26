@@ -1,3 +1,9 @@
+import {buttons,mountDates,energyTotals,energySummary,comparison} from './EnergyControls'
+import {copyFor, locale, t} from './messages'
+import {displayNumber} from './runtime'
+import {EC, TOOLTIP, chartOf} from './forecastCharts'
+import {esc} from './learningCards'
+
 /* One calendar selection and one set of measured rows for all history views. */
 const EnergyStats = (() => {
   const el = id => document.getElementById('stats-'+id);
@@ -11,7 +17,7 @@ const EnergyStats = (() => {
     charge:'#ff7998',discharge:'#ffa574',gap:'#98a4ba'};
   let colors;
   const direction = k => ({import:'↗ ',export:'↙ '})[k] || '';
-  const tr = copyFor;
+  const tr = (...args)=>copyFor(...args);
   const name = key => t(({home:'th_consumption',solar:'total_solar',import:'total_import',
     export:'total_export',charge:'th_batt_charge',discharge:'th_batt_discharge'})[key]);
   const fmt = (v,d=2) => Number.isFinite(v) ? displayNumber(v,d) : '—';
@@ -55,12 +61,7 @@ const EnergyStats = (() => {
 
   function controls(refreshViews=false) {
     el('title').textContent=tr('Энергия','Energy');
-    const buttons = (id,items,selected,action) => {
-      el(id).innerHTML=Object.entries(items).map(([k,text])=>
-        '<button type="button" aria-pressed="'+(selected===k)+'" data-key="'+k+'">'+text+'</button>').join('');
-      el(id).onclick=e=>{ if(e.target.dataset.key) action(e.target.dataset.key); };
-    };
-    buttons('period',{day:tr('День','Day'),week:tr('Неделя','Week'),month:tr('Месяц','Month'),
+    buttons(el('period'),{day:tr('День','Day'),week:tr('Неделя','Week'),month:tr('Месяц','Month'),
       custom:tr('Период','Custom')},period,k=>{
       if (k==='custom') {
         anchor=data?.first||anchor;
@@ -70,38 +71,20 @@ const EnergyStats = (() => {
       } else if(period==='custom') anchor=end;
       period=k;
       load(true);
-    });
-    if(!data || refreshViews) buttons('views',{charts:tr('Графики','Charts'),balance:tr('Баланс','Balance')},
+    },data?undefined:'custom');
+    if(!data || refreshViews) buttons(el('views'),{charts:tr('Графики','Charts'),balance:tr('Баланс','Balance')},
       view,k=>{ view=k; render(); });
-    if(refreshViews && view==='charts') buttons('mode',{combined:tr('Сводно','Combined'),split:tr('Раздельно','Separate')},
+    if(refreshViews && view==='charts') buttons(el('mode'),{combined:tr('Сводно','Combined'),split:tr('Раздельно','Separate')},
       combined?'combined':'split',k=>{
         combined=k==='combined';
         render();
         el('mode').querySelector('[aria-pressed=true]').focus({preventScroll:true});
       });
-    if(!data) { el('period').querySelector('[data-key=custom]').disabled=true; return; }
-    const input = (id,val,label)=>'<input type="date" id="stats-'+id+'" aria-label="'+label+
-      '" max="'+data.today+'" value="'+val+'" required>';
-    if(period==='custom') {
-      el('dates').innerHTML='<label>'+tr('С','From')+' '+input('from',anchor,tr('С','From'))+'</label>'+
-        '<label>'+tr('По','To')+' '+input('to',end,tr('По','To'))+'</label>'+
-        '<button id="stats-apply">'+tr('Показать','Apply')+'</button>';
-      el('apply').onclick=()=>{
-        const a=el('from'), b=el('to');
-        b.min=a.value;
-        if(!a.reportValidity() || !b.reportValidity()) return;
-        anchor=a.value; end=b.value; load(true);
-      };
-    } else {
-      el('dates').innerHTML='<button id="stats-back" aria-label="'+tr('Назад','Previous')+'">‹</button>'+
-        input('date',anchor||data.today,tr('Выбрать дату','Choose date'))+
-        '<button id="stats-next" aria-label="'+tr('Вперёд','Next')+'" '+(data.next?'':'disabled')+'>›</button>'+
-        '<button id="stats-today">'+t('array_today')+'</button>';
-      el('date').onchange=e=>{if(e.target.reportValidity()){anchor=e.target.value;load(true);}};
-      el('back').onclick=()=>{anchor=data.back;load(true);};
-      el('next').onclick=()=>{anchor=data.next;load(true);};
-      el('today').onclick=()=>{anchor='';load(true);};
-    }
+    if(data)mountDates(el('dates'),{period,anchor,end,data,choose:(date,to)=>{
+      anchor=date;
+      if(to!=null)end=to;
+      load(true);
+    }});
   }
 
   function inspect(i) {
@@ -477,25 +460,26 @@ const EnergyStats = (() => {
       (missing?tr(' · * Неполные данные. Прочерк означает отсутствие замеров.',' · * Partial data. A dash means no readings.'):'')+
       (r.estimated.length?tr(' · ≈ Оценка по часовым средним.',' · ≈ Estimated from hourly means.'):'')+
       (data.recorder_error?tr(' · Recorder недоступен.',' · Recorder unavailable.'):'');
-    el('totals').innerHTML=fields.slice(0,4).map(k=>{
+    energyTotals.value=fields.slice(0,4).map(k=>{
       const diff=data.comparable?change(r,old,k):null;
       const delta=diff!=null && Math.abs(diff)<.05 ? 0 : diff;
       const below=!complete(r,k)?tr('Замеры ','Coverage ')+fmt(coverage(r,k)/3600,2)+' / '+fmt(r.seconds/3600,2)+' '+t('hours_unit'):
         delta==null?tr('Было ','Previously ')+value(old,k):((delta>0?'+':'')+fmt(delta,1)+'%');
-      return '<div style="--tone:'+colors[k]+'"><span>'+direction(k)+name(k)+'</span><b>'+value(r,k)+'</b> <small>'+unit+'</small><br><small>'+below+'</small></div>';
-    }).join('');
-    el('views').insertAdjacentHTML('beforeend','<small>'+tr('Сравнение с периодом ','Compared with ')+
-      range(data.back,priorLast)+(running && data.comparable?' · '+clock(data.prior_until):'')+'</small>');
+      return {tone:colors[k],label:direction(k)+name(k),amount:value(r,k),unit,below};
+    });
+    comparison.value=tr('Сравнение с периодом ','Compared with ')+range(data.back,priorLast)+
+      (running && data.comparable?' · '+clock(data.prior_until):'');
     const net=r.import-r.export;
     const loadMark=estimated(r,'home')?'≈ ':!complete(r,'home') && r.home!=null?'* ':'';
-    el('summary').innerHTML='<span>'+tr('Средняя нагрузка','Average load')+' <b>'+loadMark+fmt(data.average)+' '+t('unit_kw')+'</b></span>'+
-      '<span>'+tr('Макс. за полный час','Highest hourly mean')+' <b>'+(data.peak?loadMark+fmt(data.peak.kw)+' '+t('unit_kw')+
-        ' · '+day(data.peak.start)+' '+clock(data.peak.start):'—')+'</b></span>'+
-      '<span>'+tr('Из сети минус отдача','Net import')+' <b>'+(complete(r,'import') && complete(r,'export')?fmt(net)+' '+unit:'—')+'</b></span>';
-    const split = data.backup_split;
-    if (split) el('summary').insertAdjacentHTML('beforeend',
-      '<span>'+tr('За полные часы','Complete hours')+' ('+Number(split.hours)+') · UPS <b>≈ '+fmt(split.backup)+' '+unit+'</b> · '+
-      tr('Вне UPS','Outside UPS')+' <b>≈ '+fmt(split.non_backup)+' '+unit+'</b></span>');
+    const summary=[
+      {label:tr('Средняя нагрузка','Average load'),value:loadMark+fmt(data.average)+' '+t('unit_kw')},
+      {label:tr('Макс. за полный час','Highest hourly mean'),value:data.peak?loadMark+fmt(data.peak.kw)+' '+t('unit_kw')+' · '+day(data.peak.start)+' '+clock(data.peak.start):'—'},
+      {label:tr('Из сети минус отдача','Net import'),value:complete(r,'import') && complete(r,'export')?fmt(net)+' '+unit:'—'}
+    ];
+    const split=data.backup_split;
+    if(split) summary.push({label:tr('За полные часы','Complete hours')+' ('+Number(split.hours)+') · UPS',
+      value:'≈ '+fmt(split.backup)+' '+unit,extra:tr('Вне UPS','Outside UPS'),amount:'≈ '+fmt(split.non_backup)+' '+unit});
+    energySummary.value=summary;
     el('help').textContent=tr('Как рассчитаны показатели','How totals are calculated');
     el('method').innerHTML=tr(
       'За сегодня используем суточные счётчики Deye. Для других периодов берём изменения накопительных счётчиков. Если показания недоступны, рассчитываем энергию по мощности отдельно для каждого направления. Пятиминутный график показывает расчёт по мощности, поэтому сумма точек может отличаться от показаний счётчика.',
@@ -552,7 +536,6 @@ const EnergyStats = (() => {
         el('status').textContent=tr('Не удалось обновить. Показаны данные за ','Update failed. Showing ')+range(data.first,data.last);
       } else {
         el('status').textContent=tr('Не удалось загрузить статистику. Проверьте даты и подключение.','Unable to load statistics. Check the dates and connection.');
-        el('dates').innerHTML='';
       }
       updated=0;
     } finally {
@@ -570,3 +553,5 @@ const EnergyStats = (() => {
   }
   return {palette,ocean,value,sharesHTML,balanceHTML,load,refresh,render,labels,tickStep,change,series,exportMarkers};
 })();
+
+export { EnergyStats };

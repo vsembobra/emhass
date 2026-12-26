@@ -1,5 +1,5 @@
 /* Display-only state derived from existing reports. Never controls devices. */
-(function(root) {
+
   function number(value) {
     return typeof value === 'number' && Number.isFinite(value) ? value : null;
   }
@@ -533,6 +533,4 @@
   }
 
   const api = {yieldComparison, entityIndex, entityMatches, requiredSensors, stationCheck, hourlyOutageMinutes, riskPeriods, shadePeriod, shadeHours, bankSummary, backupLoad, batteryGauge, powerPort, journalSummary, summary, plan, chartForecast, remainingSolar, todaySun, todayBattery, todayGridDown, reportGroups, clampDay, diffPct, dayReply, daily, solarMiss};
-  if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.PanelState = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this);
+  module.exports = api;

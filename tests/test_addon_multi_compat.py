@@ -62,6 +62,10 @@ def test_single_report_matches_baseline(fake_site, monkeypatch):  # noqa: F811
         assert limits[key] == pytest.approx(replay["options"][key])
     report["data"].pop("weather_comparison")  # added in 0.43.0
     report["data"].pop("pv_sources")
+    # Learning metadata postdates 0.21.1. Check both fields explicitly before
+    # comparing all remaining values with the original single-inverter report.
+    assert report["data"].pop("pv_method") == "fallback"
+    assert report["data"]["self_learning"]["load"].pop("min_pairs") == 48
     checks = report["data"]["entity_checks"]
     [counter] = [c for c in checks if c["key"] == "entity_pv_counter"]
     assert counter["status"] == "skipped"
@@ -137,8 +141,8 @@ def test_set_level_notes_reach_every_non_master_inverter(fake_site):  # noqa: F8
 
 
 def test_panel_marks_inverter_with_notes_as_not_available():
-    js = (ADDON / "app" / "panel_ui.js").read_text(encoding="utf-8")
-    html = (ADDON / "app" / "panel.html").read_text(encoding="utf-8")
+    js = (ADDON / "frontend" / "src" / "overviewCards.js").read_text(encoding="utf-8")
+    html = (ADDON / "frontend" / "src" / "messages.js").read_text(encoding="utf-8")
     assert "inv_blocked" in js
     assert html.count("inv_blocked:") == 2  # Russian and English
 

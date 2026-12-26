@@ -5,10 +5,12 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const echarts = require('../../addon_emhass_shadow/app/vendor/echarts.min.js');
-const html = fs.readFileSync(path.join(__dirname, '../../addon_emhass_shadow/app/panel.html'), 'utf8');
-const source = html.slice(html.indexOf('const EC ='), html.indexOf('function renderDayCharts('));
+const read = file=>fs.readFileSync(path.join(__dirname,'../../addon_emhass_shadow/frontend/src',file),'utf8');
+const html = read('forecastCharts.js');
+const source = html.slice(html.indexOf('const EC ='), html.indexOf('export { EC'));
 const context = {echarts, HIDDEN:{}, I18N:{ru:{},en:{}}, t:key=>key, esc:String, resizeCharts(){}, window:{addEventListener(){}}};
-const ui = fs.readFileSync(path.join(__dirname, '../../addon_emhass_shadow/app/panel_ui.js'), 'utf8');
+const ui = read('runtime.js');
+const plan = read('planCards.js');
 vm.runInNewContext(ui.slice(ui.indexOf('function dayChartGrid('), ui.indexOf('function resizeCharts(')), context);
 vm.runInNewContext(source, context);
 
@@ -31,7 +33,7 @@ test('hiding the uncertainty corridor keeps the forecast inside the power axis',
 test('overview separates measured power, forecast range and planned SOC across a repeated hour', () => {
   const card = {}, comparison = {}, totals = {};
   let option;
-  const scope = {displayNumber:String,PanelState:require('../../addon_emhass_shadow/app/panel_state.js'),
+  const scope = {displayNumber:String,PanelState:require('../../addon_emhass_shadow/frontend/src/panel_state.cjs'),
     document:{getElementById:id=>id==='energy-card'?card:id==='energy-totals'?totals:comparison}, chartOf:()=>({setOption:value=>{option=value;}}),
     axisX:context.axisX, axisY:context.axisY, t:key=>key, EC:{}, TOOLTIP:{}};
   vm.runInNewContext(ui.slice(ui.indexOf('function renderEnergy('), ui.indexOf('function setAnswer(')), scope);
@@ -85,7 +87,7 @@ test('phone chart keeps power, SOC and time labels apart after rotation or openi
 
 test('solar surplus skips the partial hour, outages and missing load', () => {
   const scope = {};
-  vm.runInNewContext(ui.slice(ui.indexOf('function surplusWindow('), ui.indexOf('const copyFor')), scope);
+  vm.runInNewContext(html.slice(html.indexOf('function surplusWindow('), html.indexOf('const clockAt')), scope);
   const hours = [8,9,10,11,12,13,14].map(i=>({
     start_utc:new Date(i*3600000).toISOString(), forecast:{p50:3},load_forecast_kw:1,
   }));
@@ -101,14 +103,14 @@ test('solar surplus skips the partial hour, outages and missing load', () => {
 
 test('battery schedule groups contiguous changes from the initial reading', () => {
   const scope = {};
-  vm.runInNewContext(ui.slice(ui.indexOf('function batteryRuns('), ui.indexOf('let planSpan')),scope);
+  vm.runInNewContext(plan.slice(plan.indexOf('function batteryRuns('), plan.indexOf('let planSpan')),scope);
   const runs=scope.batteryRuns([.8,.7,.6,.6,.75]);
   assert.deepEqual(Array.from(runs,r=>[r.start,r.end,r.kind]),[[0,2,-1],[2,3,0],[3,4,1]]);
 });
 
 test('live readings update only the current hour, leaving energy and forecasts intact', () => {
   const scope = {};
-  vm.runInNewContext(ui.slice(ui.indexOf('function updateCurrentReadings('), ui.indexOf('function renderSunStory(')), scope);
+  vm.runInNewContext(ui.slice(ui.indexOf('function updateCurrentReadings('), ui.indexOf('let shadeData')), scope);
   const current = {current:true,actual_kw:.3,forecast:{p50:2}};
   const day = {hours:[{past:true,actual_kw:1},current,{forecast:{p50:3}}]};
   const power = {solar:1.2,home:.4,grid:0,soc:58};

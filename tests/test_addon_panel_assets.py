@@ -15,16 +15,17 @@ sys.path.insert(0, str(ADDON / "app"))
 import main  # noqa: E402
 
 
-@pytest.mark.parametrize("asset", ["panel_state.js", "panel_ui.js", "panel_energy.js"])
+@pytest.mark.parametrize("asset", ["panel.css", "panel.js"])
 def test_panel_modules_are_served_locally(asset):
     panel = (ADDON / "app" / "panel.html").read_text()
-    assert f'<script src="{asset}"></script>' in panel
+    assert f'"{asset}"' in panel
+    mime = "text/css" if asset.endswith(".css") else "application/javascript"
     server = ThreadingHTTPServer(("127.0.0.1", 0), main.Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         url = f"http://127.0.0.1:{server.server_address[1]}/{asset}"
         with urllib.request.urlopen(url, timeout=10) as response:
-            assert response.headers["Content-Type"].startswith("application/javascript")
+            assert response.headers["Content-Type"].startswith(mime)
             assert response.read() == (ADDON / "app" / asset).read_bytes()
             # Never served from the browser cache: an old script next to a
             # new page fails there, and the panel showed "no connection".
@@ -36,7 +37,7 @@ def test_panel_modules_are_served_locally(asset):
 
 def test_echarts_is_bundled_and_served_offline():
     panel = (ADDON / "app" / "panel.html").read_text(encoding="utf-8")
-    assert '<script src="vendor/echarts.min.js"></script>' in panel
+    assert '<script defer src="vendor/echarts.min.js"></script>' in panel
     assert "cdn" not in panel.lower()  # no internet needed to draw the charts
     server = ThreadingHTTPServer(("127.0.0.1", 0), main.Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -47,19 +48,22 @@ def test_echarts_is_bundled_and_served_offline():
             body = response.read()
             assert response.headers["Content-Type"].startswith("application/javascript")
             assert "max-age" in response.headers["Cache-Control"]
-        assert b"Apache License" in body[:2000] and b'version="5.5.1"' in body
+        assert b"5.5.1" in body and b"Apache License" in (ADDON / "app" / "vendor" / "LICENSE").read_bytes()
     finally:
         server.shutdown()
 
 
+SRC = ADDON / "frontend" / "src"
+
+
 def test_a_page_failure_is_not_reported_as_a_lost_connection():
     """Every exception while drawing used to land in the fetch's catch."""
-    panel = (ADDON / "app" / "panel.html").read_text(encoding="utf-8")
+    panel = (SRC / "runtime.js").read_text(encoding="utf-8")
     load = panel[panel.index("async function load()") : panel.index("function renderStatus")]
     fetching, drawing = load.split("const [latest, status, todayData] = data;")
     assert "panelOnline = false" in fetching and "panelOnline = false" not in drawing
     assert "panelError = String(" in drawing
-    ui = (ADDON / "app" / "panel_ui.js").read_text(encoding="utf-8")
+    ui = (SRC / "overviewCards.js").read_text(encoding="utf-8")
     assert "if (panelError) alerts.push(t('panel_error'" in ui
 
 
@@ -79,7 +83,7 @@ def test_metrics_endpoint_keeps_the_last_fourteen_reports_for_savings(tmp_path, 
 def test_figures_missing_from_a_stored_block_do_not_break_the_page():
     """`x.toFixed` on a field an older stored block lacks threw and took the
     whole page down: every figure goes through fx(), which prints a dash."""
-    panel = (ADDON / "app" / "panel.html").read_text(encoding="utf-8")
+    panel = (SRC / "learningCards.js").read_text(encoding="utf-8")
     assert panel.count(".toFixed(") == 1  # inside fx() itself
     assert 'function fx(v, digits) { return typeof v === "number"' in panel
 
@@ -87,7 +91,7 @@ def test_figures_missing_from_a_stored_block_do_not_break_the_page():
 def test_panels_row_with_several_arrays_shows_no_undefined_figures():
     """With several arrays or inverters the orientation is not fitted: the
     stored block is {"skipped": ...} and the row must say so, not print undefined."""
-    panel = (ADDON / "app" / "panel.html").read_text(encoding="utf-8")
+    panel = (SRC / "learningCards.js").read_text(encoding="utf-8")
     assert 'if (g && g.skipped) rows.push([t("learn_panels"), t("learn_panels_settings")' in panel
     assert "tilt: g.tilt_deg" not in panel and "az: g.azimuth_deg" not in panel
 
@@ -166,7 +170,7 @@ def test_live_power_subscription_and_stream_events(monkeypatch):
 
 
 def test_settings_hide_nothing_behind_a_switch():
-    source = "".join((ADDON / "app" / name).read_text() for name in ("panel.html", "panel_ui.js"))
+    source = "".join(p.read_text(encoding="utf-8") for p in SRC.glob("*") if p.suffix in {".js", ".tsx"})
     assert "settings-advanced" not in source and "settings_advanced" not in source
     assert "basicSettings" not in source
 
@@ -190,7 +194,7 @@ def test_sensor_search_metadata(monkeypatch):
 
 
 def test_history_no_longer_renders_forecast_review_tables():
-    ui = "".join((ADDON / "app" / name).read_text(encoding="utf-8") for name in ("panel.html", "panel_ui.js"))
+    ui = "".join(p.read_text(encoding="utf-8") for p in SRC.glob("*") if p.suffix in {".js", ".tsx"})
     for title in ("Сравнение источников солнца", "Средняя ошибка по часам", "Насколько точен прогноз"):
         assert title not in ui
     assert "renderSavings(" in ui and "renderJournal(" in ui
