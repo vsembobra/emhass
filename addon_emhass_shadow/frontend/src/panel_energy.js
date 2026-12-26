@@ -1,3 +1,4 @@
+import {themeColor} from './theme'
 import {buttons,mountDates,energyTotals,energySummary,comparison} from './EnergyControls'
 import {copyFor, locale, t} from './messages'
 import {displayNumber} from './runtime'
@@ -13,8 +14,7 @@ const EnergyStats = (() => {
     import:read('grid-in'), export:read('grid-out'), home:read('consumption'), solar:read('sun'),
     charge:read('night'), discharge:read('night')
   });
-  const ocean = {import:'#05aeff',export:'#bf89ff',home:'#27e4ac',solar:'#ffd03e',
-    charge:'#ff7998',discharge:'#ffa574',gap:'#98a4ba'};
+  const deye = Object.fromEntries([...fields,'gap'].map(k=>[k,themeColor('energy-'+k)]));
   let colors;
   const direction = k => ({import:'↗ ',export:'↙ '})[k] || '';
   const tr = (...args)=>copyFor(...args);
@@ -73,9 +73,10 @@ const EnergyStats = (() => {
       load(true);
     },data?undefined:'custom');
     if(!data || refreshViews) buttons(el('views'),{charts:tr('Графики','Charts'),balance:tr('Баланс','Balance')},
-      view,k=>{ view=k; render(); });
+      view,k=>{ if (view!==k) { view=k; render(); } });
     if(refreshViews && view==='charts') buttons(el('mode'),{combined:tr('Сводно','Combined'),split:tr('Раздельно','Separate')},
       combined?'combined':'split',k=>{
+        if (combined===(k==='combined')) return;
         combined=k==='combined';
         render();
         el('mode').querySelector('[aria-pressed=true]').focus({preventScroll:true});
@@ -99,10 +100,20 @@ const EnergyStats = (() => {
     return [1,2,3,6,12,24,36,48,72,96,144].find(n=>n*slots>=count) || 144;
   }
 
-  function sharesHTML(r,routes) {
+  function coverageNote(row,seconds) {
+    if(!(seconds>row.seconds+.001)) return '';
+    const pct=100*row.seconds/seconds;
+    const shown=pct>=99.95?'&gt;'+fmt(99.9,1):pct<.05?'&lt;'+fmt(.1,1):fmt(pct,1);
+    const hours=v=>v<18?'&lt;'+fmt(.01,2):fmt(v/3600,2);
+    return '<div class="share-note coverage-note">'+tr('Покрытие ','Coverage ')+shown+'% · '+
+      hours(row.seconds)+tr(' из ',' of ')+hours(seconds)+' '+t('hours_unit')+
+      tr(' · Исключено ',' · Excluded ')+hours(seconds-row.seconds)+' '+t('hours_unit')+'</div>';
+  }
+
+  function sharesHTML(r,routes,seconds) {
     if(!routes || fields.some(k=>!complete(r,k) || estimated(r,k))) {
-      return '<p class="sub">'+tr('Для расчёта долей нужны полные почасовые данные по всем потокам.',
-        'Complete hourly readings for all flows are needed to estimate shares.')+'</p>';
+      return '<p class="sub">'+tr('Недостаточно согласованных показаний для расчёта долей.',
+        'Not enough consistent readings to estimate shares.')+'</p>';
     }
     const percent=share=>share>0 && share<.1 ? '&lt;'+fmt(.1,1)+'%' :
       share>99.95 && share<100-1e-9 ? '&gt;'+fmt(99.9,1)+'%' : fmt(share,1)+'%';
@@ -119,19 +130,19 @@ const EnergyStats = (() => {
           const space=share>=100-1e-9 ? 0 : Math.min(.55,share*.12);
           const id='share-'+key+'-'+tone;
           gradients+='<linearGradient id="'+id+'" x2="1" y2="1">'+
-            '<stop stop-color="'+ocean[tone]+'"/><stop offset="1" stop-color="'+ocean[tone]+'" stop-opacity=".68"/></linearGradient>';
+            '<stop stop-color="'+deye[tone]+'"/><stop offset="1" stop-color="'+deye[tone]+'" stop-opacity=".68"/></linearGradient>';
           arcs+='<circle data-route="'+route+'" cx="60" cy="60" r="51" pathLength="100" stroke="url(#'+id+')"'+
-            ' style="color:'+ocean[tone]+'" stroke-dasharray="'+(share-space)+' 100" stroke-dashoffset="'+(-offset-space/2)+'"/>';
+            ' style="color:'+deye[tone]+'" stroke-dasharray="'+(share-space)+' 100" stroke-dashoffset="'+(-offset-space/2)+'"/>';
           offset+=share;
         }
         return '<button type="button" class="share-line" data-route="'+route+'" aria-pressed="false"'+
           (amount ? '' : ' disabled')+' style="--tone:'+
-          ocean[tone]+';--share:'+share+'%"><span>'+label+'</span><b>'+fmt(amount,precision(amount))+
+          deye[tone]+';--share:'+share+'%"><span>'+label+'</span><b>'+fmt(amount,precision(amount))+
           ' <small>'+unit+'</small></b><strong>'+percent(share)+'</strong></button>';
       }).join('');
       const icon=key==='home' ? '<path d="M2 11 12 3l10 8M5 9v12h5v-7h4v7h5V9"/>' :
         '<circle cx="12" cy="12" r="5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/>';
-      return '<div class="share-group"><div class="share-ring" style="--tone:'+ocean[key]+'">'+
+      return '<div class="share-group"><div class="share-ring" style="--tone:'+deye[key]+'">'+
         '<svg class="share-arcs" aria-hidden="true" viewBox="0 0 120 120" fill="none" stroke-width="11">'+
         '<defs>'+gradients+'</defs><circle cx="60" cy="60" r="51" stroke="var(--border)"/>'+arcs+
         '<circle cx="60" cy="60" r="42" stroke="currentColor" stroke-opacity=".32" stroke-width="2" pathLength="120" stroke-dasharray=".44 1.56"/></svg>'+
@@ -142,7 +153,7 @@ const EnergyStats = (() => {
           tr('Не было потребления.','No consumption.'))+'</small>')+'</div></div>';
     }
     const pv=routes.solar;
-    return '<div class="share-pair">'+ring('home',tr('Что питало дом','What powered the home'),[
+    return coverageNote(r,seconds)+'<div class="share-pair">'+ring('home',tr('Что питало дом','What powered the home'),[
       ['solar',tr('От солнца','Direct solar'),pv.home],
       ['discharge',tr('Из АКБ','Battery'),routes.battery.home],
       ['import',name('import'),routes.import.home]],routes.gap?.home)+
@@ -156,7 +167,7 @@ const EnergyStats = (() => {
   function showShares(r,routes) {
     const box=el('shares');
     const selected=box.querySelector('.share-line[aria-pressed=true]')?.dataset.route;
-    box.innerHTML=sharesHTML(r,routes);
+    box.innerHTML=sharesHTML(r,routes,data.totals.seconds);
     let pinned=selected && box.querySelector('circle[data-route="'+selected+'"]') ? selected : null;
     function highlight(route) {
       box.querySelectorAll('.share-group').forEach(group=>{
@@ -179,22 +190,25 @@ const EnergyStats = (() => {
     };
   }
 
-  const incoming=['import','discharge','solar'], outgoing=['export','charge','home'];
+  // ECharts stacks from zero outwards. Read both groups top to bottom.
+  const incoming=['solar','discharge','import'], outgoing=['home','charge','export'];
+  const legendOrder=[...incoming,...outgoing];
+  const stackOrder=legendOrder.slice().reverse();
   function combinedChart(rows,axis) {
     const legend=(keys,arrow)=>'<div><b>'+arrow+'</b>'+keys.map(k=>
-      '<span style="--tone:'+ocean[k]+'">'+name(k)+'</span>').join('')+'</div>';
+      '<span style="--tone:'+deye[k]+'">'+name(k)+'</span>').join('')+'</div>';
     el('legend').innerHTML=legend(incoming,'↑')+legend(outgoing,'↓');
     return {
       grid:{left:42,right:10,top:14,bottom:30},
       xAxis:{type:'category',data:axis,axisTick:{show:false},axisLine:{lineStyle:{color:EC.ink}},
         axisLabel:{color:EC.ink,hideOverlap:true}},
       yAxis:{type:'value',splitNumber:6,axisLabel:{color:EC.ink},splitLine:{lineStyle:{color:EC.grid}}},
-      series:[...incoming,...outgoing].map(k=>({
+      series:stackOrder.map(k=>({
         type:'bar',stack:'energy',name:name(k),data:series(rows,k,true),barWidth:'62%',barMaxWidth:52,
         itemStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[
-          {offset:0,color:ocean[k]+'fa'},{offset:1,color:ocean[k]+'bd'}
+          {offset:0,color:deye[k]+'fa'},{offset:1,color:deye[k]+'bd'}
         ]),borderRadius:k==='solar'?[3,3,0,0]:k==='home'?[0,0,3,3]:0},
-        emphasis:{itemStyle:{color:ocean[k]}}
+        emphasis:{itemStyle:{color:deye[k]}}
       }))
     };
   }
@@ -215,16 +229,19 @@ const EnergyStats = (() => {
     const gradient = (color,bar,reverse=false) => new echarts.graphic.LinearGradient(0,reverse?1:0,0,reverse?0:1,[
       {offset:0,color:color+(bar?'f0':'59')}, {offset:1,color:color+(bar?'61':'00')}
     ]);
+    // Resize would otherwise queue a hover on the tooltip disposed by setOption.
+    const previous=chart.getOption();
+    if (previous?.tooltip) chart.dispatchAction({type:'hideTip'});
     if(chart.getWidth()!==el('chart').clientWidth || chart.getHeight()!==el('chart').clientHeight) chart.resize();
     chart.setOption({
-      animation:!chart.getOption()?.series?.length && !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      animation:!previous?.series?.length && !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       animationDuration:380, animationDurationUpdate:260, animationEasing:'cubicOut',
-      axisPointer:{link:[{xAxisIndex:'all'}],type:'shadow',shadowStyle:{color:'rgba(255,255,255,.06)'}},
+      axisPointer:{link:[{xAxisIndex:'all'}],type:'shadow',shadowStyle:{color:themeColor('bar-hover')}},
       tooltip:{...TOOLTIP,trigger:'axis',formatter:params=>{
         const i=params[0]?.dataIndex;
         if(!rows[i]) return '';
-        return ['<b>'+esc(axis[i])+'</b>',...(combined?[...incoming,...outgoing]:fields.slice(0,4)).map(k=>'<span style="color:'+colors[k]+
-          '">'+name(k)+'</span> <b>'+value(rows[i],k)+'</b> '+t('unit_kwh')),
+        return ['<b>'+esc(axis[i])+'</b>',...(combined?legendOrder:fields.slice(0,4)).map(k=>
+          '<span style="color:'+colors[k]+'">●</span> '+name(k)+' <b>'+value(rows[i],k)+'</b> '+t('unit_kwh')),
           hourly?'':narrow()?tr('Ещё раз — открыть день','Tap again to open day'):tr('Нажмите, чтобы открыть день','Click to view day')].join('<br>');
       }},
       ...(combined ? combinedChart(rows,axis) : {
@@ -273,14 +290,15 @@ const EnergyStats = (() => {
 
   // The middle bar shows battery throughput, with separate charge and discharge
   // labels. Only their net difference belongs on an outer edge of the diagram.
-  function routedBalance(r, routes, daily) {
+  function routedBalance(r, routes, daily, seconds) {
     const unit=t('unit_kwh'), energy=v=>fmt(v,precision(v));
     const net=r.discharge-r.charge, difference=r.import+r.solar+net-r.home-r.export;
     const gap=Math.abs(difference)<1e-9 ? 0 : difference;
     const amount={...r, battery:Math.max(r.charge,r.discharge), net:Math.abs(net), gap:Math.abs(gap)};
     const names={import:name('import'),solar:tr('Солнце','Solar'),home:t('power_home'),export:name('export'),
       battery:t('power_battery'),net:net>0?tr('Из АКБ','From battery'):tr('В АКБ','To battery'),gap:tr('Разница','Difference')};
-    const color={import:'#05aeff',solar:'#ffd03e',home:'#ffbc08',export:'#bf89ff',battery:'#00ec95',net:'#00ec95',gap:'#ff5964'};
+    const color={import:'var(--balance-import)',solar:'var(--balance-solar)',home:'var(--balance-home)',
+      export:'var(--balance-export)',battery:'var(--balance-battery)',net:'var(--balance-battery)',gap:'var(--balance-gap)'};
     const left=['import','solar'], right=['home','export'];
     if(amount.net>1e-9) (net>0?left:right).push('net');
     if(amount.gap>1e-9) (gap<0?left:right).push('gap');
@@ -346,7 +364,7 @@ const EnergyStats = (() => {
       tr('% потребления дома покрыла АКБ. ','% of home consumption came from the battery. ') : '';
     return '<div class="balance-panel"><div class="daily-head"><b>'+title+'</b> '+unit+
       '<button type="button" id="balance-expand" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg></button></div>'+
-      '<div class="balance-map">'+sources+
+      coverageNote(r,seconds)+'<div class="balance-map">'+sources+
       '<div class="balance-river"><svg aria-hidden="true" viewBox="0 0 1000 320" preserveAspectRatio="none"><defs>'+
       gradients.join('')+'</defs>'+links.join('')+bars.join('')+'</svg>'+center+'</div>'+sinks+'</div>'+
       '<p class="sub" id="balance-reading" aria-live="polite">'+share+tr('Маршруты оценены по часам. Разница между входом и выходом',
@@ -394,9 +412,9 @@ const EnergyStats = (() => {
     map.onkeydown=e=>{if(e.key==='Escape') {pinned=null; select(null);}};
   }
 
-  function balanceHTML(r,colors,routes,daily) {
+  function balanceHTML(r,colors,routes,daily,seconds) {
     if(routes && fields.every(k=>complete(r,k) && !estimated(r,k)) && fields.some(k=>r[k]>0))
-      return routedBalance(r,routes,daily);
+      return routedBalance(r,routes,daily,seconds);
     const left=['solar','import','discharge'], right=['home','export','charge'];
     const side=keys=>'<div>'+keys.map(k=>'<span data-port="'+k+'" style="color:'+colors[k]+'">'+name(k)+'<b>'+value(r,k)+'</b></span>').join('')+'</div>';
     const sum=keys=>keys.reduce((v,k)=>v+(r[k]||0),0);
@@ -428,7 +446,7 @@ const EnergyStats = (() => {
   }
 
   function balance(r) {
-    el('detail').innerHTML=balanceHTML(r,colors,data.routes,data.first===data.last);
+    el('detail').innerHTML=balanceHTML(r,colors,data.routes,data.first===data.last,data.totals.seconds);
     const map=el('detail').querySelector('.balance-map');
     if(map) return bindRoutes(map);
     const streams=el('detail').querySelector('.streams');
@@ -443,7 +461,7 @@ const EnergyStats = (() => {
     controls(!request);
     if (!data || request) return;
     const theme=getComputedStyle(document.documentElement);
-    colors=view==='charts'?ocean:palette(key=>theme.getPropertyValue('--'+key).trim());
+    colors=view==='charts'?deye:palette(key=>theme.getPropertyValue('--'+key).trim());
     const r=data.totals, old=data.previous, unit=t('unit_kwh');
     const running=data.last===data.today;
     const priorLast=clock(data.prior_until)==='00:00' && data.prior_until.slice(17,19)==='00' ?
@@ -482,8 +500,8 @@ const EnergyStats = (() => {
     energySummary.value=summary;
     el('help').textContent=tr('Как рассчитаны показатели','How totals are calculated');
     el('method').innerHTML=tr(
-      'За сегодня используем суточные счётчики Deye. Для других периодов берём изменения накопительных счётчиков. Если показания недоступны, рассчитываем энергию по мощности отдельно для каждого направления. Пятиминутный график показывает расчёт по мощности, поэтому сумма точек может отличаться от показаний счётчика.',
-      'Today uses daily Deye counters. Other periods use changes in lifetime counters. Missing readings are calculated from power for each direction. Five-minute charts use power readings and can differ from meter totals.')+
+      'За сегодня используем суточные счётчики Deye. Для других периодов берём изменения накопительных счётчиков. При пропусках берём почасовые изменения суточных счётчиков, затем считаем энергию по мощности отдельно для каждого направления. Доли и баланс строим по общим интервалам всех шести потоков. Карточки учитывают все доступные показания каждого потока. Пятиминутный график показывает расчёт по мощности, поэтому сумма точек может отличаться от показаний счётчика.',
+      'Today uses daily Deye counters. Other periods use changes in lifetime counters. Missing readings use hourly changes of daily meters, then power for each direction. Shares and balance use intervals common to all six flows. Cards use all available readings for each flow. Five-minute charts use power readings and can differ from meter totals.')+
       (data.routes ? '<br>'+tr(
         'Распределение энергии по направлениям оценочное. За каждый час отдачу в сеть сначала относим к солнцу. На заряд АКБ относим избыток солнца после отдачи и нагрузки, остальное — к сети в пределах импорта. Разницу распределяем пропорционально оставшимся источникам. Нетто АКБ — разность заряда и разряда.',
         'Flow allocations are estimates. Each hour, exports are assigned to solar first. Solar left after exports and load goes to charging, then grid imports cover the remainder where available. The discrepancy is split proportionally among remaining sources. Net battery energy is the difference between charge and discharge.') : '')+
@@ -495,12 +513,12 @@ const EnergyStats = (() => {
     el('detail').hidden=view==='charts';
     el('overview').hidden=view!=='charts';
     if(view==='charts') {
-      showShares(r,data.routes);
+      showShares(data.route_totals || r,data.routes);
       el('legend').hidden=!combined;
       el('heading').textContent=combined ? (data.first===data.last ? tr('По часам','Hourly') :
         tr('По дням','Daily'))+' · '+unit : tr('Подробные графики','Detailed charts');
       plot(!combined && data.chart_rows?.length ? data.chart_rows : data.rows);
-    } else balance(r);
+    } else balance(data.route_totals || r);
   }
 
   async function load(force=false) {
@@ -551,7 +569,7 @@ const EnergyStats = (() => {
     if(period==='custom' && el('from') && (el('from').value!==anchor || el('to').value!==end)) return;
     if(!request && (!data || data.last===data.today) && !el('dates').contains(document.activeElement)) load();
   }
-  return {palette,ocean,value,sharesHTML,balanceHTML,load,refresh,render,labels,tickStep,change,series,exportMarkers};
+  return {palette,deye,combinedChart,value,sharesHTML,balanceHTML,load,refresh,render,labels,tickStep,change,series,exportMarkers};
 })();
 
 export { EnergyStats };

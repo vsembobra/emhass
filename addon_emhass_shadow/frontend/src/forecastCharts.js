@@ -1,3 +1,4 @@
+import {themeColor} from './theme'
 import {forecast as forecastSummary} from './Indicators'
 import {localTime} from './overviewCards'
 import {esc, fx} from './learningCards'
@@ -41,7 +42,7 @@ function renderSunStory(day) {
   const range = estimate && estimate.pvHighKwh > estimate.pvLowKwh
     ? copyFor('Диапазон','Range')+' · '+v(estimate.pvLowKwh)+'–'+v(estimate.pvHighKwh)+' '+unit : '';
   forecastSummary.value={label:t(past?'ser_actual':'ser_forecast'),value:v(pv),unit,range,figures:[
-    [copyFor('Дом','Home')+' · '+unit,v(load),'#73ceff'],
+    [copyFor('Дом','Home')+' · '+unit,v(load),themeColor('sun-load')],
     [gap+' · '+unit,v(net==null?null:Math.abs(net))],
     [copyFor('Солнце / дом','Solar / home'),pv!=null && load>0?v(pv/load*100,0)+'%':'—']
   ]};
@@ -56,12 +57,12 @@ function renderSunStory(day) {
   const predicted = forecasts.map(f=>f?.p50 ?? null);
   const band = (upper)=>({
     type:'line',silent:true,stack:'uncertainty',symbol:'none',smooth:.3,tooltip:{show:false},
-    lineStyle:{opacity:0},areaStyle:{color:'#ffca64',opacity:upper ? .12 : 0},
+    lineStyle:{opacity:0},areaStyle:{color:themeColor('sun-predicted'),opacity:upper ? .12 : 0},
     data:forecasts.map(f=>f?.p10==null || f.p90==null ? null : upper ? f.p90-f.p10 : f.p10),
   });
   const actual = hours.map(h=>h.current ? h.live_kw ?? null : h.past ? h.actual_kw : null);
-  const forecast = curve('ser_forecast','#ffca64',predicted,true);
-  const observed = curve('ser_actual','#52d9aa',actual,false);
+  const forecast = curve('ser_forecast',themeColor('sun-predicted'),predicted,true);
+  const observed = curve('ser_actual',themeColor('sun-observed'),actual,false);
   if (now >= 0 && actual[now] != null) {
     observed.markPoint = {symbol:'circle',symbolSize:8,label:{show:false},data:[{coord:[now,actual[now]]}]};
   }
@@ -98,7 +99,7 @@ function renderSunStory(day) {
     +'<span>'+copyFor('Сверх нагрузки дома','Above home demand')+' ≈ '+v(win.energy)+' '+unit+'</span>' : '')
     +'<span class="sun-key">'+copyFor('Прогноз','Forecast')+'</span>'
     +(actual.some(Number.isFinite) ? '<span class="sun-key measured">'+copyFor('Факт','Actual')+'</span>' : '')
-    +'<small><span style="color:#ffca64">'+copyFor('Солнце','Solar')+'</span> · <span style="color:#73ceff">'+copyFor('Дом','Home')+'</span> · '+t('unit_kw')+'</small>';
+    +'<small><span style="color:var(--sun-predicted)">'+copyFor('Солнце','Solar')+'</span> · <span style="color:var(--sun-load)">'+copyFor('Дом','Home')+'</span> · '+t('unit_kw')+'</small>';
   const values = hours.map((h,i)=>h.current ? [h.live_kw,h.load_actual_kw] :
     h.past ? [actual[i],h.load_actual_kw] : [predicted[i],h.load_forecast_kw]);
   const max = Math.max(.01,...values.flat().filter(Number.isFinite));
@@ -111,7 +112,7 @@ function renderSunStory(day) {
     const weather = withWeather ? '<div class="weather">'+(w?.temperature_c == null?'':v(w.temperature_c,0)+'°')
       +'<small>'+(w?.cloud_cover_pct == null?'':'☁ '+v(w.cloud_cover_pct,0)+'%')+'</small></div>' : '';
     return '<div class="'+(h.current?'present':'')+'"><small>'+esc(h.label)+':00</small>'+weather
-      +'<div class="bars">'+bars+'</div><b>'+v(a)+'</b><span style="color:#73ceff">'+v(b)+'</span></div>';
+      +'<div class="bars">'+bars+'</div><b>'+v(a)+'</b><span style="color:var(--sun-load)">'+v(b)+'</span></div>';
   }).join('');
   if (scroll.dataset.day !== day.date_iso) {
     scroll.dataset.day = day.date_iso;
@@ -152,7 +153,7 @@ function renderPvSources(data) {
     low:text('Низкое','Low'),unknown:text('Мало данных','Insufficient data')};
   const values = Object.entries(data.sources).filter(([k,v])=>labels[k] && Number.isFinite(v));
   const max = Math.max(0.1,...values.map(([,v])=>v));
-  const color = {low:'#ffa87e',medium:'#ffd267',high:'#41dbb5',unknown:'#a5b2c4'}[data.agreement];
+  const color = {low:themeColor('agreement-low'),medium:themeColor('agreement-medium'),high:themeColor('grid-out'),unknown:themeColor('agreement-unknown')}[data.agreement];
   const hint = data.stale ? text('Погода из кэша.','Cached weather.') :
     data.agreement==='low' ? text('Источники расходятся. Возможна большая ошибка.','Sources disagree. Expect greater uncertainty.') :
     text('Согласие источников не гарантирует точность.','Agreement does not guarantee accuracy.');
@@ -208,7 +209,7 @@ function renderPvSources(data) {
     '<div class="sub">'+text('По плану · ','Plan · ')+displayNumber(data.plan,2)+unit+weight+'</div>'+
     '<div class="source-bars">'+values.map(([key,v])=>'<div>'+labels[key]+'<b>'+displayNumber(v,2)+
     text(' кВт·ч',' kWh')+'</b><i style="--fill:'+100*v/max+'%;--bar:'+
-    (key==='physical'?'#a695fc':key==='solcast'?'#53c9fa':'#ffcb58')+'"></i></div>').join('')+
+    (key==='physical'?themeColor('source-model'):key==='solcast'?themeColor('source-api'):themeColor('source-weather'))+'"></i></div>').join('')+
     '</div>'+dailyPvAccuracy(data.daily)+coverage+auto+experiment+mpptLine+'<div class="sub">'+hint+'</div>';
 }
 
@@ -282,10 +283,13 @@ function hourHint(h, next) {
 }
 
 // Charts: Apache ECharts (bundled under vendor/, Apache-2.0).
-const EC = {ink: "#9aa3b2", grid: "#2c313c", text: "#e8ebef", surface: "#1c2028",
-  forecast: "#eab83d", band: "rgba(234,184,61,.19)", actual: "#42bd8a", soc: "#36b5d9",
-  gridLine: "#ff8275"};
-const TOOLTIP = {backgroundColor: "#2a2f3a", borderColor: "#3a404c", confine: true,
+const EC = {solarActual:themeColor('actual-solar'),socActual:themeColor('actual-soc'),
+  socPlan:themeColor('planned-soc'),night:themeColor('night'),planCharge:themeColor('plan-charge'),
+  predicted:themeColor('sun-predicted'),socStart:themeColor('soc-start'),socEnd:themeColor('soc-end'),
+  socArea:themeColor('soc-area'),ink: themeColor('muted'), grid: themeColor('border'), text: themeColor('text'), surface: themeColor('card'),
+  forecast: themeColor('sun'), band: themeColor('forecast-band'), actual: themeColor('good'), soc: themeColor('accent'),
+  gridLine: themeColor('grid-in')};
+const TOOLTIP = {backgroundColor: themeColor('tooltip'), borderColor: themeColor('tooltip-border'), confine: true,
   textStyle: {color: EC.text, fontSize: 13}, extraCssText: "border-radius:8px;max-width:min(320px,calc(100vw - 75px));white-space:normal"};
 
 function chartOf(id) {
@@ -325,7 +329,7 @@ function legendStyle(names, kind) {
   return {type: "scroll", data: names, top: 0, right: 8, itemWidth: 14, itemHeight: 8, itemGap: 14,
     selected: Object.fromEntries(names.map(name => [name, !hidden.includes(seriesKey(name))])),
     pageIconColor: EC.ink, pageTextStyle: {color: EC.ink},
-    textStyle: {color: EC.ink, fontSize: 12}, inactiveColor: "#4a505c"};
+    textStyle: {color: EC.ink, fontSize: 12}, inactiveColor: themeColor('legend-inactive')};
 }
 function axisX(labels) {
   return {type: "category", data: labels, boundaryGap: true,
@@ -404,11 +408,11 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
       const end = api.coord([api.value(0),0])[0] + (api.value(2) - 1800) * unit;
       const width = Math.max(1, (api.value(2) - api.value(1)) * unit);
       return {type: "rect", shape: {x: end - width, y: params.coordSys.y,
-        width, height: params.coordSys.height}, style: {fill: "rgba(239,83,80,.15)"}};
+        width, height: params.coordSys.height}, style: {fill: themeColor('danger-fill')}};
     },
   });
   const bandArea = {silent: true, animation: false, data: [
-    ...cheapBands.map(pair => [Object.assign({itemStyle: {color: "rgba(79,195,247,.07)"}}, pair[0]), pair[1]]),
+    ...cheapBands.map(pair => [Object.assign({itemStyle: {color: themeColor('cheap-band')}}, pair[0]), pair[1]]),
   ]};
   const nowLine = now < 0 ? undefined : {silent: true, symbol: "none", animation: false,
     lineStyle: {color: EC.text, type: "dotted", opacity: .7},
@@ -425,10 +429,10 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
   if (updated) legend.splice(1, 0, t("ser_forecast_now"));
   return {
     animationDurationUpdate: expanded ? 0 : 600,
-    axisPointer: {link: [{xAxisIndex: "all"}], lineStyle: {color: "rgba(230,232,238,.35)"}},
+    axisPointer: {link: [{xAxisIndex: "all"}], lineStyle: {color: themeColor('crosshair')}},
     legend: {...legendStyle(legend, "day"), show:false},
     tooltip: Object.assign({trigger: "axis", axisPointer: {type: "shadow",
-      shadowStyle: {color: "rgba(230,232,238,.05)"}}}, TOOLTIP, {
+      shadowStyle: {color: themeColor('cursor-fill')}}}, TOOLTIP, {
       formatter: params => {
         const first = params[0];
         const h = day.hours[Array.isArray(first.value) ? first.value[0] : first.dataIndex];
@@ -459,14 +463,14 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
        showSymbol: false, connectNulls: false, lineStyle: {width: 2, type: "dashed", color: EC.forecast},
        itemStyle: {color: EC.forecast}, data: day.hours.map(h => h.updated_kw)}] : []),
       ...(solcast ? [{name: t("ser_solcast"), type: "line", xAxisIndex: 0, yAxisIndex: 0, z: 4,
-       showSymbol: false, connectNulls: false, lineStyle: {width: 2, type: "dashed", color: "#f6a15a"},
-       itemStyle: {color: "#f6a15a"}, data: day.hours.map(h => h.solcast_kw ?? null)}] : []),
+       showSymbol: false, connectNulls: false, lineStyle: {width: 2, type: "dashed", color: themeColor('source-solcast')},
+       itemStyle: {color: themeColor('source-solcast')}, data: day.hours.map(h => h.solcast_kw ?? null)}] : []),
       {name: t("ser_load_actual"), type: "line", xAxisIndex: 0, yAxisIndex: 0,
-       showSymbol: false, connectNulls: false, lineStyle: {width: 2, color: "#bba0ef"},
-       itemStyle: {color: "#bba0ef"}, data: day.hours.map(h => h.load_actual_kw ?? null)},
+       showSymbol: false, connectNulls: false, lineStyle: {width: 2, color: themeColor('night')},
+       itemStyle: {color: themeColor('night')}, data: day.hours.map(h => h.load_actual_kw ?? null)},
       {name: t("ser_load_forecast"), type: "line", xAxisIndex: 0, yAxisIndex: 0,
-       showSymbol: false, connectNulls: false, lineStyle: {width: 2, type: "dashed", color: "#bba0ef"},
-       itemStyle: {color: "#bba0ef"}, data: day.hours.map(h => h.load_forecast_kw ?? null)},
+       showSymbol: false, connectNulls: false, lineStyle: {width: 2, type: "dashed", color: themeColor('night')},
+       itemStyle: {color: themeColor('night')}, data: day.hours.map(h => h.load_forecast_kw ?? null)},
       {name: t("ser_grid_actual"), type: "line", xAxisIndex: 0, yAxisIndex: 0, smooth: 0.3,
        showSymbol: false, connectNulls: false, lineStyle: {width: 2, color: EC.gridLine},
        itemStyle: {color: EC.gridLine}, data: day.hours.map(h => h.grid_actual_kw)},
@@ -477,7 +481,7 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
       {name: t("ser_soc_actual"), type: "line", xAxisIndex: 1, yAxisIndex: 1, smooth: 0.3,
        showSymbol: false, connectNulls: false, lineStyle: {width: 2, color: EC.soc},
        itemStyle: {color: EC.soc}, data: day.hours.map(h => h.soc_pct),
-       areaStyle: {color: "rgba(57,135,229,.15)"},
+       areaStyle: {color: themeColor('soc-band')},
        markPoint: now < 0 || day.hours[now].soc_pct == null ? undefined : {symbol: "circle",
          symbolSize: 10, itemStyle: {color: EC.soc, borderColor: EC.surface, borderWidth: 2},
          label: {show: false}, data: [{coord: [now, day.hours[now].soc_pct]}]},

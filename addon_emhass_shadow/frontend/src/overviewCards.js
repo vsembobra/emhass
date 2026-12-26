@@ -14,7 +14,7 @@ function renderOverview() {
   if (livePower?.grid_state) s.grid = livePower.grid_state;
   const grid = livePower?.grid_state || (panelOnline ? s.grid : 'unknown');
   const items = [
-    {tone:grid==='on'?'ok':grid==='off'?'warning':'',text:t('grid_'+grid)},
+    {strong:true,tone:grid==='on'?'ok':grid==='off'?'warning':'',text:t('grid_'+grid)},
     {text:s.application==='deferred'?t('application_deferred',{n:s.deferredCount}):t('application_'+s.application)},
     {text:s.hasReport?t('report_time',{v:reportTime(lastReport.issue_utc)}):t('report_missing')}
   ];
@@ -29,6 +29,11 @@ function renderOverview() {
       const notes=i.notes?.length?' ('+i.notes.map(n=>n.replace(i.name+': ','')).join('; ')+')':'';
       items.push({tone:state==='inv_available'?'ok':'warning',text:dispName(i.name)+': '+t(state)+soc+notes});
     }
+  }
+  const plan = s.hasReport ? PanelState.plan(lastReport, lastToday) : null;
+  const o = plan?.outage;
+  if (o?.reserveKwh > 0 && grid !== 'off' && !o.now && o.covered != null && !s.stale && panelOnline && !o.shortfallKwh && !s.floorRelaxed) {
+    items.push({strong:true, tone:o.covered ? 'ok' : 'warning', text:t(o.covered ? 'ready' : 'insufficient')});
   }
   health.value=items;
   const alerts = [];
@@ -77,7 +82,7 @@ function renderOverview() {
     hasFloor ? t('battery_floor_hint',{f:Math.round(floorPct)}) : '',
     range ? t('battery_today',{d:lastToday.date, min:Math.round(range.minPct), max:Math.round(range.maxPct)}) : '',
     s.hasReport ? t('snapshot_at',{v:reportTime(lastReport.issue_utc)}) : '']);
-  renderPlan(s);
+  renderPlan(s, plan);
   if (!document.getElementById('view-now').hidden && s.hasReport) renderEnergy(lastToday, livePower);
 }
 const kwhText = v => displayNumber(v);

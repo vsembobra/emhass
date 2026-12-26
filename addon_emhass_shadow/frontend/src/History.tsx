@@ -59,7 +59,7 @@ export function History() {
             <thead>
               <tr class="groups">
                 <th></th>
-                <th colSpan={2} class="g-home" data-i18n="daily_shares"></th>
+                <th colSpan={2} data-i18n="daily_shares"></th>
                 <th colSpan={2} class="g-home" data-i18n="grp_home">
                   Дом
                 </th>
@@ -77,8 +77,8 @@ export function History() {
                 <th data-i18n="th_day">День</th>
                 <th data-i18n="th_autonomy" data-hint="hint_autonomy"></th>
                 <th data-i18n="th_generation" data-hint="hint_generation"></th>
-                <th data-i18n="th_consumption">Потребление</th>
-                <th data-i18n="th_from_grid">Из сети</th>
+                <th class="e-home" data-i18n="th_consumption">Потребление</th>
+                <th class="e-import" data-i18n="th_from_grid">Из сети</th>
                 <th data-i18n="th_pv_plan" data-hint="hint_pv_plan">
                   Прогноз до восхода
                 </th>
@@ -90,14 +90,14 @@ export function History() {
                 >
                   Solcast
                 </th>
-                <th data-i18n="th_pv_fact" data-hint="hint_pv_fact">
+                <th class="e-solar" data-i18n="th_pv_fact" data-hint="hint_pv_fact">
                   Факт
                 </th>
                 <th data-i18n="th_curtailment_loss" data-hint="hint_curt_loss">
                   Не использовано
                 </th>
-                <th data-i18n="th_batt_charge">Заряд</th>
-                <th data-i18n="th_batt_discharge">Разряд</th>
+                <th class="e-charge" data-i18n="th_batt_charge">Заряд</th>
+                <th class="e-discharge" data-i18n="th_batt_discharge">Разряд</th>
                 <th data-i18n="th_min_soc" data-hint="hint_min_soc">
                   Мин. заряд
                 </th>

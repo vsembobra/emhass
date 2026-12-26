@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const code = fs.readFileSync(require.resolve('../../addon_emhass_shadow/frontend/src/panel_energy.js'), 'utf8');
-const context = {copyFor:ru=>ru, locale:()=> 'ru-RU', t:k=>k, displayNumber:(v,d)=>String(Number(v.toFixed(d))), esc:String};
+const context = {themeColor:require('./shadow-theme.cjs'),copyFor:ru=>ru, locale:()=> 'ru-RU', t:k=>k, displayNumber:(v,d)=>String(Number(v.toFixed(d))), esc:String};
 vm.runInNewContext(code.slice(code.indexOf('const EnergyStats'),code.indexOf('export { EnergyStats'))+';this.stats=EnergyStats;',context);
 const stats=context.stats;
 
@@ -36,9 +36,9 @@ test('balance retains the theme colors for grid imports and exports',()=>{
   assert.equal(colors.charge,'lilac');
 });
 
-test('Ocean charts mark small nonzero exports without inflating the bars',()=>{
-  assert.equal(stats.ocean.import,'#05aeff');
-  assert.equal(stats.ocean.export,'#bf89ff');
+test('Deye charts mark small nonzero exports without inflating the bars',()=>{
+  assert.equal(stats.deye.import,'#a38aff');
+  assert.equal(stats.deye.export,'#ff8c81');
   const rows=[{import:10,export:0},{export:.01},{export:null},{export:1}];
   assert.deepEqual(Array.from(stats.exportMarkers(rows),m=>Array.from(m.coord)),[[1,-.01]]);
   assert.deepEqual(Array.from(stats.series(rows,'export')),[0,-.01,null,-1]);
@@ -171,7 +171,7 @@ test('combined columns separate all three inputs and outputs without changing re
       [['home','charge','export'].includes(key)?-2:2,0,null]);
     assert.equal(rows[0][key],2);
   }
-  assert.notEqual(stats.ocean.charge,stats.ocean.discharge);
+  assert.notEqual(stats.deye.charge,stats.deye.discharge);
 });
 
 test('the rings use the routed shares, excluding grid charging and retaining discrepancies',()=>{
@@ -202,4 +202,33 @@ test('no solar production leaves an empty track and no fabricated percentages',(
   assert.equal((html.match(/<strong>50%/g)||[]).length,2);
   assert.match(html,/<b>50%<\/b><small>Солнце и АКБ/);
   assert.doesNotMatch(html,/NaN|Infinity|undefined/);
+});
+
+test('rings and expanded balance show the coverage of their shared interval',()=>{
+  const seconds=708*3600;
+  const r={seconds,grid_s:seconds,home_s:seconds,solar_s:seconds,battery_s:seconds,
+    import:2,solar:6,home:5,charge:3,discharge:1,export:1};
+  const routes={import:{home:1,battery:1},solar:{home:3,export:1,battery:2},battery:{home:1}};
+  const rings=stats.sharesHTML(r,routes,720*3600);
+  const flow=stats.balanceHTML(r,{},routes,false,720*3600);
+  assert.match(rings,/share-ring/);
+  assert.match(flow,/balance-panel.*coverage-note.*balance-map/);
+  for (const html of [rings,flow]) assert.match(html,/98.3% · 708 из 720 .*Исключено 12 /);
+  assert.doesNotMatch(stats.sharesHTML(r,routes,seconds),/coverage-note/);
+});
+
+test('Deye legend follows the physical stack from top to bottom',()=>{
+  const scope={...context,EC:{},document:{getElementById:()=>legend},
+    echarts:{graphic:{LinearGradient:function(x,y,x2,y2,stops){this.stops=stops;}}}};
+  const legend={};
+  const chart=vm.runInNewContext(code.slice(code.indexOf('const EnergyStats'),code.indexOf('export { EnergyStats'))
+    +';EnergyStats;',scope);
+  const tags=['solar','discharge','import','home','charge','export'];
+  const colors=tags.map(k=>chart.deye[k]);
+  assert.deepEqual(colors,['#14d77b','#40c7ff','#a38aff','#ffc126','#4895ff','#ff8c81']);
+  const rows=[{solar:19.5,discharge:9.3,import:3.8,home:20,charge:12.5,export:0.1}];
+  const option=chart.combinedChart(rows,['22']);
+  assert.deepEqual(Array.from(legend.innerHTML.matchAll(/--tone:(#[0-9a-f]+)/g),m=>m[1]),colors);
+  assert.deepEqual(Array.from(option.series,s=>s.itemStyle.color.stops[0].color),colors.map(c=>c+'fa').reverse());
+  assert.deepEqual(Array.from(option.series,s=>s.data[0]),[-.1,-12.5,-20,3.8,9.3,19.5]);
 });

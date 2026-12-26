@@ -105,9 +105,10 @@ function renderDaily(days) {
       displayNumber(d.pv_kwp,2) + copyFor(' кВтп',' kWp') + '</td></tr>' : '';
     return change + "<tr><td>" + dayCell(d.date, !!archiveDays) + (d.partial ? "*" : "") +
       "</td><td>" + pct(d.autonomyPct) + "</td><td>" + pct(d.generationPct) +
-      "</td><td>" + v(d.load_kwh) + "</td><td>" + (d.grid_estimated && d.grid_import_kwh != null ? "≥ " : "") + v(d.grid_import_kwh) +
-      "</td><td>" + forecast + "</td><td>" + (solcast ? v(d.pv_solcast_kwh) + "</td><td>" : "") + v(d.pv_measured_kwh) + diff + bar +
-      "</td><td>" + loss + "</td><td>" + v(d.battery_charge_kwh) + "</td><td>" + v(d.battery_discharge_kwh) +
+      "</td><td class='e-home'>" + v(d.load_kwh) + "</td><td class='e-import'>" + (d.grid_estimated && d.grid_import_kwh != null ? "≥ " : "") + v(d.grid_import_kwh) +
+      "</td><td>" + forecast + "</td>" + (solcast ? "<td>" + v(d.pv_solcast_kwh) + "</td>" : "") +
+      "<td class='e-solar'>" + v(d.pv_measured_kwh) + diff + bar +
+      "</td><td>" + loss + "</td><td class='e-charge'>" + v(d.battery_charge_kwh) + "</td><td class='e-discharge'>" + v(d.battery_discharge_kwh) +
       "</td><td>" + (d.min_soc_pct == null ? "—" : d.min_soc_pct + "%") +
       "</td><td>" + (d.grid_down_hours ? "<span style='color:var(--warn)'>" + d.grid_down_hours + " " + t("hours_short") + "</span>" : "—") + "</td></tr>";
   }).join("");

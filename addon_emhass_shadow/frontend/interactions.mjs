@@ -18,6 +18,9 @@ export async function checkInteractions(page, tab, mocks) {
   await click('#stats-views [data-key="balance"]');
   await $('#stats-detail').waitFor();
   await click('#stats-views [data-key="charts"]');
+  await $('#stats-chart').evaluate((el) => {
+    window.echarts.getInstanceByDom(el).dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 1 });
+  });
   await click('#stats-mode [data-key="split"]');
   await $('#stats-chart[data-mode="split"] canvas').waitFor();
   await click('#stats-period [data-key="custom"]');
@@ -90,6 +93,29 @@ export async function checkInteractions(page, tab, mocks) {
   await page.waitForFunction(() => document.querySelector('#soc-pct').textContent === '74%');
   assert.equal(await $('#power-split').isVisible(), false);
   assert.equal(await $('.power-node[data-port=grid] b').getAttribute('data-arrow'), '↙ ');
+  // Repeated samples must not rebuild the chart or replace its summary.
+  // A change to the grid alone only affects the flow diagram.
+  const updates = await page.evaluate(async () => {
+    const el = document.getElementById('energy-chart');
+    const chart = window.echarts.getInstanceByDom(el);
+    const set = chart.setOption;
+    const calls = [];
+    const summary = document.querySelector('#energy-totals > div');
+    chart.setOption = function (option, ...args) {
+      calls.push(option.series.map((item) => item.id));
+      return set.call(this, option, ...args);
+    };
+    const sample = { soc: 74, grid: -1.5, home: 0.4, battery: -0.6, solar: 2.5, grid_state: 'on' };
+    for (const grid of [-1.5, -1.5, 0.1]) {
+      window.testSource.onmessage({ data: JSON.stringify({ ...sample, grid }) });
+    }
+    window.testSource.onmessage({ data: JSON.stringify({ ...sample, grid: 0.1, solar: 0 }) });
+    await new Promise(requestAnimationFrame);
+    chart.setOption = set;
+    return { calls, stable: summary === document.querySelector('#energy-totals > div') };
+  });
+  assert.deepEqual(updates, { calls: [['solar']], stable: true });
+  assert.equal(await $('.power-node[data-port=grid] b').getAttribute('data-arrow'), '↗ ');
   await tab('learning');
   await $('#learn-issues .notice').first().waitFor();
   assert.equal(await page.evaluate(() => window.testSource.closed), true);
@@ -98,4 +124,17 @@ export async function checkInteractions(page, tab, mocks) {
   assert.equal(await $('bad,change').count(), 0);
   await $('#tab-learning').press('ArrowLeft');
   await $('#view-history').waitFor();
+
+  // Each refresh must replace the reserve indicator, even outside Overview.
+  report.advisory.autonomy_hours = 10;
+  report.advisory.outage_now = null;
+  const reserve = $('#health strong').filter({ hasText: /Резерв обеспечен|Недостаточно резерва/ });
+  for (const hours of [2, 3, 4, 12, 0]) {
+    const previous = await $('#outage-status').textContent();
+    Object.assign(report.reserve, { critical_load_kw: 1, duration_hours: hours, reserve_kwh: hours });
+    await resume();
+    await page.waitForFunction((old) => document.querySelector('#outage-status').textContent !== old, previous);
+    const expected = hours > 10 ? 'Недостаточно резерва' : 'Резерв обеспечен';
+    assert.deepEqual(await reserve.allTextContents(), hours ? [expected] : []);
+  }
 }

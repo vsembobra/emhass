@@ -74,11 +74,11 @@ export function Forecast() {
             </span>
           </span>
           <span id="legendcheap" style="display:none">
-            <i style="background:rgba(79,195,247,.25)"></i>
+            <i style="background:var(--cheap-key)"></i>
             <span data-i18n="day_cheap_legend">голубой фон — дешёвый тариф</span>
           </span>
           <span id="legendoutage" style="display:none">
-            <i style="background:rgba(239,83,80,.35)"></i>
+            <i style="background:var(--outage-key)"></i>
             <span data-i18n="day_outage_legend">красный фон — отключение сети</span>
           </span>
           <span class="muted" data-i18n="day_legend_note">

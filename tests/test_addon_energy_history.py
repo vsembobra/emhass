@@ -645,3 +645,65 @@ def test_week_has_no_duplicate_when_partial_hour_rolls_over(site, deye):
     result = energy_history.report(site, "week", "", "", START + timedelta(hours=1))
     assert result["totals"]["import"] == 98
     assert result["rows"][-1]["import"] == 2
+
+
+def test_history_uses_daily_changes_only_for_missing_hours(site, deye, monkeypatch):
+    import energy_history
+
+    stats, _, _ = deye
+    exported = stats["sensor.ours_total_energy_export"]
+    # A reset-aware change at midnight, a genuine zero, and a conflicting
+    # daily reading which must not replace a valid zero from the lifetime meter.
+    stats["sensor.ours_today_energy_export"] = [
+        dict(exported[72], state=0.2, change=0.2),
+        dict(exported[73], state=0.2, change=0),
+        dict(exported[74], state=0.7, change=0.5),
+    ]
+    del exported[72:74]
+    stats["sensor.ours_today_production"] = stats.pop("sensor.ours_total_production")
+    monkeypatch.setattr(energy_history, "_archive", lambda *_: pytest.fail("all metered"))
+    result = energy_history.report(
+        site, "custom", "2026-06-17", "2026-06-18", START + timedelta(days=40)
+    )
+    assert result["totals"]["export"] == pytest.approx(0.2)
+    assert result["totals"]["solar"] == 24
+    assert result["totals"]["meter_s"]["export"] == 48 * 3600
+    assert result["routes"] and result["route_totals"] is None
+
+
+def test_meter_recovery_does_not_count_filled_energy_twice():
+    import energy_history
+
+    second, third = START + timedelta(hours=1), START + timedelta(hours=2)
+    daily = {second: (1.2, 1.2)}
+    totals = {START: (0.1, 10), third: (2, 12)}
+    assert dict(energy_history._meter_changes(totals, daily, None))[third] == 0.8
+    totals[third] = (0.3, 0.3)  # meter reset
+    assert dict(energy_history._meter_changes(totals, daily, None))[third] == 0.3
+
+
+def test_routes_only_use_overlapping_intervals_without_truncating_cards(site, deye):
+    import energy_history
+
+    stats, _, _ = deye
+    exported = stats["sensor.ours_total_energy_export"]
+    stats["sensor.ours_today_energy_export"] = [dict(exported[72], change=-1)]
+    del exported[72]
+    del stats["sensor.ours_total_production"][73]
+    result = energy_history.report(
+        site, "custom", "2026-06-17", "2026-06-18", START + timedelta(days=40)
+    )
+    assert result["totals"]["home"] == 72
+    assert result["totals"]["coverage"]["export"] == 47 * 3600
+    assert result["totals"]["coverage"]["solar"] == 47 * 3600
+    common = result["route_totals"]
+    assert common["seconds"] == 46 * 3600
+    assert common["home"] == 69
+    assert common["solar"] == 23
+    assert sum(part.get("home", 0) for part in result["routes"].values()) == pytest.approx(69)
+    exported.clear()
+    empty = energy_history.report(
+        site, "custom", "2026-06-17", "2026-06-18", START + timedelta(days=40)
+    )
+    assert empty["totals"]["export"] is None
+    assert empty["routes"] is empty["route_totals"] is None

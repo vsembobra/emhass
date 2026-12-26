@@ -271,11 +271,54 @@ def backup_split(archive, totals, starts):
     return {"backup": share, "non_backup": totals["home"] - share, "hours": len(starts)}
 
 
+def _meter_samples(rows):
+    """HA change accounts for resets, including local midnight and DST."""
+    samples = {}
+    for row in rows:
+        try:
+            at = pipeline._stat_hour(row["start"])
+            if "end" in row and pipeline._stat_hour(row["end"]) != at + HOUR:
+                continue
+        except (KeyError, ValueError, TypeError, OverflowError, OSError):
+            continue
+        change = pipeline._finite(row.get("change"))
+        samples[at] = (
+            round(change, 9) if change is not None and change >= 0 else None,
+            pipeline._finite(row.get("state")),
+        )
+    return samples
+
+
+def _meter_changes(lifetime, daily, today_start):
+    """Choose one meter per direction and hour. Never add two meter deltas."""
+    previous_state = None
+    filled = 0.0
+    for at in sorted(lifetime.keys() | daily.keys()):
+        total, state = lifetime.get(at, (None, None))
+        day, _ = daily.get(at, (None, None))
+        if today_start is not None and at >= today_start and day is not None:
+            yield at, day
+        elif total is not None:
+            # Recorder can book the whole gap at the first reading back.
+            # Only deduct replacement energy when the states confirm that
+            # the returned delta spans the gap (not an inverter reset).
+            if (filled and previous_state is not None and state is not None
+                    and math.isclose(state - previous_state, total, abs_tol=1e-6)):
+                total = max(0.0, round(total - filled, 9))
+            yield at, total
+        elif day is not None:
+            yield at, day
+            filled += day
+        if state is not None or total is not None:
+            previous_state = state
+            filled = 0.0
+
+
 def _counter_hours(ports, start, stop, now, today_start, split_pairs, split_rows, ct_count):
     """Use HA's reset-aware kWh changes only for their exact UTC intervals."""
     daily, totals = power_flow.counter_sources(ports)
     today = power_flow.counter_states(daily, today_start) if today_start is not None else {}
-    sources = {**totals, **{k: daily[k] for k in today}}
+    sources = totals.keys() | daily.keys()
     if not sources:
         return {}, today
     live = dict(today)
@@ -288,7 +331,7 @@ def _counter_hours(ports, start, stop, now, today_start, split_pairs, split_rows
                 pipeline._ws_request(
                     {
                         "type": "recorder/statistics_during_period",
-                        "statistic_ids": sorted(set(totals.values()) | set(sources.values()) | powers),
+                        "statistic_ids": sorted(set(totals.values()) | set(daily.values()) | powers),
                         "start_time": (start - HOUR).isoformat(),
                         "end_time": stop.isoformat(),
                         "period": "hour",
@@ -322,32 +365,19 @@ def _counter_hours(ports, start, stop, now, today_start, split_pairs, split_rows
             if not ct_count or pipeline.valid_ct_parts(values["critical_load_kw"], ct_count):
                 split_rows[at] = {field: sum(parts) for field, parts in values.items()}
     values = {}
-    for key, sensor in sources.items():
-        for entity in {sensor, totals.get(key)} - {None}:
-            for row in series.get(entity, []):
-                try:
-                    at = pipeline._stat_hour(row["start"])
-                    if "end" in row and pipeline._stat_hour(row["end"]) != at + HOUR:
-                        continue
-                except (KeyError, ValueError, TypeError, OverflowError, OSError):
-                    continue
-                # Daily sensors reset at local midnight. The comparison period
-                # still uses the lifetime meter for the same direction.
-                selected = sensor if today_start is None or at >= today_start else totals.get(key)
-                if entity != selected:
-                    continue
-                change = pipeline._finite(row.get("change"))
-                if at + HOUR <= stop and change is not None and change >= 0:
-                    values.setdefault(at, {})[key] = round(change, 9)
-                # The last published hour ends at the baseline for the live tail.
-                state = pipeline._finite(row.get("state"))
-                if (
-                    entity == sensor
-                    and stop == now
-                    and at + HOUR < now < at + 2 * HOUR
-                    and state is not None
-                    and 0 <= state <= live.get(key, -1)
-                ):
+    for key in sources:
+        lifetime = _meter_samples(series.get(totals.get(key), []))
+        day = _meter_samples(series.get(daily.get(key), []))
+        prefer_day = today_start if key in today else None
+        for at, change in _meter_changes(lifetime, day, prefer_day):
+            if at + HOUR <= stop:
+                values.setdefault(at, {})[key] = change
+        # Only subtract a baseline from the very same live sensor.
+        if stop == now and key in live:
+            baseline = day if key in today else lifetime
+            for at, (_, state) in baseline.items():
+                if (at + HOUR < now < at + 2 * HOUR and state is not None
+                        and 0 <= state <= live[key]):
                     values.setdefault(at + HOUR, {})[key] = round(live[key] - state, 9)
     if today_start is not None and now - today_start < HOUR:
         values.setdefault(today_start, {}).update(today)
@@ -410,16 +440,17 @@ def _sum(rows):
     return result
 
 
+def _routable(row):
+    return not row.get("estimated") and all(
+        row.get(port + "_s", 0) >= row["seconds"] - 0.001
+        and all(row.get(k) is not None for k in keys)
+        for port, keys in power_flow.DIRECTIONS.items()
+    )
+
+
 def _balance_routes(hours, totals):
     """Estimate paths for the diagram only. Meter totals remain the six margins."""
-    if not hours or any(
-        row.get("estimated") or any(
-            row.get(port + "_s", 0) < row["seconds"] - 0.001
-            or any(row.get(k) is None for k in keys)
-            for port, keys in power_flow.DIRECTIONS.items()
-        )
-        for row in [totals, *hours]
-    ):
+    if not hours or not _routable(totals) or not all(map(_routable, hours)):
         return None
     grid, solar, discharge = totals["import"], totals["solar"], totals["discharge"]
     charge, export, home = totals["charge"], totals["export"], totals["home"]
@@ -491,6 +522,11 @@ def report(opts, period, anchor, end, now=None):
     totals = _sum(hours)
     if live_day and hours:
         _overlay(totals, live_day)
+    # Never mix per-channel totals with shares from a shorter time window.
+    # Preserve the live daily overrides only when all intervals are present.
+    common = [row for row in hours if _routable(row)]
+    route_totals = totals if len(common) == len(hours) else _sum(common)
+    routes = _balance_routes(common, route_totals)
     have_readings = any(totals[k + "_s"] for k in ports)
     chart = [v for bins in detail for v in bins] if have_readings and all(detail) else []
     if chart and any(
@@ -524,7 +560,8 @@ def report(opts, period, anchor, end, now=None):
         "prior_until": prior_stop.astimezone(tz).isoformat(),
         "comparable": last != today or prior_stop - prior == stop - start,
         "totals": totals,
-        "routes": _balance_routes(hours, totals),
+        "routes": routes,
+        "route_totals": route_totals if routes and route_totals is not totals else None,
         "backup_split": split,
         "previous": _sum(before),
         "rows": rows,

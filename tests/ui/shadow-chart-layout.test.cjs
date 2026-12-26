@@ -8,7 +8,7 @@ const echarts = require('../../addon_emhass_shadow/app/vendor/echarts.min.js');
 const read = file=>fs.readFileSync(path.join(__dirname,'../../addon_emhass_shadow/frontend/src',file),'utf8');
 const html = read('forecastCharts.js');
 const source = html.slice(html.indexOf('const EC ='), html.indexOf('export { EC'));
-const context = {echarts, HIDDEN:{}, I18N:{ru:{},en:{}}, t:key=>key, esc:String, resizeCharts(){}, window:{addEventListener(){}}};
+const context = {themeColor:require('./shadow-theme.cjs'),echarts, HIDDEN:{}, I18N:{ru:{},en:{}}, t:key=>key, esc:String, resizeCharts(){}, window:{addEventListener(){}}};
 const ui = read('runtime.js');
 const plan = read('planCards.js');
 vm.runInNewContext(ui.slice(ui.indexOf('function dayChartGrid('), ui.indexOf('function resizeCharts(')), context);
@@ -127,4 +127,23 @@ test('live readings update only the current hour, leaving energy and forecasts i
   const option=context.dayOption(day,0.5,false);
   const actual=option.series.find(s=>s.name==='ser_actual');
   assert.equal(actual.data[1][2],1.2);
+});
+
+test('live overview only patches changed lines and restores the reported values on signal loss',()=>{
+  const updates=[];
+  const scope={chartOf:id=>{
+    assert.equal(id,'energy-chart');
+    return {setOption:option=>updates.push(JSON.parse(JSON.stringify(option)))};
+  }};
+  vm.runInNewContext(ui.slice(ui.indexOf('function updateEnergyReadings('),ui.indexOf('function renderEnergy(')),scope);
+  const day={hours:[{past:true,actual_kw:1.5,soc_pct:69},{current:true,live_kw:2,soc_pct:70},{}]};
+  scope.updateEnergyReadings(day,{solar:2,soc:70},{});
+  scope.updateEnergyReadings(day,{solar:0,soc:70},{solar:2,soc:70});
+  scope.updateEnergyReadings(day,{solar:0,soc:71},{solar:0,soc:70});
+  scope.updateEnergyReadings(day,{},{solar:0,soc:71});
+  assert.deepEqual(updates,[
+    {series:[{id:'solar',data:[1.5,0,null]}]},
+    {series:[{id:'soc',data:[69,71,null]}]},
+    {series:[{id:'solar',data:[1.5,2,null]},{id:'soc',data:[69,70,null]}]},
+  ]);
 });

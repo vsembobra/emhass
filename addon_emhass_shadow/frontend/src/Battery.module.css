@@ -12,7 +12,7 @@
   position: absolute;
   inset: 5px;
   border-radius: 50%;
-  background: repeating-conic-gradient(#516072 0 1deg, transparent 1deg 4.5deg);
+  background: repeating-conic-gradient(var(--battery-tick) 0 1deg, transparent 1deg 4.5deg);
   mask: radial-gradient(closest-side, transparent 93%, black 94%);
 }
 .ring svg {
@@ -24,9 +24,9 @@
   stroke-width: 13;
 }
 :global(#soc-arc) {
-  stroke: #00ec95;
+  stroke: var(--battery-level);
   stroke-linecap: round;
-  filter: drop-shadow(0 0 6px #00ec9585);
+  filter: drop-shadow(0 0 6px var(--battery-glow));
 }
 .ring b {
   display: block;
@@ -44,7 +44,7 @@
   margin: 6px 0;
 }
 :global(#soc-power) {
-  color: #00ec95;
+  color: var(--battery-level);
   font-weight: 600;
 }
 .info {

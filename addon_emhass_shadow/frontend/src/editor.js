@@ -949,13 +949,13 @@ function drawConnections() {
     const x=first.right-origin.left, y=first.top+first.height/2-origin.top;
     const end=second.left-origin.left, bottom=second.top+second.height/2-origin.top;
     const mid=(x+end)/2;
-    lines.push('<g stroke="'+color+'" fill="#152231" stroke-width="1.6"><path fill="none" d="M'+x+' '+y+'H'+mid+'V'+bottom+'H'+end+
+    lines.push('<g stroke="'+color+'" fill="var(--wire-pin)" stroke-width="1.6"><path fill="none" d="M'+x+' '+y+'H'+mid+'V'+bottom+'H'+end+
       '"/><circle cx="'+x+'" cy="'+y+'" r="3"/><circle cx="'+end+'" cy="'+bottom+'" r="3"/></g>');
   }
   const packs=map.querySelectorAll('.bank');
   map.querySelectorAll('.inv').forEach((inv,i)=>{
-    inv.previousElementSibling.querySelectorAll('.pv').forEach(pv=>link(pv,inv,'#e7b75c'));
-    link(inv,packs[i] || packs[0],'#5ed5af');
+    inv.previousElementSibling.querySelectorAll('.pv').forEach(pv=>link(pv,inv,'var(--wire-pv)'));
+    link(inv,packs[i] || packs[0],'var(--wire-battery)');
   });
   map.querySelector('.links').innerHTML=lines.join('');
 }

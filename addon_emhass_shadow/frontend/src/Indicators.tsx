@@ -13,7 +13,7 @@ export const savings = signal<Table & { empty: string }>({ rows: [], empty: '' }
 export const forecast = signal<Summary | null>(null);
 export const strategy = signal<Figure[]>([]);
 export const notices = signal<string[]>([]);
-export const health = signal<{ text: string; tone?: string }[]>([]);
+export const health = signal<{ text: string; tone?: string; strong?: boolean }[]>([]);
 
 export function Notices() {
   return (
@@ -25,13 +25,11 @@ export function Notices() {
   );
 }
 export function Health() {
-  const [grid, ...other] = health.value;
   return (
     <div id="health" class="health" aria-live="polite">
-      {grid && <strong class={grid.tone}>{grid.text}</strong>}
-      {other.map(({ text, tone }) => (
-        <span class={tone}>{text}</span>
-      ))}
+      {health.value.map(({ text, tone, strong }) =>
+        strong ? <strong class={tone}>{text}</strong> : <span class={tone}>{text}</span>,
+      )}
     </div>
   );
 }

@@ -3,7 +3,7 @@ import {readHistory} from './queries'
 import {esc, fx, renderLearning} from './learningCards'
 import {LANG, copyFor, langRead, langWrite, locale, pick, t} from './messages'
 import PanelState from './panel_state.cjs'
-import {battery, readings, totals} from './readings'
+import {active, battery, ports, publish, soc, splitLoad, timestamp, totals} from './readings'
 import {renderBatteryLevel, renderLoadControl, renderOverview} from './overviewCards'
 import {EC, TOOLTIP, axisX, axisY, chartOf, dayOption, drawHourAxis, periodLine, positionHours, renderPvSources, renderSunStory} from './forecastCharts'
 import {addonInfo, initEntityPicker, lastSetup, loadAddonInfo, loadSetup, renderAddonInfo, renderEntities, renderOptions, updateTiltPreviews} from './editor'
@@ -42,7 +42,7 @@ function renderBatteryGauge(pct, measured) {
   const load = measured ? PanelState.backupLoad(livePower) : null;
   const g = PanelState.batteryGauge(lastReport, pct, load);
   const port = PanelState.powerPort('battery', livePower?.battery);
-  battery.value={arc:(pct||0)+' 100',visible:pct>0,
+  publish(battery,{arc:(pct||0)+' 100',visible:pct>0,
     title: measured ? tr('Аккумулятор','Battery') : t('battery_snapshot'),
     pct: pct == null ? '—' : displayNumber(pct,0)+'%',
     energy: g.stored == null ? '—' : displayNumber(g.stored,2)+' / '+displayNumber(g.capacity,2)+' '+kwh,
@@ -54,13 +54,19 @@ function renderBatteryGauge(pct, measured) {
     duration: g.minutes == null ? '—' : '≈ '+Math.floor(g.minutes/60)+' '+t('hours_unit')+' '+g.minutes%60+tr(' мин',' min'),
     load: g.limited ? tr('Выше лимита разряда','Above discharge limit') :
     load > 0 ? (livePower.non_backup != null ? 'UPS ' : tr('При нагрузке ','At '))+flowNumber(load)+' '+kw : tr('Нет нагрузки для оценки','Load unavailable'),
-  };
+  });
 }
 
 let totalsTimer, totalsRequest;
-const flowNumber = value => value.toLocaleString(locale(), {
-  minimumFractionDigits:2, maximumFractionDigits:value > 0 && value < .01 ? 3 : 2
-});
+const flowFormats = new Map();
+function flowNumber(value) {
+  const digits=value>0 && value<.01 ? 3 : 2;
+  const key=locale()+digits;
+  if(!flowFormats.has(key)) flowFormats.set(key,new Intl.NumberFormat(locale(), {
+    minimumFractionDigits:2, maximumFractionDigits:digits
+  }));
+  return flowFormats.get(key).format(value);
+}
 
 async function refreshTotals() {
   clearTimeout(totalsTimer);
@@ -85,14 +91,15 @@ async function refreshTotals() {
     const value=data[field], partial=data.partial_fields?.includes(field) ?? data.partial?.includes(port);
     return Number.isFinite(value) ? (partial?'≈':'')+flowNumber(value) : '—';
   };
-  totals.value={solar:total('solar'),home:total('home'), import:total('import','grid'),export:total('export','grid'),
-    charge:total('charge','battery'),discharge:total('discharge','battery'),partial:!!data.partial?.length};
+  for(const [field,port] of Object.entries({solar:'solar',home:'home',import:'grid',export:'grid',charge:'battery',discharge:'battery'}))
+    totals[field].value=total(field,port);
+  totals.partial.value=!!data.partial?.length;
   totalsTimer = setTimeout(refreshTotals, 30000);
 }
 
 let powerStream, powerTimer, powerRequest, livePower;
-function refreshPower() {
-  refreshTotals();
+function refreshPower(refreshDaily = true) {
+  if (refreshDaily) refreshTotals();
   clearTimeout(powerTimer);
   powerStream?.close();
   powerStream = null;
@@ -148,7 +155,8 @@ async function pollPower() {
   if (powerRequest !== request) return;
   powerRequest = null;
   renderPower(power);
-  powerTimer = setTimeout(refreshPower, 15000);
+  // Retry the stream without restarting the independent 30 s daily timer.
+  powerTimer = setTimeout(() => refreshPower(false), 15000);
 }
 
 let powerAt, powerLive;
@@ -175,7 +183,7 @@ function renderPower(power, live = false, at = new Date()) {
     else if (previous?.home !== power.home || previous?.backup !== power.backup || previous?.battery !== power.battery)
       renderBatteryGauge(power.soc ?? PanelState.summary(lastReport,lastStatus).batteryPct, Number.isFinite(power.soc));
     if ((previousPv !== power.solar || previousSoc !== power.soc) && !document.getElementById('view-now').hidden)
-      renderEnergy(lastToday, power);
+      updateEnergyReadings(lastToday, power, previous);
   }
 
   if (!document.getElementById('view-forecast').hidden && chartDay === 0 && displayedDay) {
@@ -191,7 +199,7 @@ function renderPower(power, live = false, at = new Date()) {
     }
   }
 
-  const soc=Number.isFinite(power.soc)?' · '+Math.round(power.soc)+'%':'';
+  soc.value=Number.isFinite(power.soc)?' · '+Math.round(power.soc)+'%':'';
   let available=0;
   function port(key){
     const {kw,direction,reverse}=PanelState.powerPort(key,power[key],power.grid_state);
@@ -201,12 +209,14 @@ function renderPower(power, live = false, at = new Date()) {
       title:t(direction?'power_'+direction:'power_unknown'),arrow:({charge:'↘ ',discharge:'↖ ',import:'↗ ',export:'↙ '})[direction]||'',
       text:kw!=null?flowNumber(kw):outage?t('power_outage'):'—', unit:kw!=null?t('unit_kw'):''};
   }
-  const solar=port('solar'),home=port('home'),grid=port('grid'),battery=port('battery');
+  for(const key of Object.keys(ports)) publish(ports[key],port(key));
   const stamp = at.toLocaleTimeString(locale(), {
     timeZone:lastReport?.site?.time_zone || undefined, hour:'2-digit',minute:'2-digit',second:'2-digit'
   });
   const time = available ? t(available < 4 ? 'power_partial' : live ? 'power_live' : 'power_poll',{v:stamp}) : t('power_missing');
-  readings.value={solar,home,grid,battery,soc,split,time,active:available===4};
+  timestamp.value=time;
+  active.value=available===4;
+  publish(splitLoad,split);
 }
 
 function tiltDate(day, year=false) {
@@ -238,8 +248,8 @@ function renderTilt(state) {
   const list = card.querySelector('.tilt-items');
   list.innerHTML = rows.map((r,i)=>
     '<div class="tilt-action"><svg viewBox="0 0 56 56" aria-hidden="true" fill="none" stroke-linecap="round">'+
-    '<path d="M4 51H53" stroke="#69778b"/><g transform="translate(5 50)">'+
-    '<path d="M0 0h46" stroke="#9aa3b2" stroke-dasharray="3 4" stroke-width="2" transform="rotate(-'+r.angle+')"/>'+
+    '<path d="M4 51H53" stroke="var(--tilt-outline)"/><g transform="translate(5 50)">'+
+    '<path d="M0 0h46" stroke="var(--muted)" stroke-dasharray="3 4" stroke-width="2" transform="rotate(-'+r.angle+')"/>'+
     '<path d="M0 0h46" stroke="var(--sun)" stroke-width="4" transform="rotate(-'+r.target+')"/></g></svg>'+
     '<div><b>'+esc(r.name)+'</b><div class="muted">'+copyFor('По плану ','Scheduled for ')+tiltDate(r.due)+'</div></div>'+
     '<span>'+r.angle+'° → <strong>'+r.target+'°</strong></span>'+
@@ -301,6 +311,20 @@ function riskDuration(minutes) {
   return [hours && hours+' '+t('hours_unit'), (rest || !hours) && rest+' '+t('risk_minutes')].filter(Boolean).join(' ');
 }
 
+// A live sample only changes the current point on the two measured lines.
+// Leave the forecast, axes, summary and tooltip mounted until the day refresh.
+function updateEnergyReadings(day, power, previous) {
+  const hours=day?.hours, current=hours?.find(h=>h.current);
+  if (!current) return;
+  const series=[];
+  for (const [port,key,actual] of [['solar','live_kw','actual_kw'],['soc','soc_pct','soc_pct']]) {
+    const value=power[port] ?? current[key] ?? null;
+    if (value === (previous?.[port] ?? current[key] ?? null)) continue;
+    series.push({id:port,data:hours.map(h=>h.current ? value : h.past ? h[actual] ?? null : null)});
+  }
+  if (series.length) chartOf('energy-chart').setOption({series});
+}
+
 function renderEnergy(day, power) {
   const card = document.getElementById('energy-card');
   card.hidden = !day?.hours?.length;
@@ -337,13 +361,14 @@ function renderEnergy(day, power) {
   }
   const forecast = (h,key)=>h.past ? null : h.forecast?.[key];
   const measured = h=>h.current ? power?.solar ?? h.live_kw : h.past ? h.actual_kw : null;
-  const actual = (key,axis,color,read)=>({
+  const actual = (id,key,axis,color,read)=>({
+    id,
     ...line(key,axis,color,false,read),markLine:marker,showSymbol:true,showAllSymbol:true,
     symbol:'circle',symbolSize:5,lineStyle:{width:2.5,color},areaStyle:{opacity:.10},z:5,
   });
   const band = (value,opacity)=>({
     type:'line',stack:'range',silent:true,symbol:'none',lineStyle:{opacity:0},
-    areaStyle:{color:'#eab83d',opacity},tooltip:{show:false},data:hours.map(value),
+    areaStyle:{color:EC.forecast,opacity},tooltip:{show:false},data:hours.map(value),
   });
   const now = hours.findIndex(h=>h.current);
   const marker = now < 0 ? undefined : {symbol:'none',silent:true,label:{show:false},
@@ -362,10 +387,10 @@ function renderEnergy(day, power) {
     series:[
       band(h=>forecast(h,'p10') ?? null,0),
       band(h=>forecast(h,'p90') == null || forecast(h,'p10') == null ? null : h.forecast.p90-h.forecast.p10,.16),
-      actual('ser_actual',0,'#56dba5',measured),
-      line('ser_forecast',0,'#eab83d',true,h=>h.past ? baseline(h) : h.forecast?.p50),
-      actual('ser_soc_actual',1,'#58cbff',h=>h.current ? power?.soc ?? h.soc_pct : h.past ? h.soc_pct : null),
-      line('ser_soc_plan',1,'#b8adff',true,h=>h.soc_plan_pct),
+      actual('solar','ser_actual',0,EC.solarActual,measured),
+      line('ser_forecast',0,EC.forecast,true,h=>h.past ? baseline(h) : h.forecast?.p50),
+      actual('soc','ser_soc_actual',1,EC.socActual,h=>h.current ? power?.soc ?? h.soc_pct : h.past ? h.soc_pct : null),
+      line('ser_soc_plan',1,EC.socPlan,true,h=>h.soc_plan_pct),
       {...line('ser_floor_plan',1,EC.ink,true,h=>h.floor_plan_pct),step:'middle'},
     ],
   },true);
@@ -404,7 +429,7 @@ function resizeCharts() {
         chart.setOption({grid, xAxis:[{}, {axisLabel:{interval:el.clientWidth < 520 ? 5 : 2}}], animationDurationUpdate:expanded ? 0 : 600}, {silent:true});
       }
     }
-    chart.resize();
+    if (chart.getWidth() !== el.clientWidth || chart.getHeight() !== el.clientHeight) chart.resize();
     if (el.id === 'sun-curve') drawHourAxis(chart);
   });
 }
@@ -541,8 +566,8 @@ function renderShadeMap(data) {
     '<div class="shade-tabs">'+arrays.map(a=>'<button type="button" class="secondary">'+esc(a.name)+' · '+(a.cells.some(c=>c.days>=data.min_days)?ranked(a).length:'—')+'</button>').join('')+'</div>'+
     '<p class="shade-info"></p><div class="shade-activity muted"></div><div class="shade-hours" aria-live="polite"></div><div class="shade-scroll"><div class="shade-grid"></div></div>'+
     '<div class="shade-key">'+tr('↑ Высота · Азимут →','↑ Elevation · Azimuth →')+
-    '<span style="color:#54ddbd">● '+tr('Нет устойчивой просадки','No persistent deficit')+'</span>'+
-    '<span style="color:#ffbd59">● '+tr('Возможная тень','Possible shade')+'</span>'+
+    '<span style="color:var(--shade-good)">● '+tr('Нет устойчивой просадки','No persistent deficit')+'</span>'+
+    '<span style="color:var(--shade-warn)">● '+tr('Возможная тень','Possible shade')+'</span>'+
     '<span>● '+tr('Мало данных','Sparse data')+'</span></div>'+
     '<div class="shade-detail" aria-live="polite"></div><p class="muted">'+
     tr('Для оценки нужно хотя бы '+data.min_days+' дней. Выделяем секторы, где мощность ниже ожидаемой по другим MPPT на '+data.threshold+'% и более хотя бы в '+data.repeat+'% дней. Возможны также неисправность или загрязнение.',
@@ -702,7 +727,7 @@ function renderArrayEnergy() {
   status.textContent = notes.join(' · ');
   yieldEl('date').max = data.today;
   if (document.activeElement !== yieldEl('date')) yieldEl('date').value = single ? last.date : '';
-  const colors = arrays.map((a,i)=>[EC.actual,EC.forecast,EC.soc,'#bba0ef','#ff8275'][i] || 'hsl('+i*137%360+',65%,65%)');
+  const colors = arrays.map((a,i)=>[EC.actual,EC.forecast,EC.soc,EC.night,EC.gridLine][i] || 'hsl('+i*137%360+',65%,65%)');
   if (total != null) rows.push({...totals,name:tr('Всего','Total')});
   const header = cells => '<thead><tr>'+cells.map(v=>'<th>'+v+'</th>').join('')+'</tr></thead>';
   yieldEl('totals').innerHTML = '<table>'+header([tr('Массив','Array'),kwp,'MPPT · '+kwh,tr('Итог','Yield')+' · '+kwh,tr('Доля','Share'),t('array_spec')])+

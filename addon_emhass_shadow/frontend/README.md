@@ -44,3 +44,9 @@ npm run compare -- ../../output/panel-old/addon_emhass_shadow/app \
 ```
 
 Each run uses a fresh Chrome context. Order alternates between revisions. The script records uncompressed asset bytes, initial script time, time until the dashboard shows live readings, and time from a tab click to the rendered view. Timings include two animation frames. It prints medians in milliseconds and writes per-run metrics and full-page screenshots. The 390 px viewport emulates touch and phone layout on the same machine. The benchmark excludes real HA and inverter latency.
+
+## Color themes
+
+Edit `src/theme.css` to change the default palette. The page, SVG and ECharts use the same custom properties. The history charts, tooltip, rings and daily table use the six Deye directions in `--energy-*`. The balance diagram keeps its independent Ocean palette. Override `--balance-import`, `--balance-export` or `--balance-solar` to style its flows separately. The overview uses `--grid-in` and `--grid-out`.
+
+To add a variant, put overrides in a `:root[data-theme="…"]` rule and set the attribute on the document element before the panel script runs. Canvas colors are read on startup, so switching an already loaded page requires a reload. Use six-digit hex for series that append alpha values to gradients. Rebuild the panel after editing the stylesheet.

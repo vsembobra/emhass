@@ -91,9 +91,9 @@ function renderRisk(risk, reason) {
 }
 
 
-function renderPlan(s) {
+function renderPlan(s, p) {
   if (!s.hasReport) { renderRisk(null); document.getElementById('decision').innerHTML = ''; return; }
-  const r = lastReport, p = PanelState.plan(r, lastToday), o = p.outage, sun = p.solar, night = p.night;
+  const r = lastReport, o = p.outage, sun = p.solar, night = p.night;
   const head = [];
 
   // 1. An outage.
@@ -132,12 +132,6 @@ function renderPlan(s) {
   const required = holds ? t('required',{h:hoursOf(o.reserveHours),v:kwhText(o.reserveKwh)}) : t('outage_none');
   document.getElementById('outage-status').textContent = o.now || o.reserveKwh == null ? status
     : o.shortfallKwh > 0 ? why : required;
-  if (holds && s.grid !== 'off' && !o.now && o.covered != null && !s.stale && panelOnline && !o.shortfallKwh && !s.floorRelaxed) {
-    const readiness = document.createElement('strong');
-    readiness.className = o.covered ? 'ok' : 'warning';
-    readiness.textContent = t(o.covered ? 'ready' : 'insufficient');
-    document.getElementById('health').append(readiness);
-  }
   document.getElementById('outage-load').textContent = !o.now && o.criticalKw > 0 ? t('critical',{kw:displayNumber(o.criticalKw,2)}) : '';
   const down = PanelState.todayGridDown(lastToday);
   setInfo('outage', [status,why,down == null ? '' : down ? t('outage_today_hours',{d:lastToday.date,h:down}) : t('outage_today_none',{d:lastToday.date})]);
@@ -381,8 +375,8 @@ function renderStrategy(report, headline, why, initialPct) {
   const low = soc.indexOf(Math.min(...soc)), high = soc.indexOf(Math.max(...soc));
   strategy.value=[
     [copyFor('В начале','Start'),pctAt(0)],
-    [copyFor('Мин.','Min')+' · '+time(low),pctAt(low),'#ffca64'],
-    [copyFor('Макс.','Max')+' · '+time(high),pctAt(high),'#6dddb1'],
+    [copyFor('Мин.','Min')+' · '+time(low),pctAt(low),EC.predicted],
+    [copyFor('Макс.','Max')+' · '+time(high),pctAt(high),EC.planCharge],
     ['+'+n+' '+t('hours_unit'),pctAt(n)]
   ];
   const floor = soc.map((_,i)=>report.advisory.floor_profile?.[Math.max(0,i-1)]?.floor_soc);
@@ -394,19 +388,19 @@ function renderStrategy(report, headline, why, initialPct) {
       hideOverlap:true,formatter:(_,i)=>time(i)}},
     yAxis:{...axisY(0,100,''),interval:25,axisLabel:{color:EC.ink,formatter:'{value}%'}},
     series:[{type:'line',name:t('ser_charge_plan'),showSymbol:false,data:soc.map(x=>x*100),
-      itemStyle:{color:'#62deb0'},lineStyle:{width:3},areaStyle:{color:chartFade('#42bd8a')},
+      itemStyle:{color:EC.planCharge},lineStyle:{width:3},areaStyle:{color:chartFade(EC.actual)},
       markPoint:{symbol:'circle',symbolSize:8,label:{show:false},data:[{type:'min'},{type:'max'}]}},
       {type:'line',name:t('ser_floor'),step:'start',showSymbol:false,data:floor.map(f=>f==null?null:f*100),
-       itemStyle:{color:'#ffca64'},lineStyle:{type:'dashed'},areaStyle:{opacity:.06}}],
+       itemStyle:{color:EC.predicted},lineStyle:{type:'dashed'},areaStyle:{opacity:.06}}],
   },true);
-  byId('strategy-key').innerHTML = '<span style="color:#62deb0">━ '+t('ser_charge_plan')+'</span>'
-    +(floor.some(Number.isFinite)?'<span style="color:#ffca64">┄ '+copyFor('Порог заряда','Charge floor')+'</span>':'');
+  byId('strategy-key').innerHTML = '<span style="color:var(--plan-charge)">━ '+t('ser_charge_plan')+'</span>'
+    +(floor.some(Number.isFinite)?'<span style="color:var(--sun-predicted)">┄ '+copyFor('Порог заряда','Charge floor')+'</span>':'');
   const timeline = byId('schedule');
   const lines = batteryRuns(soc).map(({start:i,end:j,kind},idx,runs)=>{
     const action = kind>0 ? copyFor('Заряд','Charging') : kind<0 ? copyFor('Разряд','Discharging') : copyFor('Ожидание','Idle');
     const date = !idx || siteDate(at(i))!==siteDate(at(runs[idx-1].start)) ? siteDate(at(i)) : '';
     return (date ? '<small>'+date+'</small>' : '')+'<div class="schedule-line"><time>'+time(i)+'–'+time(j)+'</time><b style="color:'
-      +(kind>0?'#62deb0':kind<0?'#80caff':'var(--muted)')+'">'+action+'</b><span>'+pctAt(i)
+      +(kind>0?EC.planCharge:kind<0?'var(--plan-discharge)':'var(--muted)')+'">'+action+'</b><span>'+pctAt(i)
       +(kind?' → '+pctAt(j):'')+'</span></div>';
   });
   const open = timeline.querySelector('details')?.open;
@@ -507,7 +501,7 @@ function renderOptimizer(opt, profile, r) {
        data: opt.soc_opt.map(v => Math.round(v * 100)),
        lineStyle: {width: 2, color: EC.soc}, itemStyle: {color: EC.soc},
        areaStyle: {color: new echarts.graphic.LinearGradient(0, 0, 0, 1,
-         [{offset: 0, color: "rgba(57,135,229,.35)"}, {offset: 1, color: "rgba(57,135,229,0)"}])}},
+         [{offset: 0, color: EC.socStart}, {offset: 1, color: EC.socEnd}])}},
       {name: t("ser_floor"), type: "line", step: "middle", showSymbol: false, data: floor,
        lineStyle: {width: 2, type: "dashed", color: EC.ink}, itemStyle: {color: EC.ink}},
     ],
@@ -527,7 +521,7 @@ function renderFloorProfile(profile, risk) {
     series: [{name: t("ser_floor_soc"), type: "line", step: "middle", showSymbol: false,
       data: profile.map(s => Math.round(s.floor_soc * 100)),
       lineStyle: {width: 2, color: EC.soc}, itemStyle: {color: EC.soc},
-      areaStyle: {color: "rgba(57,135,229,.18)"}}],
+      areaStyle: {color: EC.socArea}}],
   });
   const note = document.getElementById("floornote");
   const maxF = Math.max(...profile.map(s => s.floor_soc));

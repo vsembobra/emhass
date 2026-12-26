@@ -50,8 +50,7 @@ and logs all four. The base forecast uses Open-Meteo's own selection until a ble
 itself on measured hours: at least 7 days and 24 daylight hours of the last 14
 days, weights fitted on the earlier half, and at least 2 % less error on the
 later half, better on most of its days. If any of the sources is missing or
-stale, the base forecast uses Open-Meteo's own selection. The History tab shows each
-source's error and weight for this step. Ensemble V3 + ECMWF then refines P50
+stale, the base forecast uses Open-Meteo's own selection. Ensemble V3 + ECMWF then refines P50
 when enough history is available.
 
 **Solcast (optional).** With a Solcast API key (`solcast_api_key`, the
@@ -1095,21 +1094,26 @@ Select **Solar Reserve** in the Home Assistant sidebar.
   with the plan. The command journal shows what was actually sent.
 - **History → Energy** shows charts and a balance for a local day, calendar
   week, month or inclusive date range. Open it from **Statistics** on the
-  live flow card. Blue bars above zero
-  show imports and lilac bars below zero show exports. Dots highlight small exports.
+  live flow card. Two rings show what powered the home and where solar
+  production went. Above zero, the combined chart shows production (green),
+  battery discharge (light blue) and imports (lilac). Below zero it shows
+  home use (yellow), battery charge (blue) and exports (coral).
   In **Balance**, select a ribbon or device to inspect estimated routes
   based on hourly readings. The center shows battery charge and discharge.
   Their difference appears on the side. Routing does not change the meter
-  totals.
+  totals. When readings are incomplete, rings and routes use only the
+  intervals shared by all flows. Check coverage before comparing them
+  with individual meter totals.
   For Deye via Solarman, today's overview and day totals use daily energy
   counters on the configured inverter. Other periods use hourly changes
-  in lifetime counters from Home Assistant statistics. Missing readings
-  fall back to integrated power per direction. Five-minute charts show
+  in lifetime counters from Home Assistant statistics. For gaps, the add-on
+  checks hourly changes in daily counters before falling back to integrated
+  power per direction. Five-minute charts show
   power-derived energy, so the points can differ from the meter total.
   A dash means missing data, an asterisk marks incomplete coverage and ≈
   marks estimates from old hourly means. Available flows remain visible
   even when the balance cannot be reconciled.
-- **History** also shows daily data for 14 days, self-learning, import savings
+- **History** also shows daily data for 14 days, import savings
   and past recommendations. **Forecast before sunrise** shows the last forecast
   before the hour containing sunrise next to **Actual**. Missing daylight
   readings hide the full-day difference. Solcast totals require a forecast
@@ -1117,7 +1121,8 @@ Select **Solar Reserve** in the Home Assistant sidebar.
   limited hours can be evaluated. The savings table compares the plan,
   a replay with measured solar and load, and meter readings over complete
   24-hour windows with uninterrupted grid power.
-  At the bottom, **Maintenance and diagnostics** lets you load history,
+- **Learning** shows model status and automatic tuning.
+  **Maintenance and diagnostics** lets you load history,
   retrain models and download a diagnostics archive. The archive contains
   the site's coordinates. API keys are removed.
 - **Settings**: all parameters and sensors. Search matches names,

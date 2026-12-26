@@ -497,6 +497,7 @@ test('hourly solar keeps the forecast issued for a completed hour beside actuals
     {label:'15',forecast:{p50:1.3}},
   ]};
   const context = {
+    themeColor:require('./ui/shadow-theme.cjs'),
     day, chartDay:0, lastReport:null, PanelState:{todaySun:()=>null}, document:{getElementById:()=>element},
     chartOf:()=>({setOption:option=>{series=option.series;}}), EC:{}, TOOLTIP:{},
     displayNumber:String, t:String, copyFor:String, esc:String, forecastSummary:{}, chartFade(){},
@@ -647,6 +648,7 @@ test('daily solar diagnostics separate limited generation and observations and t
   const data = {sources:{}, agreement:'unknown', plan:12};
   const draw = () => {
     vm.runInNewContext(render+'; renderPvSources(data)', {
+      themeColor:require('./ui/shadow-theme.cjs'),
       data, document:{getElementById:()=>root}, copyFor:ru=>ru,
       displayNumber:(v,n)=>Number(v).toLocaleString('en',{maximumFractionDigits:n}), esc:String,
     });

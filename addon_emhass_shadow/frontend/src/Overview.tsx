@@ -252,10 +252,10 @@ export function Overview() {
             <div id="energy-totals"></div>
             <div id="energy-comparison" hidden></div>
             <div class="key energy-key">
-              <span style="--dot:#56dba5" data-i18n="ser_actual"></span>
+              <span style="--dot:var(--actual-solar)" data-i18n="ser_actual"></span>
               <span class="planned" style="--dot:var(--sun)" data-i18n="ser_forecast"></span>
-              <span style="--dot:#58cbff" data-i18n="ser_soc_actual"></span>
-              <span class="planned" style="--dot:#b8adff" data-i18n="ser_soc_plan"></span>
+              <span style="--dot:var(--actual-soc)" data-i18n="ser_soc_actual"></span>
+              <span class="planned" style="--dot:var(--planned-soc)" data-i18n="ser_soc_plan"></span>
               <span class="planned" data-i18n="reserve_line"></span>
             </div>
             <div class="echart" id="energy-chart"></div>

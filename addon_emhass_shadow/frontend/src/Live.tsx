@@ -1,13 +1,34 @@
+import { useComputed } from '@preact/signals';
 import styles from './Battery.module.css';
 import { selectTab } from './navigation';
-import { battery, readings, totals, type PortReading } from './readings';
-function wire(port?: PortReading) {
-  return {
-    class: (port?.moving ? 'moving ' : '') + (port?.reverse ? 'reverse' : ''),
-    style: { '--duration': port?.duration },
-  };
+import {
+  active,
+  battery,
+  gridOff,
+  ports,
+  soc,
+  splitLoad,
+  timestamp,
+  totals,
+  type PortName,
+} from './readings';
+
+function Wire({ name, path }: { name: PortName; path: string }) {
+  const motion = useComputed(() => {
+    const port = ports[name].value;
+    return (port?.moving ? 'moving ' : '') + (port?.reverse ? 'reverse' : '');
+  });
+  const duration = useComputed(() => ports[name].value?.duration);
+  return (
+    <g data-port={name} class={motion.value} style={{ '--duration': duration.value }}>
+      <path pathLength="104" d={path} />
+      <path class="signal" pathLength="104" d={path} />
+    </g>
+  );
 }
-function Port({ value }: { value?: PortReading }) {
+
+function Port({ name }: { name: PortName }) {
+  const value = ports[name].value;
   return (
     <b title={value?.title} data-arrow={value?.arrow}>
       {value?.text ?? '—'}
@@ -67,14 +88,32 @@ export function Battery() {
     </div>
   );
 }
+function Split() {
+  const split = splitLoad.value;
+  return (
+    <div id="power-split" hidden={!split}>
+      {split && (
+        <>
+          <span>
+            UPS <b>{split.ups}</b>
+          </span>
+          <span>
+            {split.label} <b>{split.other}</b>
+          </span>
+          {split.note && <span>{split.note}</span>}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function PowerFlow() {
-  const reading = readings.value;
   return (
     <div class="card full power-card">
       <div class="power-head">
         <h3 data-i18n="power_title"></h3>
-        <span id="power-time" class={reading.active ? 'active' : ''}>
-          {reading.time}
+        <span id="power-time" class={active.value ? 'active' : ''}>
+          {timestamp}
         </span>
         <button
           id="stats-open"
@@ -87,16 +126,16 @@ export function PowerFlow() {
       </div>
       <div class="power-caption" data-i18n="power_caption"></div>
       <div class="power-map">
-        <div class={'power-node' + (reading.solar?.outage ? ' grid-off' : '')} data-port="solar">
+        <div class="power-node" data-port="solar">
           <div class="power-top">
             <div>
               <span data-i18n="power_solar"></span>
-              <Port value={reading.solar} />
+              <Port name="solar" />
             </div>
             <svg viewBox="0 0 64 64" aria-hidden="true">
               <circle cx="41" cy="18" r="10" fill="currentColor" fill-opacity=".2" />
               <path d="M41 2v3m16 13h-3M25 18h3m2-11 2 2m20-2-2 2m3 20-2-2" />
-              <path d="M11 24h38l9 24H2Z" fill="#443924" />
+              <path d="M11 24h38l9 24H2Z" fill="var(--solar-panel)" />
               <path d="M8 32h43M5 40h49M24 24l-3 24m16-24 3 24M27 48v8m7-8v8m-15 0h23" />
             </svg>
           </div>
@@ -104,30 +143,17 @@ export function PowerFlow() {
             <div class="power-row">
               <span data-i18n="total_solar"></span>
               <strong>
-                <span data-total="solar">{totals.value.solar ?? '—'}</span>{' '}
-                <small data-i18n="unit_kwh"></small>
+                <span data-total="solar">{totals.solar}</span> <small data-i18n="unit_kwh"></small>
               </strong>
             </div>
           </div>
         </div>
         <div class="power-links" aria-hidden="true">
           <svg viewBox="0 0 400 200" preserveAspectRatio="none">
-            <g data-port="solar" {...wire(reading.solar)}>
-              <path pathLength="104" d="M0 50H105C150 50 125 100 180 100H200" />
-              <path class="signal" pathLength="104" d="M0 50H105C150 50 125 100 180 100H200" />
-            </g>
-            <g data-port="home" {...wire(reading.home)}>
-              <path pathLength="104" d="M400 50H295C250 50 275 100 220 100H200" />
-              <path class="signal" pathLength="104" d="M400 50H295C250 50 275 100 220 100H200" />
-            </g>
-            <g data-port="grid" {...wire(reading.grid)}>
-              <path pathLength="104" d="M0 150H105C150 150 125 100 180 100H200" />
-              <path class="signal" pathLength="104" d="M0 150H105C150 150 125 100 180 100H200" />
-            </g>
-            <g data-port="battery" {...wire(reading.battery)}>
-              <path pathLength="104" d="M400 150H295C250 150 275 100 220 100H200" />
-              <path class="signal" pathLength="104" d="M400 150H295C250 150 275 100 220 100H200" />
-            </g>
+            <Wire name="solar" path="M0 50H105C150 50 125 100 180 100H200" />
+            <Wire name="home" path="M400 50H295C250 50 275 100 220 100H200" />
+            <Wire name="grid" path="M0 150H105C150 150 125 100 180 100H200" />
+            <Wire name="battery" path="M400 150H295C250 150 275 100 220 100H200" />
           </svg>
           <div class="power-hub">
             <svg viewBox="0 0 32 40">
@@ -139,7 +165,7 @@ export function PowerFlow() {
           <div class="power-top">
             <div>
               <span data-i18n="power_home"></span>
-              <Port value={reading.home} />
+              <Port name="home" />
             </div>
             <svg viewBox="0 0 64 64" aria-hidden="true">
               <path d="M10 28v27h44V28L32 9Z" fill="currentColor" fill-opacity=".1" />
@@ -151,16 +177,16 @@ export function PowerFlow() {
             <div class="power-row">
               <span data-i18n="total_home"></span>
               <strong>
-                <span data-total="home">{totals.value.home ?? '—'}</span> <small data-i18n="unit_kwh"></small>
+                <span data-total="home">{totals.home}</span> <small data-i18n="unit_kwh"></small>
               </strong>
             </div>
           </div>
         </div>
-        <div class={'power-node' + (reading.grid?.outage ? ' grid-off' : '')} data-port="grid">
+        <div class={'power-node' + (gridOff.value ? ' grid-off' : '')} data-port="grid">
           <div class="power-top">
             <div>
               <span data-i18n="power_grid"></span>
-              <Port value={reading.grid} />
+              <Port name="grid" />
             </div>
             <svg viewBox="0 0 64 64" aria-hidden="true">
               <path d="M15 59 29 8h6l14 51M17 52l24-20-14-13m20 33L23 32l14-13M13 59h38M25 18h14M21 30h22" />
@@ -175,15 +201,13 @@ export function PowerFlow() {
             <div class="power-row">
               <span data-i18n="total_import"></span>
               <strong>
-                <span data-total="import">{totals.value.import ?? '—'}</span>{' '}
-                <small data-i18n="unit_kwh"></small>
+                <span data-total="import">{totals.import}</span> <small data-i18n="unit_kwh"></small>
               </strong>
             </div>
             <div class="power-row">
               <span data-i18n="total_export"></span>
               <strong>
-                <span data-total="export">{totals.value.export ?? '—'}</span>{' '}
-                <small data-i18n="unit_kwh"></small>
+                <span data-total="export">{totals.export}</span> <small data-i18n="unit_kwh"></small>
               </strong>
             </div>
           </div>
@@ -192,8 +216,8 @@ export function PowerFlow() {
           <div class="power-top">
             <div>
               <span data-i18n="power_battery"></span>
-              <span id="power-soc">{reading.soc}</span>
-              <Port value={reading.battery} />
+              <span id="power-soc">{soc}</span>
+              <Port name="battery" />
             </div>
             <svg viewBox="0 0 64 64" aria-hidden="true">
               <rect x="13" y="9" width="38" height="49" rx="6" fill="currentColor" fill-opacity=".12" />
@@ -205,38 +229,24 @@ export function PowerFlow() {
             <div class="power-row">
               <span data-i18n="total_charge"></span>
               <strong>
-                <span data-total="charge">{totals.value.charge ?? '—'}</span>{' '}
-                <small data-i18n="unit_kwh"></small>
+                <span data-total="charge">{totals.charge}</span> <small data-i18n="unit_kwh"></small>
               </strong>
             </div>
             <div class="power-row">
               <span data-i18n="total_discharge"></span>
               <strong>
-                <span data-total="discharge">{totals.value.discharge ?? '—'}</span>{' '}
-                <small data-i18n="unit_kwh"></small>
+                <span data-total="discharge">{totals.discharge}</span> <small data-i18n="unit_kwh"></small>
               </strong>
             </div>
           </div>
         </div>
       </div>
-      <div id="power-split" hidden={!reading.split}>
-        {reading.split && (
-          <>
-            <span>
-              UPS <b>{reading.split.ups}</b>
-            </span>
-            <span>
-              {reading.split.label} <b>{reading.split.other}</b>
-            </span>
-            {reading.split.note && <span>{reading.split.note}</span>}
-          </>
-        )}
-      </div>
+      <Split />
       <div
         id="totals-partial"
         class="power-caption"
         data-i18n="totals_partial"
-        hidden={!totals.value.partial}
+        hidden={!totals.partial.value}
       ></div>
     </div>
   );
