@@ -1,23 +1,8 @@
-import {journal as journalTable,savings as savingsTable} from './Indicators'
-import {esc} from './learningCards'
+import {savings as savingsTable} from './Indicators'
+import {esc, missText} from './format'
 import PanelState from './panel_state.cjs'
-import {copyFor, dispName, locale, pick, t} from './messages'
+import {copyFor, locale, t} from './messages'
 import {displayNumber, pct, pp, reportTime} from './runtime'
-
-function renderJournal(journal) {
-  const info = PanelState.journalSummary(journal);
-  document.getElementById('journal-info').textContent = info.top
-    ? t('journal_top',{id:info.top,n:info.count}) : journal.length ? '' : t('journal_none');
-  journalTable.value={rows:journal.slice().reverse().map(item => {
-    const soc = typeof item.expected === 'number';
-    const format = v => String(v) + (soc ? '%' : '');
-    const reason = soc ? t('reason_' + item.reason) : pick(item,'reason');
-    const label = [dispName(item.inverter), t('zone_n',{n:item.n}), t(soc?'journal_soc':'journal_flag')].join(' · ');
-    const change = format(item.before) + ' → ' + format(item.expected) + (item.attempts > 1 ? ' ×' + item.attempts : '');
-    const result = t('check_' + item.status) + (item.status === 'changed' ? ' · ' + format(item.observed) : '');
-    return [reportTime(item.time),label,change,reason,result];
-  })};
-}
 
 function renderSavings(days) {
   const savings=days.filter(d=>d.savings).reverse();
@@ -58,15 +43,6 @@ async function toggleArchive() {
   } finally {
     button.disabled = false;
   }
-}
-
-// "-1.5 kWh (-63%)", or that the inverter limited the panels that day.
-function missText(miss, unit) {
-  if (!miss) return "";
-  if (miss.partial) return t("miss_partial");
-  if (miss.limitedHours) return t("miss_limited");
-  const signed = (x, digits) => (x > 0 ? "+" : "") + displayNumber(x, digits);
-  return signed(miss.kwh, 1) + unit + (miss.pct == null ? "" : " (" + signed(miss.pct, 0) + "%)");
 }
 
 function renderDaily(days) {
@@ -126,4 +102,4 @@ function renderHistory(items) {
 }
 
 import {archiveDays,recentDays,setArchive} from "./runtime";
-export { missText, renderDaily, renderHistory, renderJournal, renderSavings, toggleArchive };
+export { renderDaily, renderHistory, renderSavings, toggleArchive };

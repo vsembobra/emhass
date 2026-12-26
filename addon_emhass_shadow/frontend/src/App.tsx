@@ -1,16 +1,8 @@
 import { Health, Notices } from './Indicators';
-import { cancelSettings, focusSettingError, saveSettings } from './editor';
-import { load, recalc, switchLang } from './runtime';
+import { load, recalc, switchLang, start, activateTab } from './runtime';
 import { Overview } from './Overview';
-import { Forecast } from './Forecast';
-import { Plan } from './Plan';
-import { History } from './History';
-import { Learning } from './Learning';
-import { Settings } from './Settings';
-import { Navigation, Panels } from './navigation';
+import { Navigation, Panels, views } from './navigation';
 import { useLayoutEffect } from 'preact/hooks';
-import { start, activateTab } from './runtime';
-import { settingsAction, jumpSettings } from './editor';
 
 export function App() {
   useLayoutEffect(start, []);
@@ -59,19 +51,9 @@ export function App() {
         ></button>
       </div>
       <Notices />
-      <Panels
-        activate={activateTab}
-        action={settingsAction}
-        jump={jumpSettings}
-        pages={{
-          now: <Overview />,
-          forecast: <Forecast />,
-          optimization: <Plan />,
-          history: <History />,
-          learning: <Learning />,
-          settings: <Settings />,
-        }}
-      />
+      <Panels activate={activateTab}>
+        <Overview />
+      </Panels>
       <dialog id="pv-change" class="card" aria-labelledby="pv-change-title"></dialog>
       <dialog id="chart-dialog" class="chart-dialog" aria-labelledby="chart-dialog-title">
         <div class="chart-dialog-head">
@@ -88,13 +70,13 @@ export function App() {
           type="button"
           hidden
           onClick={() => {
-            focusSettingError();
+            views.settings?.focusSettingError();
           }}
         ></button>
         <button
           id="save-settings"
           onClick={() => {
-            saveSettings();
+            views.settings?.saveSettings();
           }}
           data-i18n="btn_save"
         >
@@ -104,7 +86,7 @@ export function App() {
           id="cancel-settings"
           class="secondary"
           onClick={() => {
-            cancelSettings();
+            views.settings?.cancelSettings();
           }}
           data-i18n="btn_cancel"
         >

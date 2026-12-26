@@ -133,8 +133,121 @@ export async function checkInteractions(page, tab, mocks) {
     const previous = await $('#outage-status').textContent();
     Object.assign(report.reserve, { critical_load_kw: 1, duration_hours: hours, reserve_kwh: hours });
     await resume();
-    await page.waitForFunction((old) => document.querySelector('#outage-status').textContent !== old, previous);
+    await page.waitForFunction(
+      (old) => document.querySelector('#outage-status').textContent !== old,
+      previous,
+    );
     const expected = hours > 10 ? 'Недостаточно резерва' : 'Резерв обеспечен';
     assert.deepEqual(await reserve.allTextContents(), hours ? [expected] : []);
   }
+}
+
+export async function checkSplit(page, tab, mocks) {
+  const $ = (selector) => page.locator(selector);
+  const reload = async () => {
+    await page.reload();
+    await $('#energy-chart canvas').waitFor();
+  };
+  await page.unroute('**/api/latest');
+  await page.unroute('**/api/power_flow');
+  await reload();
+
+  // Simulate a slow module and a fast second selection.
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const forecast = '**/assets/Forecast-*.js';
+  await page.route(forecast, async (route) => {
+    await gate;
+    await route.fallback();
+  });
+  const pending = page.waitForResponse(forecast);
+  await tab('forecast');
+  await $('#view-forecast .tab-loading').waitFor();
+  await tab('learning');
+  await $('#learn-solar h3').waitFor();
+  release();
+  await pending;
+  await page.unroute(forecast);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await $('#view-learning').isVisible(), true);
+  assert.equal(await $('#view-forecast > *').count(), 0);
+
+  // Pointer intent can fetch the code, but must not open an editor or ask HA for options.
+  const requests = [];
+  const log = (r) => requests.push(new URL(r.url()).pathname);
+  page.on('request', log);
+  const prefetch = page.waitForResponse('**/assets/Settings-*.js');
+  await $('#tab-settings').dispatchEvent('pointerdown', { pointerType: 'touch' });
+  await prefetch;
+  assert.ok(!requests.some((path) => path.endsWith('/api/options')));
+  assert.equal(await $('#opts').count(), 0);
+  await tab('settings');
+  await $('#opts .optinput').first().waitFor({ state: 'attached' });
+  assert.equal(requests.filter((path) => /Settings-.*\.js$/.test(path)).length, 1);
+  page.off('request', log);
+
+  // A new entry hash means the add-on has been updated. Restore the chosen tab
+  // after a single reload, unless there is a draft to preserve.
+  const history = '**/assets/History-*.js';
+  let updated = true;
+  await page.route('**/ingress/', (r) => {
+    if (r.request().isNavigationRequest()) {
+      updated = false;
+      return r.fallback();
+    }
+    return r.fulfill({
+      contentType: 'text/html',
+      body: '<script type="module" src="./assets/panel-newbuild.js"></script>',
+    });
+  });
+  // Both modulepreload and import() may request the missing asset.
+  await page.route(history, (r) => (updated ? r.fulfill({ status: 404, body: '' }) : r.fallback()));
+  const reloaded = page.waitForEvent('load');
+  await tab('history');
+  await reloaded;
+  await $('#stats-chart canvas').waitFor();
+  assert.equal(await $('#tab-history').getAttribute('aria-selected'), 'true');
+
+  await reload();
+  await tab('settings');
+  const row = $('.flexload-row').first();
+  await row.evaluate((el) => (el.closest('details').open = true));
+  const power = row.locator('[data-field="power_kw"]');
+  await power.fill('8');
+  await $('#savebar').waitFor();
+  updated = true;
+  await tab('history');
+  await $('#view-history [role=alert]').waitFor();
+  await tab('settings');
+  assert.equal(await power.inputValue(), '8');
+  await $('#cancel-settings').click();
+  await page.unroute(history);
+  await page.unroute('**/ingress/');
+
+  // The Overview notice is available even before loading Settings.
+  await page.route('**/api/status', (r) =>
+    r.fulfill({
+      json: {
+        ...mocks['api/status'],
+        pv_notices: [{ name: 'East', before: 0, after: 4, date: '2026-10-11' }],
+      },
+    }),
+  );
+  await reload();
+  assert.equal(await $('#opts').count(), 0);
+  await $('#pv-start-notice button').click();
+  await $('#pv-editor .pv-inverter').first().waitFor();
+  await page.unroute('**/api/status');
+
+  // First-run stations still open the setup wizard.
+  await page.route('**/api/status', (r) =>
+    r.fulfill({ json: { ...mocks['api/status'], needs_setup: true } }),
+  );
+  await page.route('**/api/entities', (r) =>
+    r.fulfill({ json: { checks: [{ key: 'entity_load_power', entity: '' }] } }),
+  );
+  await page.reload();
+  await $('#view-settings[data-step="0"]').waitFor();
 }

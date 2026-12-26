@@ -1,10 +1,10 @@
 import {themeColor} from './theme'
 import {forecast as forecastSummary} from './Indicators'
-import {localTime} from './overviewCards'
-import {esc, fx} from './learningCards'
-import {HIDDEN, chartDay, dayChartGrid, displayNumber, lastReport, lastToday, savePrefs} from './runtime'
+import {EC, TOOLTIP, axisX, axisY, chartFade, chartOf, clockAt, legendStyle} from './chart'
+import {esc, fx, missText} from './format'
+import {chartDay, dayChartGrid, displayNumber, lastReport, lastToday} from './runtime'
 import PanelState from './panel_state.cjs'
-import {I18N, copyFor, locale, t} from './messages'
+import {copyFor, locale, pick, t} from './messages'
 
 // Hourly samples are indexed by UTC instant. Labels can repeat on a clock change.
 function surplusWindow(hours) {
@@ -24,10 +24,6 @@ function surplusWindow(hours) {
   return best;
 }
 
-
-const clockAt = ms => localTime(new Date(ms).toISOString());
-const chartFade = color => new echarts.graphic.LinearGradient(0,0,0,1,
-  [{offset:0,color:color+'66'},{offset:1,color:color+'04'}]);
 
 function renderSunStory(day) {
   const hours = day.hours, past = chartDay < 0;
@@ -242,19 +238,6 @@ function dailyPvAccuracy(d) {
 
 // When the summary tiles apply: the plan's first hour and its 24 h window,
 // in the site's time zone (the report's issue hour is UTC).
-function periodLine(r) {
-  const tz = (r.site && r.site.time_zone) || undefined;
-  const fmt = (ms, withDate) => new Date(ms).toLocaleString(locale(), Object.assign(
-    {timeZone: tz, hour: "2-digit", minute: "2-digit"},
-    withDate ? {day: "2-digit", month: "2-digit"} : {}));
-  const start = Date.parse(r.issue_utc);
-  const hour = start + 3600e3, end = start + 24 * 3600e3;
-  // The sun and load tiles count today when its hours are known (PanelState.plan).
-  const today = PanelState.plan(r, lastToday).solar.window === "today";
-  return t(today ? "period_line_today" : "period_line", {start: fmt(start, true), h0: fmt(start), h1: fmt(hour),
-    startD: fmt(start, true), endD: fmt(end, true), day: lastToday ? lastToday.date : ""});
-}
-
 const kw = v => v == null ? "—" : fx(v, 2) + " " + t("unit_kw");
 
 function hourHint(h, next) {
@@ -283,64 +266,6 @@ function hourHint(h, next) {
 }
 
 // Charts: Apache ECharts (bundled under vendor/, Apache-2.0).
-const EC = {solarActual:themeColor('actual-solar'),socActual:themeColor('actual-soc'),
-  socPlan:themeColor('planned-soc'),night:themeColor('night'),planCharge:themeColor('plan-charge'),
-  predicted:themeColor('sun-predicted'),socStart:themeColor('soc-start'),socEnd:themeColor('soc-end'),
-  socArea:themeColor('soc-area'),ink: themeColor('muted'), grid: themeColor('border'), text: themeColor('text'), surface: themeColor('card'),
-  forecast: themeColor('sun'), band: themeColor('forecast-band'), actual: themeColor('good'), soc: themeColor('accent'),
-  gridLine: themeColor('grid-in')};
-const TOOLTIP = {backgroundColor: themeColor('tooltip'), borderColor: themeColor('tooltip-border'), confine: true,
-  textStyle: {color: EC.text, fontSize: 13}, extraCssText: "border-radius:8px;max-width:min(320px,calc(100vw - 75px));white-space:normal"};
-
-function chartOf(id) {
-  const el = document.getElementById(id);
-  let chart = echarts.getInstanceByDom(el);
-  if (!chart) {
-    chart = echarts.init(el, null, {renderer: "canvas"});
-    chart.on("legendselectchanged", event => legendChanged(id, event));
-  }
-  return chart;
-}
-
-// Saved per chart kind under a language-independent series key ("ser_x" → "x").
-const chartKind = id => id.startsWith("daychart") ? "day" : id;
-function seriesKey(name) {
-  for (const lang of ["ru", "en"])
-    for (const key in I18N[lang]) if (key.startsWith("ser_") && I18N[lang][key] === name) return key.slice(4);
-  return null;
-}
-function legendChanged(id, event) {
-  const kind = chartKind(id), key = seriesKey(event.name);
-  if (!key) return;
-  if (kind === "day") {
-    for (const button of document.querySelectorAll("#day-layers button"))
-      button.setAttribute("aria-pressed", String(event.selected[button.textContent] !== false));
-  }
-  const hidden = new Set(HIDDEN[kind] || []);
-  if (event.selected[event.name]) hidden.delete(key); else hidden.add(key);
-  HIDDEN[kind] = [...hidden];
-  savePrefs({hidden: HIDDEN});
-}
-
-
-function legendStyle(names, kind) {
-  // One row always: on a phone it scrolls instead of wrapping over the plot.
-  const hidden = HIDDEN[kind] || [];
-  return {type: "scroll", data: names, top: 0, right: 8, itemWidth: 14, itemHeight: 8, itemGap: 14,
-    selected: Object.fromEntries(names.map(name => [name, !hidden.includes(seriesKey(name))])),
-    pageIconColor: EC.ink, pageTextStyle: {color: EC.ink},
-    textStyle: {color: EC.ink, fontSize: 12}, inactiveColor: themeColor('legend-inactive')};
-}
-function axisX(labels) {
-  return {type: "category", data: labels, boundaryGap: true,
-    axisLine: {lineStyle: {color: EC.grid}}, axisTick: {show: false}, axisLabel: {color: EC.ink}};
-}
-function axisY(min, max, unitName) {
-  return {type: "value", min, max, splitNumber: 2, name: unitName, nameGap: 8,
-    nameTextStyle: {color: EC.ink, align: "right"}, axisLabel: {color: EC.ink},
-    splitLine: {lineStyle: {color: EC.grid}}};
-}
-
 let HATCH = null;
 function hatch() {
   if (HATCH) return HATCH;
@@ -500,4 +425,60 @@ function dayOption(day, nowFraction, narrow, expanded = false, height = 385) {
 
 // The day of an api/day_charts answer with the moment its figures were read.
 
-export { EC, TOOLTIP, axisX, axisY, chartFade, chartOf, clockAt, dayOption, drawHourAxis, legendStyle, periodLine, positionHours, renderPvSources, renderSunStory };
+export { dayOption, drawHourAxis, positionHours, renderPvSources, renderSunStory };
+
+export function drawDay(day, data) {
+  renderSunStory(day);
+  const weekday = new Intl.DateTimeFormat(locale(), {weekday: "short", timeZone: "UTC"})
+    .format(new Date(day.date_iso + "T00:00:00Z"));
+  document.getElementById("day-label").textContent = (pick(day, "label") || weekday) + ", " + day.date;
+  document.getElementById("daynote").textContent = pick(data, "plan_note") || "";
+  const anyHour = flag => day.hours.some(h => h[flag]);
+  document.getElementById("legendhatch").hidden = !anyHour("throttled");
+  document.getElementById("legendcheap").style.display = anyHour("cheap") ? "" : "none";
+  document.getElementById("legendoutage").style.display = anyHour("outage") ? "" : "none";
+  const v = x => displayNumber(x);
+  const made = day.forecast_from || day.forecast_issued;
+  const fixed = t(day.forecast_from ? "day_forecast_first" : "day_forecast", {v: v(day.forecast_kwh)})
+    + (made ? " (" + t("forecast_made", {h: made}) + ")" : "");
+  let head;
+  if (chartDay < 0) {
+    const miss = day.forecast_from ? null
+      : PanelState.solarMiss(day.forecast_kwh, day.actual_kwh, day.hours.filter(h => h.throttled).length, day.pv_partial);
+    head = t("day_past", {f: fixed, a: v(day.actual_kwh), d: missText(miss, " " + t("unit_kwh")) || "—"});
+  } else {
+    head = fixed;
+    if (chartDay === 0) {
+      const sun = PanelState.todaySun(lastToday);
+      head += t("day_produced", {v: v(sun ? sun.producedKwh : day.actual_kwh ?? 0)});
+      if (sun) head += t("day_expected", {v: v(sun.pvKwh)});
+    }
+  }
+  document.getElementById("dayhead0").innerHTML = head;
+  const el = document.getElementById("daychart0");
+  const chart = chartOf("daychart0");
+  const option = dayOption(day, data.now_fraction || 0, el.offsetWidth < 520,
+    !!el.closest('#chart-dialog'), el.clientHeight);
+  chart.setOption(option, {replaceMerge:["series"]});
+  // Keep ECharts in charge of toggling and saved visibility. Native buttons wrap on small screens.
+  const layers = document.getElementById("day-layers");
+  const focused = layers.contains(document.activeElement) ? document.activeElement.textContent : null;
+  layers.replaceChildren();
+  let group;
+  for (const name of option.legend.data) {
+    if (!group || [t("ser_load_actual"), t("ser_grid_actual"), t("ser_soc_actual")].includes(name)) {
+      group = document.createElement("div");
+      layers.append(group);
+    }
+    const series = option.series.find(item => item.name === name);
+    const button = document.createElement("button");
+    button.textContent = name;
+    button.classList.toggle("bar-key", series.type === "custom");
+    button.style.setProperty("--sample", series.lineStyle?.type || "solid");
+    button.style.setProperty("--line", series.itemStyle.color);
+    button.setAttribute("aria-pressed", String(option.legend.selected[name]));
+    button.onclick = () => chart.dispatchAction({type:"legendToggleSelect",name});
+    group.append(button);
+    if (focused === name) button.focus({preventScroll:true});
+  }
+}

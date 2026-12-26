@@ -2,9 +2,11 @@ import {notices,health} from './Indicators'
 import PanelState from './panel_state.cjs'
 import {displayNumber, lastReport, lastStatus, lastToday, livePower, panelAccess, panelError, panelLoaded, panelOnline, renderBatteryGauge, renderEnergy, reportTime} from './runtime'
 import {copyFor, dispName, locale, t} from './messages'
-import {esc} from './learningCards'
-import {setupError} from './editor'
-import {renderPlan} from './planCards'
+import {esc} from './format'
+import {views} from './navigation'
+import {renderPlan} from './answers'
+
+export let planView;
 
 function renderOverview() {
   const s = PanelState.summary(lastReport, lastStatus);
@@ -44,7 +46,7 @@ function renderOverview() {
   if (!panelOnline) connection.querySelector('span').textContent = t(
     panelAccess === 401 ? 'connection_login' : panelAccess === 403 ? 'connection_denied' : 'connection_lost');
   if (panelError) alerts.push(t('panel_error',{v:panelError}));
-  if (setupError) alerts.push(t('settings_load_error'));
+  if (views.settings?.setupError) alerts.push(t('settings_load_error'));
   if (grid === 'off') alerts.push(t('outage_alert'));
   if (s.hasWriteErrors) alerts.push(t('write_alert'));
   if (s.reserveShortfallKwh > 0) alerts.push(t('reserve_shortfall',{v:displayNumber(s.reserveShortfallKwh)}));
@@ -67,8 +69,6 @@ function renderOverview() {
   document.getElementById('empty-now').hidden = !panelLoaded || !panelOnline || s.hasReport;
   document.getElementById('content').style.display = s.hasReport ? 'block' : 'none';
   document.getElementById('overview-details').hidden = !s.hasReport;
-  document.getElementById('optimization-content').hidden = !s.hasReport;
-  document.getElementById('optimization-empty').hidden = s.hasReport;
   renderBatteryLevel(s);
   const floorPct = Number((lastReport?.advisory || {}).current_floor_soc) * 100;
   const hasFloor = lastReport?.advisory?.current_floor_soc != null && floorPct >= 0 && floorPct <= 100;
@@ -82,7 +82,7 @@ function renderOverview() {
     hasFloor ? t('battery_floor_hint',{f:Math.round(floorPct)}) : '',
     range ? t('battery_today',{d:lastToday.date, min:Math.round(range.minPct), max:Math.round(range.maxPct)}) : '',
     s.hasReport ? t('snapshot_at',{v:reportTime(lastReport.issue_utc)}) : '']);
-  renderPlan(s, plan);
+  planView = renderPlan(s, plan);
   if (!document.getElementById('view-now').hidden && s.hasReport) renderEnergy(lastToday, livePower);
 }
 const kwhText = v => displayNumber(v);

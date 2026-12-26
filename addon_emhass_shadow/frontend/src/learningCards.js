@@ -1,10 +1,7 @@
+import {fx, share} from './format'
 import {learning} from './Training'
 import {I18N, LANG, copyFor, locale, pick, t} from './messages'
 import {displayNumber, lastStatus} from './runtime'
-
-function esc(v) {
-  return String(v ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-}
 
 function marginLabel(m) { return t("margin_hours", {v: Math.round(Number(m))}); }
 
@@ -15,13 +12,6 @@ function calibrationNote(c) {
   const left = Math.max(0, c.interval_days - c.days_since_full);
   return t("calib_next", {d: fx(c.days_since_full, 0), left: fx(left, 0)});
 }
-
-// A number with fixed decimals; "—" for a value the report does not carry
-// (a block stored by an older version may lack a field): one missing figure
-// must not take the whole page down.
-function fx(v, digits) { return typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : "—"; }
-
-function share(v) { return v == null ? "—" : Math.round(v * 100) + "%"; }
 
 function learningBadge(state, label) {
   const names = {
@@ -222,4 +212,4 @@ function renderLearning(r) {
   learning.value={schedule:renderTrainingSchedule(lastStatus,r),cards};
 }
 
-export { esc, fx, renderLearning, share };
+export { renderLearning };

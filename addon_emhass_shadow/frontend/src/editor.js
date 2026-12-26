@@ -1,9 +1,9 @@
 import {mountEntities,mountOptions,mountLoads} from './Fields'
 import {LANG, copyFor, pick, t, unit} from './messages'
 import PanelState from './panel_state.cjs'
-import {esc} from './learningCards'
+import {esc} from './format'
 import {displayNumber, lastReport, lastStatus, load, clearArrayCache, tiltDate} from './runtime'
-import {selectTab} from './navigation'
+import {firstRead} from './navigation'
 import {renderOverview} from './overviewCards'
 
 let lastSetup = {checks: [], groups: []};
@@ -1191,18 +1191,6 @@ function renderArrays(items, pending) {
   const edits = Object.fromEntries(pending.map(e=>[e.key,e.value]));
   const main = savedMainArray(meta);
   const arrays = meta.extra_pv_arrays.value || [];
-  const notices = document.getElementById('pv-start-notice');
-  const changes = meta.panel_start?.changes || {};
-  const pendingStarts = [main,...arrays].filter(a=>changes[a.mppt]);
-  notices.hidden = !pendingStarts.length;
-  notices.innerHTML = pendingStarts.map(a=>{
-    const {date,before,after} = changes[a.mppt];
-    return '<b>'+copyFor('Возможное подключение массива','Possible array installation')+
-      ' · '+esc(a.name)+' · '+esc(date)+' · '+displayNumber(before,2)+' → '+displayNumber(after,2)+
-      copyFor(' кВтп',' kWp')+'</b>';
-  }).join('')+
-    '<button class="secondary" data-open-arrays>'+
-    copyFor('Проверить даты','Review dates')+'</button>';
   const original = arrays.map(a=>({name:a.name,inverter:a.inverter||'',kwp:a.kwp,tilt_deg:a.tilt_deg,azimuth_deg:a.azimuth_deg,tilt_schedule:a.tilt_schedule||'',mppt:a.mppt||'',start:a.start||''}));
   root.innerHTML = stationSummary()+
     '<p class="muted">'+copyFor('Добавляйте массив к тому инвертору, куда подключены панели. Для каждой ориентации создайте отдельный массив.',
@@ -1519,7 +1507,7 @@ async function setSidebarLink(box) {
 async function loadSetup() {
   try {
     const readSetup = async url => {
-      const response = await fetch(url);
+      const response = await firstRead(url);
       if (!response.ok) throw new Error("Settings: " + response.status);
       const data = await response.json();
       if (data.error) throw new Error(data.error);
@@ -1537,8 +1525,7 @@ async function loadSetup() {
     renderGuide();
     if (!offeredSetup && lastSetup.groups.length && lastSetup.checks.length) {
       offeredSetup = true;
-      if (PanelState.stationCheck(lastSetup).fresh && !document.getElementById('view-now').hidden) {
-        selectTab('settings');
+      if (PanelState.stationCheck(lastSetup).fresh) {
         showSetupStep(0);
       }
     }

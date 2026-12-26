@@ -7,7 +7,9 @@ const path = require('node:path');
 const echarts = require('../../addon_emhass_shadow/app/vendor/echarts.min.js');
 const read = file=>fs.readFileSync(path.join(__dirname,'../../addon_emhass_shadow/frontend/src',file),'utf8');
 const html = read('forecastCharts.js');
-const source = html.slice(html.indexOf('const EC ='), html.indexOf('export { EC'));
+const shared = read('chart.js');
+const source = shared.slice(shared.indexOf('const EC ='), shared.indexOf('export { EC')) +
+  html.slice(html.indexOf('let HATCH'),html.indexOf('export { dayOption'));
 const context = {themeColor:require('./shadow-theme.cjs'),echarts, HIDDEN:{}, I18N:{ru:{},en:{}}, t:key=>key, esc:String, resizeCharts(){}, window:{addEventListener(){}}};
 const ui = read('runtime.js');
 const plan = read('planCards.js');
@@ -87,7 +89,7 @@ test('phone chart keeps power, SOC and time labels apart after rotation or openi
 
 test('solar surplus skips the partial hour, outages and missing load', () => {
   const scope = {};
-  vm.runInNewContext(html.slice(html.indexOf('function surplusWindow('), html.indexOf('const clockAt')), scope);
+  vm.runInNewContext(html.slice(html.indexOf('function surplusWindow('), html.indexOf('function renderSunStory')), scope);
   const hours = [8,9,10,11,12,13,14].map(i=>({
     start_utc:new Date(i*3600000).toISOString(), forecast:{p50:3},load_forecast_kw:1,
   }));
@@ -110,7 +112,7 @@ test('battery schedule groups contiguous changes from the initial reading', () =
 
 test('live readings update only the current hour, leaving energy and forecasts intact', () => {
   const scope = {};
-  vm.runInNewContext(ui.slice(ui.indexOf('function updateCurrentReadings('), ui.indexOf('let shadeData')), scope);
+  vm.runInNewContext(ui.slice(ui.indexOf('function updateCurrentReadings('), ui.indexOf('function translate(')), scope);
   const current = {current:true,actual_kw:.3,forecast:{p50:2}};
   const day = {hours:[{past:true,actual_kw:1},current,{forecast:{p50:3}}]};
   const power = {solar:1.2,home:.4,grid:0,soc:58};

@@ -72,7 +72,7 @@ for (const failure of ['http', 'payload']) {
     const context = {
       lastSetup: original, console:{error(){}}, renderOverview(){}, setupError:false,
       renderEntities(value){ rendered.push(value); }, renderOptions(value){ rendered.push(value); },
-      fetch: async url => ({ok:failure !== 'http', json:async()=> failure === 'payload'
+      firstRead: async url => ({ok:failure !== 'http', json:async()=> failure === 'payload'
         ? {error:'Supervisor unavailable',checks:[]} : {groups:[],checks:[]}})
     };
     await vm.runInNewContext(setupFunction+'\nloadSetup()',context);
@@ -83,6 +83,10 @@ for (const failure of ['http', 'payload']) {
 const uiSource = fs.readFileSync(require('node:path').join(__dirname,'../addon_emhass_shadow/frontend/src/forecastCharts.js'),'utf8');
 const runtime = fs.readFileSync(require.resolve('../addon_emhass_shadow/frontend/src/runtime.js'),'utf8');
 const saveFunction = editor.slice(editor.indexOf('async function saveSettings()'),editor.indexOf('function initEntityPicker()'))+
+  ['shade','arrays'].map(name=>{
+    const code=fs.readFileSync(require.resolve('../addon_emhass_shadow/frontend/src/'+name+'.js'),'utf8');
+    return code.slice(code.indexOf('function clear'),code.indexOf('function translate'));
+  }).join('\n')+'\nconst views={forecast:{clearShade},history:{clearYield}};\n'+
   runtime.slice(runtime.indexOf('function clearArrayCache()'),runtime.indexOf('export { clearArrayCache'));
 for (const entity of [true,false]) {
   test('successful reset is acknowledged for '+(entity ? 'entity' : 'scalar')+' settings', async () => {

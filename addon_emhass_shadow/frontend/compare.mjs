@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import fs from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 const [baseline, source, energy, out, count = '7', mode = 'both'] = process.argv.slice(2);
 const station = JSON.parse(fs.readFileSync(source)),
@@ -38,6 +39,7 @@ if (process.env.PANEL_OPTIONS) mocks['api/options'] = JSON.parse(fs.readFileSync
 if (process.env.PANEL_DAY) mocks['api/day_charts'] = JSON.parse(fs.readFileSync(process.env.PANEL_DAY));
 mocks['api/entities'].checks = station.data.entity_checks || [];
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const widths = (process.env.PANEL_WIDTHS || '1280,390').split(',').map(Number);
 const results = [],
   assets = new Map();
 fs.mkdirSync(out, { recursive: true });
@@ -61,14 +63,22 @@ async function run(version, width, first) {
   await page.addInitScript(() => {
     window.EventSource = undefined;
   });
-  let bytes = 0;
+  let bytes = 0,
+    gzip = 0;
+  const requests = [];
+  const files = [];
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
     const key = url.pathname.slice('/ingress/'.length) || 'panel.html';
     if (/^[\w./-]+\.(js|html|css)$/.test(key) && !key.includes('..')) {
       const file = dir + '/' + key;
-      if (!assets.has(file)) assets.set(file, fs.readFileSync(file));
-      const body = assets.get(file);
+      if (!assets.has(file)) {
+        const body = fs.readFileSync(file);
+        assets.set(file, { body, size: gzipSync(body).length });
+      }
+      const { body, size } = assets.get(file);
+      files.push(key);
+      gzip += size;
       bytes += body.length;
       return route.fulfill({
         body,
@@ -77,6 +87,7 @@ async function run(version, width, first) {
           ';charset=utf-8',
       });
     }
+    requests.push(key);
     const json = key === 'api/energy' ? periods[url.searchParams.get('period')] || periods.week : mocks[key];
     return route.fulfill(json ? { json } : { status: 404, body: '{}' });
   });
@@ -94,8 +105,16 @@ async function run(version, width, first) {
       document.querySelector('#loading-now')?.hidden,
   );
   if (process.env.PANEL_DAY) await page.waitForSelector('#energy-chart canvas');
-  if (process.env.PANEL_OPTIONS) await page.waitForSelector('#opts .optinput', { state: 'attached' });
+
   const start = await frames();
+  const boot = { bytes, gzip, nodes: await page.locator('*').count(), requests: requests.length };
+  if (version === 'new') {
+    assert.equal(files.filter((f) => f.startsWith('assets/') && !f.startsWith('assets/panel-')).length, 0);
+    assert.equal(await page.locator('main > [hidden] > *').count(), 0);
+    assert.ok(
+      !requests.some((key) => ['api/entities', 'api/options', 'api/addon', 'api/energy'].includes(key)),
+    );
+  }
   const js =
     (await session.send('Performance.getMetrics')).metrics.find((m) => m.name === 'ScriptDuration').value *
     1000;
@@ -133,29 +152,45 @@ async function run(version, width, first) {
   const other = {};
   for (const name of ['optimization', 'settings', 'forecast']) {
     const click = await tab(name);
-    await page.waitForSelector('#view-' + name + ':not([hidden])');
+    await page.waitForSelector('#view-' + name + ':not([hidden]) > :not(.tab-loading)', {
+      state: 'attached',
+    });
+    if (name === 'optimization') await page.waitForSelector('#optimization-content');
+    if (name === 'settings' && process.env.PANEL_OPTIONS)
+      await page.waitForSelector('#opts .optinput', { state: 'attached' });
     if (name === 'forecast' && process.env.PANEL_DAY) await page.waitForSelector('#daychart0 canvas');
     other[name] = (await frames()) - click;
     await snapshot(name);
   }
+  const allBytes = bytes;
+  const back = await tab('history');
+  await page.waitForSelector('#stats-chart canvas');
+  const revisit = (await frames()) - back;
+  await tab('forecast');
+  if (version === 'new') {
+    assert.equal(bytes, allBytes, 'revisiting a tab must reuse the module and styles');
+    for (const key of ['api/options', 'api/entities', 'api/energy'])
+      assert.equal(requests.filter((r) => r === key).length, 1, key);
+  }
   if (first && process.env.PANEL_SMOKE) {
-    const { checkInteractions } = await import('./interactions.mjs');
+    const { checkInteractions, checkSplit } = await import('./interactions.mjs');
     await checkInteractions(page, tab, mocks);
+    await checkSplit(page, tab, mocks);
   }
   assert.deepEqual(errors, []);
-  const row = { version, width, bytes, start, js, history, learning, ...other };
+  const row = { version, width, ...boot, start, js, history, learning, ...other, revisit, allBytes };
   console.log(JSON.stringify(row));
   results.push(row);
   await page.close();
 }
 try {
-  for (const width of [1280, 390])
+  for (const width of widths)
     for (let i = 0; i < Number(count); i++) {
       for (const v of i % 2 ? ['new', 'old'] : ['old', 'new'])
         if (mode === 'both' || v === mode) await run(v, width, i === 0);
     }
   fs.writeFileSync(out + '/metrics.json', JSON.stringify(results, null, 2));
-  for (const width of [1280, 390]) {
+  for (const width of widths) {
     const summary = {};
     for (const version of ['old', 'new']) {
       const rows = results.filter((row) => row.version === version && row.width === width);

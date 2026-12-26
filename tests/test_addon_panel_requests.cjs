@@ -23,7 +23,7 @@ test('overview and saved line preferences do not request the history tab', async
       return {ok:true, json:async () => data[url] || null};
     },
     LANG:'en', langRead:()=>null, chartDay:0, dayRequest:0, lastReport:null, panelOnline:true,
-    renderDayCharts:noop, renderOverview:noop, renderStatus:noop, renderTilt:noop,
+    views:{}, renderDayCharts:noop, renderOverview:noop, renderStatus:noop, renderTilt:noop,
     renderPvSources:noop, renderJournal:noop, lastDayData:null, panelLoaded:false,
   };
   runInNewContext(section('let HIDDEN =', 'function renderStatus('), page);
@@ -46,6 +46,7 @@ test('overlapping requests share a single history refresh and later visits see n
   // Exercise the same query function with an isolated, uncached client.
   page.QueryClient = class { fetchQuery({queryFn}){return queryFn({});} };
   runInNewContext(read('queries.ts').replace(/^import .*$/m,'').replace('export function','function'),page);
+  page.views={history:page};
   runInNewContext(section('let historyData, historyRequest', 'const pct = v =>'), page);
   await Promise.all([page.loadHistory(), page.loadHistory()]);
   assert.deepEqual(requests, ['api/history','api/metrics','api/daily']);
@@ -67,8 +68,7 @@ test('maintenance actions wait for completion and restore the button on a failed
         return {json:async ()=>({running:requests.length === 2})};
       },
     };
-    runInNewContext(section('async function runJob(', 'function render(r)') +
-      section('function recalc()', 'const todayOf'), page);
+    runInNewContext(section('async function runJob(', 'const todayOf'), page);
     await page[action]();
     assert.deepEqual(requests, [['api/'+endpoint,'POST'],['api/status','GET'],['api/status','GET']]);
     assert.equal(button.disabled,false);
@@ -93,7 +93,7 @@ function overview() {
     },
     panelOnline:true, panelLoaded:false, panelAccess:0, panelError:'', lastSetup:{groups:[]}, setupError:false,
     chartDay:0, dayRequest:0, lastReport:null, lastStatus:{}, lastDayData:null,
-    renderDayCharts:noop, renderOverview:noop, renderStatus:noop, renderTilt:noop,
+    views:{}, renderDayCharts:noop, renderOverview:noop, renderStatus:noop, renderTilt:noop,
     renderPvSources:noop, renderJournal:noop, refreshPower:noop, render:noop,
   };
   runInNewContext(section('let HIDDEN =', 'function renderStatus('), page);
@@ -189,7 +189,8 @@ function learningPage(data={}, retrain={}) {
   };
   runInNewContext(section('const I18N =', 'const UNITS_EN', read('messages.js')) +
     section('function t(key, vars)', '// Extra unit', read('messages.js')) +
-    section('function esc(v)', 'export {', read('learningCards.js')),context);
+    section('function esc(v)', 'export {', read('format.js')) +
+    section('function marginLabel', 'export {', read('learningCards.js')),context);
   context.renderLearning({data});
   const {cards,schedule}=context.learning.value;
   return name=>name==='schedule'?schedule:name==='state'?schedule.badge:name==='issues'?schedule.messages:cards[name];

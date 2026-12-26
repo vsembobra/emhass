@@ -1,5 +1,7 @@
 """The panel's chart library is bundled and served by the add-on itself."""
 
+import gzip
+import re
 import sys
 import threading
 import urllib.request
@@ -15,42 +17,63 @@ sys.path.insert(0, str(ADDON / "app"))
 import main  # noqa: E402
 
 
-@pytest.mark.parametrize("asset", ["panel.css", "panel.js"])
-def test_panel_modules_are_served_locally(asset):
-    panel = (ADDON / "app" / "panel.html").read_text()
-    assert f'"{asset}"' in panel
-    mime = "text/css" if asset.endswith(".css") else "application/javascript"
+def test_split_panel_assets_are_served_locally():
+    app = ADDON / "app"
+    html = (app / "panel.html").read_text()
+    assert 'type="module"' in html and "cdn" not in html.lower()
+    assert "./vendor/echarts.min.js?v=" in html
+    assert b"Apache License" in (app / "vendor" / "LICENSE").read_bytes()
+    assert b"5.5.1" in (app / "vendor" / "echarts.min.js").read_bytes()
+    assets = [asset for asset in (app / "assets").iterdir() if asset.suffix in {".js", ".css"}]
+    entry = next(f for f in assets if f.match("panel-*.js")).read_text()
+    for tab in ("Settings", "History", "Plan", "Learning", "Forecast"):
+        assert any(f.match(tab + "-*.js") for f in assets)
+    for asset in assets:
+        assert re.fullmatch(r"[\w-]+-[\w-]{8}\.(js|css)", asset.name)
+        if asset.name.startswith("panel-"):
+            assert f'"./assets/{asset.name}"' in html
+        else:
+            assert asset.name not in html and asset.name in entry
     server = ThreadingHTTPServer(("127.0.0.1", 0), main.Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        url = f"http://127.0.0.1:{server.server_address[1]}/{asset}"
-        with urllib.request.urlopen(url, timeout=10) as response:
-            assert response.headers["Content-Type"].startswith(mime)
-            assert response.read() == (ADDON / "app" / asset).read_bytes()
-            # Never served from the browser cache: an old script next to a
-            # new page fails there, and the panel showed "no connection".
+        base = f"http://127.0.0.1:{server.server_address[1]}/"
+        with urllib.request.urlopen(base, timeout=5) as response:
             assert response.headers["Cache-Control"] == "no-cache"
+            assert response.read().decode() == html
+        for asset in [*assets, app / "vendor" / "echarts.min.js"]:
+            url = base + asset.relative_to(app).as_posix() + "?v=test"
+            mime = "text/css" if asset.suffix == ".css" else "application/javascript"
+            with urllib.request.urlopen(url, timeout=5) as response:
+                assert response.headers["Content-Type"].startswith(mime)
+                assert response.read() == asset.read_bytes()
+                assert "immutable" in response.headers["Cache-Control"]
+                assert response.headers["Vary"] == "Accept-Encoding"
+            request = urllib.request.Request(url, headers={"Accept-Encoding": "br, gzip"})
+            with urllib.request.urlopen(request, timeout=5) as response:
+                assert response.headers["Content-Encoding"] == "gzip"
+                assert gzip.decompress(response.read()) == asset.read_bytes()
+        for path in ("assets/History-00000000.js", "assets/../main.py", "assets/main.py"):
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                urllib.request.urlopen(base + path, timeout=5)
+            assert exc.value.code == 404
     finally:
         server.shutdown()
         server.server_close()
 
 
-def test_echarts_is_bundled_and_served_offline():
-    panel = (ADDON / "app" / "panel.html").read_text(encoding="utf-8")
-    assert '<script defer src="vendor/echarts.min.js"></script>' in panel
-    assert "cdn" not in panel.lower()  # no internet needed to draw the charts
-    server = ThreadingHTTPServer(("127.0.0.1", 0), main.Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        url = f"http://127.0.0.1:{server.server_address[1]}/vendor/echarts.min.js"
-        with urllib.request.urlopen(url, timeout=10) as response:
-            body = response.read()
-            assert response.headers["Content-Type"].startswith("application/javascript")
-            assert "max-age" in response.headers["Cache-Control"]
-        assert b"5.5.1" in body and b"Apache License" in (ADDON / "app" / "vendor" / "LICENSE").read_bytes()
-    finally:
-        server.shutdown()
+def test_static_compression_respects_gzip_opt_out():
+    assert not main._accepts_gzip("gzip;q=0, br")
+    assert not main._accepts_gzip("deflate, gzip; q=0.00")
+    assert main._accepts_gzip("GZip; q=0.5")
+
+
+def test_overview_shows_pending_array_dates_without_loading_editor(monkeypatch):
+    opts = {"panel_name": "East", "panel_mppt": "sensor.east", "_pv_starts": {"sensor.east": "2026-10-11"}}
+    change = {"date": "2026-10-11", "before": 0, "after": 4}
+    monkeypatch.setattr(main.pv_periods, "notices", lambda opts: {"sensor.east": change})
+    assert main._pv_notices(opts) == [{"name": "East", **change}]
+    assert main._pv_notices({}) == []
 
 
 SRC = ADDON / "frontend" / "src"
@@ -84,7 +107,9 @@ def test_figures_missing_from_a_stored_block_do_not_break_the_page():
     """`x.toFixed` on a field an older stored block lacks threw and took the
     whole page down: every figure goes through fx(), which prints a dash."""
     panel = (SRC / "learningCards.js").read_text(encoding="utf-8")
-    assert panel.count(".toFixed(") == 1  # inside fx() itself
+    assert ".toFixed(" not in panel
+    panel = (SRC / "format.js").read_text(encoding="utf-8")
+    assert panel.count(".toFixed(") == 1
     assert 'function fx(v, digits) { return typeof v === "number"' in panel
 
 

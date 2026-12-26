@@ -1,3 +1,4 @@
+import './Learning.css';
 import { TrainingCard, Schedule } from './Training';
 import { backfillNow, retrainNow } from './runtime';
 
@@ -63,3 +64,6 @@ export function Learning() {
     </>
   );
 }
+
+export { Learning as Page };
+export { renderLearning } from './learningCards';

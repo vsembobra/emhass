@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import re
 import sys
 import threading
 from pathlib import Path
@@ -290,8 +291,12 @@ def test_panel_stays_accessible_during_search_and_save_is_explicit(monkeypatch, 
     base = f"http://127.0.0.1:{server.server_address[1]}"
     try:
         with urllib.request.urlopen(base + "/", timeout=2) as response:
-            assert b'src="panel.js"' in response.read()
-        with urllib.request.urlopen(base + "/panel.js", timeout=2) as response:
+            entry = re.search(rb'src="\./(assets/panel-[\w-]+\.js)"', response.read())[1].decode()
+        with urllib.request.urlopen(base + "/" + entry, timeout=2) as response:
+            bundle = response.read()
+            assert b"api/discovery" not in bundle
+            editor = re.search(rb"Settings-[\w-]+\.js", bundle)[0].decode()
+        with urllib.request.urlopen(base + "/assets/" + editor, timeout=2) as response:
             assert b"api/discovery" in response.read()
         with urllib.request.urlopen(
             urllib.request.Request(base + "/api/discovery", data=b"{}"), timeout=2

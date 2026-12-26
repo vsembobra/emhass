@@ -1,6 +1,7 @@
+import './Plan.css';
 import { Rows, PlanFigures, loadSchedule, gridSchedule, journal } from './Indicators';
 
-import { drawPlanDetails } from './runtime';
+import { drawPlanDetails } from './planCards';
 export function Plan() {
   return (
     <>
@@ -196,3 +197,6 @@ export function Plan() {
     </>
   );
 }
+
+export { Plan as Page };
+export * from './planCards';

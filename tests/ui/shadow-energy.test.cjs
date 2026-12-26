@@ -124,7 +124,7 @@ test('period switches keep the last chart mounted and ignore obsolete responses'
     mountDates(){},energyTotals:{},energySummary:{},comparison:{},
     document:{getElementById:element,documentElement:{}},
     getComputedStyle:()=>({getPropertyValue:()=> '#ffffff'}),
-    fetch:()=>new Promise(resolve=>pending.push(resolve)),
+    firstRead:()=>new Promise(resolve=>pending.push(resolve)),
   };
   // No canvas is needed to test the controls and the request lifecycle.
   vm.runInNewContext(code.slice(code.indexOf('const EnergyStats'),code.indexOf('export { EnergyStats'))+';this.stats=EnergyStats;',scope);

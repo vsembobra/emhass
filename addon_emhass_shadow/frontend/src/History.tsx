@@ -1,6 +1,7 @@
+import './History.css';
 import { Totals, Summary } from './EnergyControls';
 import { Savings } from './Indicators';
-import { selectYieldRange, setYieldMode } from './runtime';
+import { selectYieldRange, setYieldMode } from './arrays';
 import { toggleArchive } from './reports';
 
 export function History() {
@@ -77,8 +78,12 @@ export function History() {
                 <th data-i18n="th_day">День</th>
                 <th data-i18n="th_autonomy" data-hint="hint_autonomy"></th>
                 <th data-i18n="th_generation" data-hint="hint_generation"></th>
-                <th class="e-home" data-i18n="th_consumption">Потребление</th>
-                <th class="e-import" data-i18n="th_from_grid">Из сети</th>
+                <th class="e-home" data-i18n="th_consumption">
+                  Потребление
+                </th>
+                <th class="e-import" data-i18n="th_from_grid">
+                  Из сети
+                </th>
                 <th data-i18n="th_pv_plan" data-hint="hint_pv_plan">
                   Прогноз до восхода
                 </th>
@@ -96,8 +101,12 @@ export function History() {
                 <th data-i18n="th_curtailment_loss" data-hint="hint_curt_loss">
                   Не использовано
                 </th>
-                <th class="e-charge" data-i18n="th_batt_charge">Заряд</th>
-                <th class="e-discharge" data-i18n="th_batt_discharge">Разряд</th>
+                <th class="e-charge" data-i18n="th_batt_charge">
+                  Заряд
+                </th>
+                <th class="e-discharge" data-i18n="th_batt_discharge">
+                  Разряд
+                </th>
                 <th data-i18n="th_min_soc" data-hint="hint_min_soc">
                   Мин. заряд
                 </th>
@@ -200,3 +209,9 @@ export function History() {
     </>
   );
 }
+
+export { History as Page };
+export { EnergyStats } from './panel_energy';
+export { readHistory } from './queries';
+export { renderHistory, renderDaily, renderSavings } from './reports';
+export { loadArrayEnergy, clearYield, translateYield } from './arrays';

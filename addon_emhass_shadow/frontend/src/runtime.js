@@ -1,15 +1,11 @@
 import {notices} from './Indicators'
-import {readHistory} from './queries'
-import {esc, fx, renderLearning} from './learningCards'
-import {LANG, copyFor, langRead, langWrite, locale, pick, t} from './messages'
+import {restoreTab, selectTab, views} from './navigation'
+import {esc} from './format'
+import {LANG, copyFor, langRead, langWrite, locale, t} from './messages'
 import PanelState from './panel_state.cjs'
 import {active, battery, ports, publish, soc, splitLoad, timestamp, totals} from './readings'
 import {renderBatteryLevel, renderLoadControl, renderOverview} from './overviewCards'
-import {EC, TOOLTIP, axisX, axisY, chartOf, dayOption, drawHourAxis, periodLine, positionHours, renderPvSources, renderSunStory} from './forecastCharts'
-import {addonInfo, initEntityPicker, lastSetup, loadAddonInfo, loadSetup, renderAddonInfo, renderEntities, renderOptions, updateTiltPreviews} from './editor'
-import {EnergyStats} from './panel_energy'
-import {labelTableCells, renderFloorProfile, renderOptimizer, renderPlanAdvice, renderReportGroups} from './planCards'
-import {missText, renderDaily, renderHistory, renderJournal, renderSavings} from './reports'
+import {EC, TOOLTIP, axisX, axisY, chartOf} from './chart'
 
 let panelLoaded = false, panelAccess = 0;
 let lastReport = null, lastStatus = {}, lastToday = null, panelOnline = true, panelError = '';
@@ -191,9 +187,9 @@ function renderPower(power, live = false, at = new Date()) {
     const h = displayedDay.hours.find(x=>x.current);
     const redrawSun = h && (h.live_kw !== power.solar || h.load_actual_kw !== power.home);
     if (h && updateCurrentReadings(displayedDay,power)) {
-      if (redrawSun) renderSunStory(displayedDay);
+      if (redrawSun) views.forecast.renderSunStory(displayedDay);
       const el = document.getElementById('daychart0');
-      const opt = dayOption(displayedDay, (Date.now()-Date.parse(h.start_utc))/3600000,
+      const opt = views.forecast.dayOption(displayedDay, (Date.now()-Date.parse(h.start_utc))/3600000,
         el.offsetWidth<520, !!el.closest('#chart-dialog'), el.clientHeight);
       chartOf('daychart0').setOption({series:opt.series,animationDurationUpdate:0});
     }
@@ -227,7 +223,7 @@ function tiltDate(day, year=false) {
 function renderTilt(state) {
   const card = document.getElementById('tilt-reminder');
   const log = document.getElementById('tilt-log');
-  if (document.querySelector('#pv-editor .tilt-manual input:checked')) updateTiltPreviews();
+  if (document.querySelector('#pv-editor .tilt-manual input:checked')) views.settings.updateTiltPreviews();
   const rows = (state?.rows || []).filter(r=>r.pending || r.soon);
   const due = rows.filter(r=>r.pending);
   card.hidden = !rows.length;
@@ -295,7 +291,7 @@ function renderTilt(state) {
       if (!response.ok) throw Error();
       lastStatus.tilt = await response.json();
       renderTilt(lastStatus.tilt);
-      shadeData = null; shadeUntil = 0; shadeRequest++;
+      views.forecast?.clearShade();
       message.textContent = copyFor('Изменение записано. Обновляем прогноз…','Change saved. Refreshing forecast…');
       setTimeout(()=>{message.textContent='';load();},5000);
     } catch {
@@ -430,7 +426,7 @@ function resizeCharts() {
       }
     }
     if (chart.getWidth() !== el.clientWidth || chart.getHeight() !== el.clientHeight) chart.resize();
-    if (el.id === 'sun-curve') drawHourAxis(chart);
+    if (el.id === 'sun-curve') views.forecast.drawHourAxis(chart);
   });
 }
 let expandedChart = null;
@@ -461,17 +457,43 @@ function restoreChart() {
   resizeCharts();
   button.focus({preventScroll:true});
 }
-function activateTab(name) {
+function activateTab(name, first, scroll) {
   if (window.matchMedia('(max-width:640px)').matches) window.scrollTo(0,0);
-  refreshPower();
-  if(name==='forecast'){
-    if (pendingDay) renderDayCharts(pendingDay.data,pendingDay.id,pendingDay.updateOverview);
-    positionHours();
-    loadShadeMap();
+  const root = document.getElementById('view-'+name);
+  if (first && name !== 'now') {
+    translate(root);
+    root.querySelectorAll('[data-expand-chart]').forEach(button=>{
+      button.addEventListener('click',()=>expandChart(button));
+    });
   }
-  if (name === 'optimization') drawPlanDetails();
-  if (name === 'learning') renderLearning(lastReport || {});
-  if (name === 'history') { loadHistory(); EnergyStats.load(); loadArrayEnergy(); }
+  refreshPower();
+  if (name === 'forecast') {
+    if (first) {
+      const layers = document.getElementById('toggle-layers');
+      layers.addEventListener('click',()=>{
+        layers.setAttribute('aria-expanded',String(layers.getAttribute('aria-expanded') !== 'true'));
+        resizeCharts();
+      });
+    }
+    views.forecast.renderPvSources(lastReport?.data?.pv_sources);
+    if (chartDay !== 0) loadDayChart();
+    else if (pendingDay) renderDayCharts(pendingDay.data,pendingDay.id,pendingDay.updateOverview);
+    views.forecast.positionHours();
+    views.forecast.loadShadeMap();
+  }
+  if (name === 'optimization') views.optimization.renderOptimization();
+  if (name === 'learning') renderStatus(lastStatus);
+  if (name === 'history') { loadHistory(); views.history.EnergyStats.load(); views.history.loadArrayEnergy(); }
+  if (name === 'settings') {
+    const editor = views.settings;
+    if (first) {
+      editor.initEntityPicker();
+      editor.loadAddonInfo();
+    }
+    if (first || editor.setupError) {
+      editor.loadSetup().then(() => {if (scroll && !root.hidden) editor.jumpSettings(scroll);});
+    } else if (scroll) editor.jumpSettings(scroll);
+  } else if (scroll) document.getElementById(scroll)?.scrollIntoView();
   if (name === 'now' && lastReport) renderEnergy(lastToday, livePower);
   resizeCharts();
 }
@@ -485,14 +507,6 @@ function stepDay(delta) {
 }
 
 function initPanelNavigation() {
-  const layers = document.getElementById('toggle-layers');
-  layers.addEventListener('click',()=>{
-    layers.setAttribute('aria-expanded',String(layers.getAttribute('aria-expanded') !== 'true'));
-    resizeCharts();
-  });
-  document.querySelectorAll('[data-expand-chart]').forEach(button=>{
-    button.addEventListener('click',()=>expandChart(button));
-  });
   const dialog = document.getElementById('chart-dialog');
   document.getElementById('chart-close').addEventListener('click',()=>dialog.close());
   dialog.addEventListener('close',restoreChart);
@@ -516,282 +530,18 @@ function updateCurrentReadings(day,power) {
   return changed;
 }
 
-let shadeData, shadeUntil = 0, shadeRequest = 0;
-async function loadShadeMap() {
-  if (shadeData && Date.now() < shadeUntil) return renderShadeMap(shadeData);
-  const request = ++shadeRequest;
-  const root = document.getElementById('shade-map');
-  root.hidden = false;
-  root.textContent = copyFor('Сравниваем историю MPPT…','Comparing MPPT history…');
-  try {
-    const data = await fetch('api/shading').then(r=>r.json());
-    if (request !== shadeRequest) return;
-    shadeData = data;
-    shadeUntil = Date.now() + (data.status === 'ok' ? 3600000 : 60000);
-    renderShadeMap(data);
-  } catch {
-    if (request === shadeRequest) renderShadeMap({status:'error'});
-  }
-}
-
-function renderShadeMap(data) {
-  const root = document.getElementById('shade-map');
-  const tr = copyFor;
-  root.innerHTML = '<h3>'+tr('Карта затенения','Shading map')+'</h3>';
-  if (data.status !== 'ok') {
-    const note = document.createElement('p');
-    note.className = 'muted';
-    note.textContent = ({
-      setup:tr('В настройках укажите датчики мощности MPPT хотя бы для двух массивов.','Assign MPPT power sensors to at least two arrays in Settings.'),
-      empty:tr('Нет совместной истории MPPT и станции. Проверьте почасовую статистику датчиков.','No matching MPPT and site history. Check hourly sensor statistics.'),
-      unit:tr('Нужен датчик мощности в Вт или кВт · ','Power sensor in W or kW required · ')+data.sensor
-    })[data.status] || tr('Не удалось загрузить статистику MPPT.','Could not load MPPT statistics.');
-    root.append(note);
-    return;
-  }
-  const period = root.dataset.period || data.current_season || 'year';
-  const arrays = PanelState.shadePeriod(data.arrays,period);
-  const periods = [
-    ['12',tr('Декабрь – февраль','December – February')],
-    ['3',tr('Март – май','March – May')],
-    ['6',tr('Июнь – август','June – August')],
-    ['9',tr('Сентябрь – ноябрь','September – November')],
-    ['year',tr('Все 365 дней','All 365 days')]
-  ];
-  const ranked = a=>a.cells.filter(c=>c.suspect).sort((a,b)=>b.days-a.days);
-  root.innerHTML += '<p class="muted">'+tr('За последние 365 дней · сравнение мощности массивов с учётом ориентации. Одновременную тень на всех массивах карта может пропустить.',
-    'Last 365 days · power compared across arrays accounting for orientation. Shared shade may go undetected.')+'</p>'+
-    '<label class="shade-period">'+tr('Период','Period')+'<select>'+periods.map(([id,name])=>
-      '<option value="'+id+'"'+(period===id?' selected':'')+'>'+name+(data.current_season===id?tr(' · сейчас',' · current'):'')+'</option>').join('')+'</select></label>'+
-    '<div class="shade-tabs">'+arrays.map(a=>'<button type="button" class="secondary">'+esc(a.name)+' · '+(a.cells.some(c=>c.days>=data.min_days)?ranked(a).length:'—')+'</button>').join('')+'</div>'+
-    '<p class="shade-info"></p><div class="shade-activity muted"></div><div class="shade-hours" aria-live="polite"></div><div class="shade-scroll"><div class="shade-grid"></div></div>'+
-    '<div class="shade-key">'+tr('↑ Высота · Азимут →','↑ Elevation · Azimuth →')+
-    '<span style="color:var(--shade-good)">● '+tr('Нет устойчивой просадки','No persistent deficit')+'</span>'+
-    '<span style="color:var(--shade-warn)">● '+tr('Возможная тень','Possible shade')+'</span>'+
-    '<span>● '+tr('Мало данных','Sparse data')+'</span></div>'+
-    '<div class="shade-detail" aria-live="polite"></div><p class="muted">'+
-    tr('Для оценки нужно хотя бы '+data.min_days+' дней. Выделяем секторы, где мощность ниже ожидаемой по другим MPPT на '+data.threshold+'% и более хотя бы в '+data.repeat+'% дней. Возможны также неисправность или загрязнение.',
-       'Flagged when output trails peers by at least '+data.threshold+'% on '+data.repeat+'% of days or more, with at least '+data.min_days+' days. Faults or dirt can also cause this.')+
-    (data.unlinked ? tr(' Без датчика · ',' Unlinked · ')+data.unlinked : '')+'</p>';
-  root.querySelector('.shade-period select').onchange = e=>{
-    root.dataset.period = e.target.value;
-    renderShadeMap(data);
-    root.querySelector('.shade-period select').focus({preventScroll:true});
-  };
-  const tabs = [...root.querySelectorAll('.shade-tabs button')];
-  const grid = root.querySelector('.shade-grid'), detail = root.querySelector('.shade-detail');
-  function show(index) {
-    const a = arrays[index], suspects = ranked(a);
-    tabs.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
-    root.dataset.activeArray = a.sensor || a.name;
-    const tab = tabs[index];
-    tab.parentElement.scrollLeft = tab.offsetLeft+(tab.offsetWidth-tab.parentElement.clientWidth)/2;
-    const eligible = a.cells.filter(c=>c.days>=data.min_days).length;
-    const activity = a.activity, notes = [];
-    if (activity && !activity.first) {
-      notes.push(activity.leading_days ?
-        tr('Выработка не подтверждена. Проверьте подключение MPPT и датчик.','No confirmed production. Check the MPPT connection and sensor.') :
-        tr('Нет данных для подтверждения выработки.','Insufficient data to confirm production.'));
-    } else if (activity?.leading_days) {
-      notes.push(tr('Выработка видна с ','Production recorded from ')+activity.first+
-        tr('. Исключено ранних дней без выработки · ','. Earlier days without production excluded · ')+activity.leading_days);
-    }
-    for (const gap of activity?.silent || []) {
-      notes.push(tr('Нет выработки · ','No production · ')+gap.first+' — '+gap.last+' ('+gap.days+
-        tr(' дн.). Период исключён. Проверьте MPPT и датчик.',' days). Period excluded. Check the MPPT and sensor.'));
-    }
-    root.querySelector('.shade-activity').textContent = notes.join('\n');
-    root.querySelector('.shade-hours').textContent = !suspects.length ? '' : period==='year' ?
-      tr('Выберите сезон, чтобы увидеть часы возможной тени.','Choose a season to see possible shading hours.') :
-      tr('Возможная тень по истории · ','Historical shade indications · ')+PanelState.shadeHours(suspects)+tr(' по местному времени станции',' site local time');
-    root.querySelector('.shade-info').textContent = !a.sensor ? tr('Назначьте датчик MPPT в настройках массива.','Assign an MPPT sensor in array settings.') : a.sensor+' · '+a.days+tr(' дн. · ',' days · ')+a.hours+tr(' ч · ',' h · ')+
-      (eligible ? tr('Секторов с просадкой · ','Flagged sectors · ')+suspects.length+tr(' из ',' of ')+eligible :
-        tr('Недостаточно наблюдений','Insufficient observations'));
-    grid.replaceChildren();
-    detail.textContent = '';
-    if (!a.cells.length) return;
-    const az = a.cells.map(c=>c.az), lo = Math.min(...az), hi = Math.max(...az);
-    grid.style.gridTemplateColumns = '36px repeat('+((hi-lo)/15+1)+',minmax(35px,1fr))';
-    const label = value=>{ const el=document.createElement('span'); el.textContent=value; grid.append(el); };
-    const selected = suspects[0] || a.cells.reduce((p,q)=>p.days>=q.days?p:q);
-    let first;
-    for (let y=Math.max(...a.cells.map(c=>c.el)); y>=10; y-=10) {
-      label(y+'°');
-      grid.lastElementChild.className='elevation';
-      for (let x=lo; x<=hi; x+=15) {
-        const c=a.cells.find(v=>v.az===x && v.el===y);
-        if (!c) { label(''); continue; }
-        const button=document.createElement('button');
-        button.type='button';
-        button.className=c.suspect?'risk':c.days>=data.min_days?'normal':'';
-        button.textContent=c.suspect?'−'+c.deficit+'%':c.days>=data.min_days?'·':'';
-        const text=tr('Азимут ','Azimuth ')+x+'–'+(x+15)+'° · '+tr('высота ','elevation ')+y+'–'+(y+10)+'° · '+
-          (c.hits ? PanelState.shadeHours([c]) : '~'+String(c.hour).padStart(2,'0')+':00')+' · '+
-          tr('медианное отставание ','median deficit ')+c.deficit+'% · '+tr('просадка в ','deficit on ')+c.hits+tr(' из ',' of ')+c.days+tr(' дн.',' days')+' · '+c.first+' — '+c.last;
-        button.setAttribute('aria-label',text);
-        button.onclick=()=>{
-          grid.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed','false');
-          button.setAttribute('aria-pressed','true');
-          detail.textContent=text;
-        };
-        grid.append(button);
-        if (c===selected) first=button;
-      }
-    }
-    label('');
-    for(let x=lo;x<=hi;x+=15) label(x+'°');
-    first.click();
-    grid.parentElement.scrollLeft=first.offsetLeft-grid.parentElement.clientWidth/2;
-  }
-  tabs.forEach((b,i)=>b.onclick=()=>show(i));
-  show(Math.max(0,arrays.findIndex(a=>(a.sensor || a.name)===root.dataset.activeArray)));
-}
-
-// Array yield lives in History. Keep this fetch independent of the plan refresh.
-let yieldData = null, yieldRange = 'today', yieldRequest = 0, yieldLoading = false, yieldUntil = 0;
-let yieldSpecific = false;
-const yieldEl = name => document.getElementById('array-'+name);
-
-function selectYieldRange(range) {
-  if (!range) return;
-  yieldRange = range;
-  yieldData = null;
-  yieldLoading = false;
-  loadArrayEnergy();
-}
-
-function setYieldMode(mode){
- yieldSpecific=mode==='specific';
- renderArrayEnergy();
-}
-
-async function loadArrayEnergy() {
-  if (yieldLoading) return;
-  if (yieldData && Date.now() < yieldUntil) return;
-  const request = ++yieldRequest;
-  yieldLoading = true;
-  const params = new URLSearchParams();
-  if (['7','30'].includes(yieldRange)) params.set('days', yieldRange);
-  else if (yieldRange !== 'today') params.set('date', yieldRange);
-  for (const button of yieldEl('ranges').querySelectorAll('button'))
-    button.setAttribute('aria-pressed',String(button.dataset.range === yieldRange));
-  if (!yieldData) {
-    yieldEl('results').hidden = true;
-    yieldEl('status').textContent = copyFor('Считаем выработку по истории MPPT…','Reading MPPT history…');
-  }
-  try {
-    const response = await fetch('api/array_energy?'+params);
-    const data = await response.json();
-    if (request !== yieldRequest) return;
-    yieldData = data;
-    yieldUntil = Date.now() + (data.status === 'ok' ? 180000 : 60000);
-  } catch {
-    if (request !== yieldRequest) return;
-    yieldData = {status:'error'};
-    yieldUntil = 0;
-  } finally {
-    if (request === yieldRequest) yieldLoading = false;
-  }
-  renderArrayEnergy();
-}
-
-function renderArrayEnergy() {
-  const tr = copyFor, data = yieldData;
-  if (!data) return;
-  const status = yieldEl('status');
-  yieldEl('results').hidden = data.status !== 'ok';
-  if (data.status !== 'ok') {
-    status.textContent = ({
-      setup:tr('Укажите датчик мощности MPPT в настройках каждого массива.','Assign the MPPT power sensor in each array’s settings.'),
-      timezone:tr('Для границ суток нужен часовой пояс станции.','Set the site time zone for calendar days.'),
-      wiring:tr('Проверьте привязки инверторов и уникальность датчиков.','Check inverter assignments and use separate sensors.')
-    })[data.status] || tr('Не удалось загрузить выработку. Повторите выбор даты.','Could not load yields. Select the date again.');
-    return;
-  }
-  const {days,arrays} = data, single = days.length === 1, last = days.at(-1);
-  const fmt = n => n == null ? '—' : n.toLocaleString(locale(), {minimumFractionDigits:2, maximumFractionDigits:2});
-  const kwh = t('array_abs'), kwp = tr('кВтп','kWp');
-  const date = d => d.slice(8)+'.'+d.slice(5,7);
-  const limited = new Set(data.limited || []);
-  const estimated = d => d.arrays.some(a=>a.estimated);
-  const {rows,total,count,summary:totals} = PanelState.yieldComparison(arrays,days);
-  const partial = days.filter(d=>d.partial).length;
-  const notes = [single ? last.date : days[0].date+' — '+last.date];
-  if (last.live) notes.push(tr('сегодня без коррекции до конца суток','today is provisional until midnight'));
-  if (partial) notes.push(single ? tr('Неполные данные, доли скрыты','Missing data, shares hidden') :
-    tr('Пропущено неполных дней — ','Incomplete days excluded — ')+partial);
-  if (!single && count !== days.length) notes.push(tr('Общих полных дней для сравнения — ','Complete shared days compared — ')+count);
-  if (days.some(d=>d.pv_change)) notes.push(tr('◆ изменение состава панелей','◆ PV configuration changed'));
-  if (days.some(estimated)) notes.push(tr('≈ оценка по часовой статистике HA','≈ estimated from HA hourly statistics'));
-  if (days.some(d=>limited.has(d.date))) notes.push(tr('† инвертор ограничивал выработку','† inverter limited production'));
-  status.textContent = notes.join(' · ');
-  yieldEl('date').max = data.today;
-  if (document.activeElement !== yieldEl('date')) yieldEl('date').value = single ? last.date : '';
-  const colors = arrays.map((a,i)=>[EC.actual,EC.forecast,EC.soc,EC.night,EC.gridLine][i] || 'hsl('+i*137%360+',65%,65%)');
-  if (total != null) rows.push({...totals,name:tr('Всего','Total')});
-  const header = cells => '<thead><tr>'+cells.map(v=>'<th>'+v+'</th>').join('')+'</tr></thead>';
-  yieldEl('totals').innerHTML = '<table>'+header([tr('Массив','Array'),kwp,'MPPT · '+kwh,tr('Итог','Yield')+' · '+kwh,tr('Доля','Share'),t('array_spec')])+
-    '<tbody>'+rows.map((r,i)=>{
-      const a = single && last.arrays[i];
-      const warning = !arrays[i] ? '' : r.inactive ? (arrays[i].retired ? tr('Снят с эксплуатации','Retired') :
-        tr('Ещё не подключён','Not connected yet')) : !arrays[i].mppt ? tr('Нет датчика','No sensor') :
-        a?.partial ? (a.raw == null ? tr('Нет данных','No data') : tr('Пропуск ','Missing ')+(a.missing_s<60?'&lt;1':Math.round(a.missing_s/60))+tr(' мин',' min')) : '';
-      return '<tr><td>'+(colors[i]?'<span style="color:'+colors[i]+'">●</span> ':'')+esc(r.name)+
-        (warning?'<div style="color:var(--warn)">'+warning+'</div>':'')+'</td><td>'+(r.kwp??'—')+'</td><td>'+fmt(r.raw)+
-        '</td><td><strong>'+fmt(r.kwh)+'</strong></td><td>'+(total>0 && r.kwh!=null?fmt(100*r.kwh/total)+'%':'—')+
-        '</td><td>'+fmt(r.specific)+'</td></tr>';
-    }).join('')+'</tbody></table>';
-  const checks = days.slice().reverse().flatMap(d=>d.meters.map(m=>({...m,date:d.date})));
-  const labels = {
-    matched:tr('Сверено','Matched'), mismatch:tr('Расхождение > 3%','Difference > 3%'),
-    unwired:tr('Счётчик не задан','Meter not set'), invalid:tr('Проверьте счётчик','Check meter'),
-    live:tr('Предварительно','Provisional'), partial:tr('Пропуски MPPT','Missing MPPT data'),
-    estimated:tr('Оценка HA','HA estimate')
-  };
-  const signed = v => (v>0?'+':'')+fmt(v);
-  const summary = Object.keys(labels).map(key=>{
-    const count = checks.filter(m=>m.status===key).length;
-    return count ? labels[key]+(checks.length>1?' × '+count:'') : '';
-  }).filter(Boolean);
-  const detail = yieldEl('check'), open = detail.querySelector('details')?.open ?? single;
-  detail.innerHTML = '<details '+(open?'open':'')+'><summary>'+tr('Сверка','Meter check')+' · '+summary.join(' · ')+'</summary>'+
-    '<div class="yield-scroll"><table>'+header([tr('День','Day'),tr('Инвертор','Inverter'),'MPPT',tr('Счётчик','Meter'),'Δ '+kwh,tr('Статус','Status')])+
-    '<tbody>'+checks.map(m=>'<tr><td>'+date(m.date)+(limited.has(m.date)?' †':'')+'</td><td>'+esc(m.name)+'</td><td>'+
-      fmt(m.status==='partial'?null:m.raw)+'</td><td>'+fmt(m.meter)+'</td><td>'+signed(m.status==='partial'?null:m.delta)+
-      (m.meter>0 && m.status!=='partial' ? '<div class="muted">'+signed(100*m.delta/m.meter)+'%</div>' : '')+'</td><td style="color:'+
-      (m.status==='matched'?'var(--good)':m.status==='live'?'var(--muted)':'var(--warn)')+'">'+labels[m.status]+'</td></tr>').join('')+
-    '</tbody></table></div><p class="sub">'+tr('Δ = счётчик − сумма MPPT. Коррекция пропорциональна выработке каждого массива, только за полные сутки с расхождением до 3%.',
-    'Δ = meter − MPPT sum. Only complete days within 3% are adjusted in proportion to each array’s yield.')+'</p></details>';
-  for (const table of yieldEl('results').querySelectorAll('table')) labelTableCells(table);
-  yieldEl('absolute').setAttribute('aria-pressed',String(!yieldSpecific));
-  yieldEl('specific').setAttribute('aria-pressed',String(yieldSpecific));
-  const axis = single ? last.labels : days.map(d=>(d.pv_change?'◆ ':'')+date(d.date)+(d.partial?' *':estimated(d)?' ≈':'')+(limited.has(d.date)?' †':''));
-  const chart = chartOf('array-chart');
-  chart.resize();
-  chart.setOption({
-    animation:false, color:colors, grid:{top:35,bottom:28,left:48,right:14},
-    tooltip:{...TOOLTIP,trigger:'axis',renderMode:'richText',valueFormatter:v=>fmt(v)},
-    legend:{type:'scroll',top:0,textStyle:{color:EC.text},pageTextStyle:{color:EC.text}},
-    xAxis:{type:'category',data:axis,axisLabel:{color:EC.ink,hideOverlap:true}},
-    yAxis:{type:'value',min:0,axisLabel:{color:EC.ink},splitLine:{lineStyle:{color:EC.grid}}},
-    series:arrays.map((a,i)=>({
-      name:a.name, type:single?'line':'bar',showSymbol:false,
-      data:(single?last.arrays[i].hours:days.map(d=>d.partial?null:d.arrays[i].kwh))
-        .map((v,j)=>v==null?null:yieldSpecific?v/((single?last:days[j]).arrays[i].kwp??a.kwp):v),
-      markLine:i || single ? undefined : {symbol:'none',silent:true,label:{show:false},
-        lineStyle:{type:'dashed',color:EC.forecast},data:days.flatMap((d,j)=>d.pv_change?[{xAxis:j}]:[])}
-    }))
-  },true);
+function translate(root) {
+  root.querySelectorAll("[data-i18n]").forEach(el => { el.textContent = t(el.dataset.i18n); });
+  refreshHints(root);
 }
 
 function applyStatic() {
   document.documentElement.lang = LANG;
   document.title = t("title");
-  document.querySelectorAll("[data-i18n]").forEach(el => { el.textContent = t(el.dataset.i18n); });
+  translate(document);
   document.getElementById("langbtn").textContent = LANG === "ru" ? "EN" : "RU";
   const badge = document.getElementById("modebadge");
   if (!badge.dataset.applied) badge.textContent = t("badge_shadow");
-  refreshHints();
 }
 
 // Language and hidden chart lines are kept by the add-on for each Home
@@ -819,14 +569,17 @@ function switchLang() { setLang(LANG === "ru" ? "en" : "ru"); }
 
 function setLang(value, save = true) {
   langWrite(value);
-  if (shadeData) renderShadeMap(shadeData);
-  if (yieldData) renderArrayEnergy();
-  EnergyStats.render();
+  views.forecast?.translateShade();
+  views.history?.translateYield();
+  views.history?.EnergyStats.render();
   if (save) savePrefs({lang: LANG});
   applyStatic();
-  renderEntities(lastSetup.checks);
-  renderOptions(lastSetup.groups);
-  renderAddonInfo(addonInfo);
+  const editor = views.settings;
+  if (editor) {
+    editor.renderEntities(editor.lastSetup.checks);
+    editor.renderOptions(editor.lastSetup.groups);
+    editor.renderAddonInfo(editor.addonInfo);
+  }
   if (livePower) renderPower(livePower, powerLive, powerAt);
   redrawPanel();
   if (historyData) drawHistory();
@@ -836,17 +589,18 @@ function redrawPanel(redrawDay = true) {
   renderOverview();
   renderStatus(lastStatus);
   renderTilt(lastStatus.tilt);
-  renderPvSources(lastReport?.data?.pv_sources);
-  renderJournal(lastStatus.write_journal || []);
-  if (lastReport) render(lastReport);
-  if (redrawDay && lastDayData && displayedDay && lastDayData.day === chartDay)
-    renderDayCharts(lastDayData, dayRequest, false);
+  if (views.optimization && !document.getElementById('view-optimization').hidden) views.optimization.renderOptimization();
+  if (views.forecast && !document.getElementById('view-forecast').hidden) {
+    views.forecast.renderPvSources(lastReport?.data?.pv_sources);
+    if (redrawDay && lastDayData && displayedDay && lastDayData.day === chartDay)
+      renderDayCharts(lastDayData, dayRequest, false);
+  }
 }
 
 let historyData, historyRequest;
 function loadHistory() {
   if (historyRequest) return historyRequest;
-  historyRequest = readHistory().then(([reports, metrics, daily]) => {
+  historyRequest = views.history.readHistory().then(([reports, metrics, daily]) => {
     historyData = {reports, savings: metrics.days || []};
     recentDays = daily.days || [];
     if (archiveDays && recentDays.length)
@@ -861,6 +615,7 @@ function loadHistory() {
 }
 
 function drawHistory() {
+  const {renderHistory, renderSavings, renderDaily} = views.history;
   renderHistory(historyData.reports);
   renderSavings(historyData.savings);
   renderDaily(archiveDays || recentDays);
@@ -937,12 +692,12 @@ async function load() {
   lastToday = todayData && todayData.day === 0 && Array.isArray(todayData.days) ? todayOf(todayData) : null;
   try {
     if (chartDay === 0) renderDayCharts(todayData, ++dayRequest, false);
-    else loadDayChart();
+    else if (!document.getElementById("view-forecast").hidden) loadDayChart();
     redrawPanel(false);
-    if (!document.getElementById("view-history").hidden) {
+    if (views.history && !document.getElementById("view-history").hidden) {
       loadHistory();
-      EnergyStats.refresh();
-      loadArrayEnergy();
+      views.history.EnergyStats.refresh();
+      views.history.loadArrayEnergy();
     }
   } catch (e) {
     console.error(e);
@@ -955,6 +710,8 @@ async function load() {
 
 function renderStatus(s) {
   renderLoadControl(s.flexible || []);
+  renderSetupNotices(s);
+  if (!views.learning || document.getElementById("view-learning").hidden) return;
   const el = document.getElementById("status");
   const parts = [];
   if (s.running) parts.push(t("st_running"));
@@ -966,7 +723,7 @@ function renderStatus(s) {
     parts.push(t("st_history_loaded", {got, at: new Date(b.at).toLocaleString(locale())}) +
       (b.statistics_error ? t("st_stats_unavailable") : ""));
   }
-  if (!document.getElementById("view-learning").hidden) renderLearning(lastReport || {});
+  views.learning.renderLearning(lastReport || {});
   el.innerHTML = '<p class="muted" style="margin-bottom:14px">' + parts.join(" · ") + "</p>";
   if (s.last_error) el.innerHTML += '<div class="notice error">' + esc(t("last_error")) + "\n" + esc(s.last_error) + "</div>";
 }
@@ -1000,45 +757,6 @@ function retrainNow() {
   return runJob("retrain", "retrain", "btn_retrain", "btn_retraining", 100);
 }
 
-function render(r) {
-  document.getElementById("content").style.display = "block";
-
-  // Older reports have no short summary: show their full text as before.
-  document.getElementById("noticetext").textContent = r.summary || r.notification;
-  document.getElementById("noticefull").hidden = !(r.summary || r.notification);
-  renderReportGroups(r.summary ? r.notification : "");
-  const a = r.advisory;
-  document.getElementById("period").innerHTML = periodLine(r);
-  document.getElementById("rec").textContent = pct(a.recommended_floor_soc);
-  const d = document.getElementById("delta");
-  d.textContent = pp(a.delta_pp);
-  d.className = "chip " + (a.delta_pp > 0 ? "up" : a.delta_pp < 0 ? "down" : "same");
-  document.getElementById("curfloor").textContent =
-    t("curfloor", {cur: pct(a.current_floor_soc), batt: r.battery_now_pct});
-  const sun = PanelState.plan(r, lastToday).solar, today = sun.window === "today";
-  const loadTitle = document.querySelector('[data-i18n="card_load"], [data-i18n="card_load_today"]');
-  loadTitle.dataset.i18n = today ? "card_load_today" : "card_load";
-  loadTitle.textContent = t(loadTitle.dataset.i18n);
-  document.getElementById("load").textContent =
-    (today ? fx(sun.loadKwh, 1) : r.load_forecast_kwh_24h.p50) + " " + t("unit_kwh");
-  document.getElementById("loadband").textContent = today
-    ? t("loadband_today", {done: fx(sun.loadDoneKwh, 1), ahead: fx(sun.loadAheadKwh, 1)})
-    : t("loadband", {p10: r.load_forecast_kwh_24h.p10, p90: r.load_forecast_kwh_24h.p90});
-  renderPlanAdvice(a);
-  drawPlanDetails();
-}
-
-// The optimizer and reserve canvases are inside a collapsed <details>.
-// Initialize them with the actual width, only once they can be seen.
-export function drawPlanDetails() {
-  if (!lastReport || document.getElementById('view-optimization').hidden ||
-      !document.getElementById('plan-details').open) return;
-  const {optimizer, floor_profile: profile = []} = lastReport.advisory;
-  renderFloorProfile(profile || [], lastReport.outage_risk);
-  renderOptimizer(optimizer, profile || [], lastReport);
-  resizeCharts();
-}
-
 function recalc() {
   return runJob("run", "refresh", "btn_recalc", "btn_recalcing", 60);
 }
@@ -1063,7 +781,7 @@ function renderDayCharts(data, id, updateOverview = true) {
   if (reply === "stale") return;
   lastDayData = data;
   // The overview needs the totals, but ECharts needs a visible container.
-  if(document.getElementById('view-forecast').hidden){
+  if(document.getElementById('view-forecast').hidden || !views.forecast){
     pendingDay={data,id,updateOverview};
     return;
   }
@@ -1087,74 +805,21 @@ function renderDayCharts(data, id, updateOverview = true) {
   dayArrows();
   displayedDay = day;
   updateCurrentReadings(day, livePower);
-  renderSunStory(day);
-  const weekday = new Intl.DateTimeFormat(locale(), {weekday: "short", timeZone: "UTC"})
-    .format(new Date(day.date_iso + "T00:00:00Z"));
-  document.getElementById("day-label").textContent = (pick(day, "label") || weekday) + ", " + day.date;
-  document.getElementById("daynote").textContent = pick(data, "plan_note") || "";
-  const anyHour = flag => day.hours.some(h => h[flag]);
-  document.getElementById("legendhatch").hidden = !anyHour("throttled");
-  document.getElementById("legendcheap").style.display = anyHour("cheap") ? "" : "none";
-  document.getElementById("legendoutage").style.display = anyHour("outage") ? "" : "none";
-  const v = x => displayNumber(x);
-  const made = day.forecast_from || day.forecast_issued;
-  const fixed = t(day.forecast_from ? "day_forecast_first" : "day_forecast", {v: v(day.forecast_kwh)})
-    + (made ? " (" + t("forecast_made", {h: made}) + ")" : "");
-  let head;
-  if (chartDay < 0) {
-    const miss = day.forecast_from ? null
-      : PanelState.solarMiss(day.forecast_kwh, day.actual_kwh, day.hours.filter(h => h.throttled).length, day.pv_partial);
-    head = t("day_past", {f: fixed, a: v(day.actual_kwh), d: missText(miss, " " + t("unit_kwh")) || "—"});
-  } else {
-    head = fixed;
-    if (chartDay === 0) {
-      const sun = PanelState.todaySun(lastToday);
-      head += t("day_produced", {v: v(sun ? sun.producedKwh : day.actual_kwh ?? 0)});
-      if (sun) head += t("day_expected", {v: v(sun.pvKwh)});
-    }
-  }
-  document.getElementById("dayhead0").innerHTML = head;
-  const el = document.getElementById("daychart0");
-  const chart = chartOf("daychart0");
-  const option = dayOption(day, data.now_fraction || 0, el.offsetWidth < 520,
-    !!el.closest('#chart-dialog'), el.clientHeight);
-  chart.setOption(option, {replaceMerge:["series"]});
-  // Keep ECharts in charge of toggling and saved visibility. Native buttons wrap on small screens.
-  const layers = document.getElementById("day-layers");
-  const focused = layers.contains(document.activeElement) ? document.activeElement.textContent : null;
-  layers.replaceChildren();
-  let group;
-  for (const name of option.legend.data) {
-    if (!group || [t("ser_load_actual"), t("ser_grid_actual"), t("ser_soc_actual")].includes(name)) {
-      group = document.createElement("div");
-      layers.append(group);
-    }
-    const series = option.series.find(item => item.name === name);
-    const button = document.createElement("button");
-    button.textContent = name;
-    button.classList.toggle("bar-key", series.type === "custom");
-    button.style.setProperty("--sample", series.lineStyle?.type || "solid");
-    button.style.setProperty("--line", series.itemStyle.color);
-    button.setAttribute("aria-pressed", String(option.legend.selected[name]));
-    button.onclick = () => chart.dispatchAction({type:"legendToggleSelect",name});
-    group.append(button);
-    if (focused === name) button.focus({preventScroll:true});
-  }
+  views.forecast.drawDay(day, data);
 }
 
 // Own tooltip, not the title attribute: the Home Assistant apps embed the
 // panel in a web view that never shows title tooltips. Hover shows it after a
 // short pause; a tap or click toggles it (phones have no hover).
 // Hint texts live in the I18N tables; elements carry the key in data-hint.
-function refreshHints() {
-  document.querySelectorAll("[data-hint]").forEach(el => {
+function refreshHints(root) {
+  root.querySelectorAll("[data-hint]").forEach(el => {
     el.dataset.hintText = t(el.dataset.hint);
     el.classList.add("hint");
   });
 }
 
 function applyHints() {
-  refreshHints();
   const tip = document.createElement("div");
   tip.id = "tip";
   document.body.appendChild(tip);
@@ -1200,22 +865,37 @@ function watchPanel() {
   });
 }
 
+let checkedSetup = false;
+function renderSetupNotices(status) {
+  if (!checkedSetup && panelLoaded && panelOnline) {
+    checkedSetup = true;
+    if (status.needs_setup && !document.getElementById('view-now').hidden) selectTab('settings');
+  }
+  const notices = document.getElementById('pv-start-notice');
+  const starts = status.pv_notices || [];
+  notices.hidden = !starts.length;
+  if (!starts.length) return;
+  notices.innerHTML = starts.map(({name, date, before, after}) =>
+    '<b>'+copyFor('Возможное подключение массива','Possible array installation')+
+      ' · '+esc(name)+' · '+esc(date)+' · '+displayNumber(before,2)+' → '+displayNumber(after,2)+
+      copyFor(' кВтп',' kWp')+'</b>').join('')+
+    '<button class="secondary" data-open-arrays>'+copyFor('Проверить даты','Review dates')+'</button>';
+}
+
 function start(){
 window.addEventListener("resize", resizeCharts);
-initEntityPicker();
 applyStatic();
 applyHints();
 initPanelNavigation();
 watchPanel();
 load();
-loadSetup();
-loadAddonInfo();
+restoreTab();
 loadPrefs();
 }
 
 function clearArrayCache(){
-    shadeData = null; shadeUntil = 0; shadeRequest++;
-    yieldData = null; yieldRequest++; yieldLoading = false;
+    views.forecast?.clearShade();
+    views.history?.clearYield();
 }
 
-export { clearArrayCache, HIDDEN, activateTab, backfillNow, chartDay, dayChartGrid, displayNumber, lastReport, lastStatus, lastToday, livePower, load, panelAccess, panelError, panelLoaded, panelOnline, pct, pp, recalc, renderBatteryGauge, renderEnergy, reportTime, retrainNow, riskDuration, savePrefs, selectYieldRange, setAnswer, setYieldMode, siteDate, siteHour, start, stepDay, switchLang, tiltDate };
+export { clearArrayCache, HIDDEN, activateTab, backfillNow, chartDay, dayChartGrid, displayNumber, lastReport, lastStatus, lastToday, livePower, load, panelAccess, panelError, panelLoaded, panelOnline, pct, pp, recalc, renderBatteryGauge, renderEnergy, reportTime, resizeCharts, retrainNow, riskDuration, savePrefs, setAnswer, siteDate, siteHour, start, stepDay, switchLang, tiltDate };

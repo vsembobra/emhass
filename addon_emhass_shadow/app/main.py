@@ -1,12 +1,15 @@
 """Panel web server and daily scheduler for the Solar Reserve add-on."""
 
+import gzip
 import json
+import re
 import sys
 import threading
 import time
 import traceback
 import zlib
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -23,6 +26,7 @@ import load_control
 import options_meta
 import pipeline
 import power_flow
+import pv_periods
 import pv_source
 import retrain
 import storage_migration
@@ -520,6 +524,29 @@ def scheduler() -> None:
             time.sleep(300)
 
 
+@lru_cache(maxsize=48)
+def _compressed_asset(path: Path) -> bytes:
+    return gzip.compress(path.read_bytes(), compresslevel=6, mtime=0)
+
+
+def _accepts_gzip(header: str) -> bool:
+    for token in header.lower().split(","):
+        name, _, params = token.strip().partition(";")
+        if name.strip() == "gzip":
+            return not re.search(r"\bq\s*=\s*0(?:\.0*)?\s*$", params)
+    return False
+
+
+def _pv_notices(opts: dict) -> list[dict]:
+    if not opts.get("_pv_starts"):
+        return []
+    changes = pv_periods.notices(opts)
+    return [
+        {"name": row["name"], **changes[row["mppt"]]}
+        for row in pv_periods.arrays(opts) if row.get("mppt") in changes
+    ]
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(
         self, code: int, body: bytes, content_type: str, cache_s: int = 0, headers: dict | None = None
@@ -579,22 +606,19 @@ class Handler(BaseHTTPRequestHandler):
                 "text/html; charset=utf-8",
                 headers={"Cache-Control": "no-cache"},
             )
-        elif path.endswith("/vendor/echarts.min.js"):
-            # Bundled, not from a CDN: the charts must open while an outage
-            # has taken the internet down with the grid.
-            self._send(
-                200,
-                (APP / "vendor" / "echarts.min.js").read_bytes(),
-                "application/javascript; charset=utf-8",
-                cache_s=86400,  # changes only with the add-on version
-            )
-        elif path.endswith(("/panel.js", "/panel.css")):
-            self._send(
-                200,
-                (APP / path.rsplit("/", 1)[-1]).read_bytes(),
-                "text/css; charset=utf-8" if path.endswith(".css") else "application/javascript; charset=utf-8",
-                headers={"Cache-Control": "no-cache"},
-            )
+        elif path == "/vendor/echarts.min.js" or re.fullmatch(r"/assets/[\w-]+-[\w-]{8}\.(?:js|css)", path):
+            asset = APP / path[1:]
+            if not asset.is_file():
+                self._json(404, {"error": "not found"})
+                return
+            headers = {"Vary": "Accept-Encoding", "Cache-Control": "public, max-age=31536000, immutable"}
+            if _accepts_gzip(self.headers.get("Accept-Encoding", "")):
+                headers["Content-Encoding"] = "gzip"
+                body = _compressed_asset(asset)
+            else:
+                body = asset.read_bytes()
+            mime = "text/css" if path.endswith(".css") else "application/javascript"
+            self._send(200, body, mime + "; charset=utf-8", headers=headers)
         elif path.endswith("/api/latest") or path == "/api/latest":
             report = STATE.get("tilt_preview") or latest_report()
             if report is None:
@@ -754,6 +778,8 @@ class Handler(BaseHTTPRequestHandler):
                 200,
                 {
                     "running": STATE["running"],
+                    "needs_setup": not any(current_options.get(key) for key in discovery.REQUIRED_KEYS),
+                    "pv_notices": _pv_notices(current_options),
                     "tilt": tilt.status(current_options, datetime.now(UTC)),
                     "configuration_missing": STATE.get("configuration_missing", []),
                     "last_error": STATE["last_error"],

@@ -1,3 +1,4 @@
+import './Settings.css';
 import {
   addInverter,
   discoverySyncSave,
@@ -234,3 +235,6 @@ export function Settings() {
     </>
   );
 }
+
+export { Settings as Page };
+export * from './editor';

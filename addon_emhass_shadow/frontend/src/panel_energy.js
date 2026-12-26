@@ -1,9 +1,10 @@
+import {firstRead} from './navigation'
 import {themeColor} from './theme'
 import {buttons,mountDates,energyTotals,energySummary,comparison} from './EnergyControls'
 import {copyFor, locale, t} from './messages'
 import {displayNumber} from './runtime'
-import {EC, TOOLTIP, chartOf} from './forecastCharts'
-import {esc} from './learningCards'
+import {EC, TOOLTIP, chartOf} from './chart'
+import {esc} from './format'
 
 /* One calendar selection and one set of measured rows for all history views. */
 const EnergyStats = (() => {
@@ -536,7 +537,7 @@ const EnergyStats = (() => {
     body.dataset.loading=tr('Обновляем…','Updating…');
     try {
       const query=new URLSearchParams({period,date:anchor,end});
-      const response=await fetch('api/energy?'+query,{signal:current.signal,cache:'no-store'});
+      const response=await firstRead('api/energy?'+query,{signal:current.signal,cache:'no-store'});
       if(!response.ok) throw new Error(response.status);
       const result=await response.json();
       if(current!==request) return;
